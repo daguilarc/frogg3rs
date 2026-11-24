@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Separate engine and matrix cadence
-The app SHALL run four audio/source samples for every host-rate matrix frame. At a 48 kHz host rate this SHALL be 192 kHz audio and a 48 kHz matrix. Target smoothing SHALL preserve its former time constant; the Fuego seam and UI smoothing SHALL execute once per matrix frame. Recording SHALL remain at host rate.
+The native app SHALL run four audio/source samples for every host-rate matrix frame. At a 48 kHz host rate this SHALL be 192 kHz audio and a 48 kHz matrix. Target smoothing SHALL preserve its former time constant; the Fuego seam and UI smoothing SHALL execute once per matrix frame. Recording SHALL remain at host rate.
 
 #### Scenario: Nonaligned callback boundaries preserve cadence
 - **WHEN** a 48 kHz host processes three 37-frame blocks

@@ -7,9 +7,8 @@
 // miniapp WASM runs DSP from the runtime-owned AudioWorklet callback" and
 // "runtime-owned AudioWorklet applies browser-time encoder actions promptly")
 // -- this spec depends on
-// that same rendering happening under Playwright's Chromium, and treats a
-// downloaded, non-trivial RIFF/WAV file as proof the capture ran end to end
-// rather than re-deriving worklet block counts itself.
+// that same rendering happening under Playwright's Chromium and checks
+// the downloaded WAV for audible samples from the running patch.
 //
 // The refusal case is the negative control: with the transport never
 // started, Record must show the app's own refusal text
@@ -49,6 +48,19 @@ test.describe("recording", () => {
     const buffer = await fs.readFile(filePath);
     expect(buffer.length).toBeGreaterThan(44);
     expect(buffer.subarray(0, 4).toString("ascii")).toBe("RIFF");
+
+    // EncodeWavPcm16Mono writes a canonical 44-byte PCM header followed by samples.
+    expect(buffer.readUInt16LE(20)).toBe(1);
+    expect(buffer.readUInt16LE(34)).toBe(16);
+    expect(buffer.subarray(36, 40).toString("ascii")).toBe("data");
+    const dataBytes = buffer.readUInt32LE(40);
+    expect(dataBytes).toBe(buffer.length - 44);
+    expect(dataBytes % 2).toBe(0);
+    let peakPcm16 = 0;
+    for (let offset = 44; offset < buffer.length; offset += 2) {
+      peakPcm16 = Math.max(peakPcm16, Math.abs(buffer.readInt16LE(offset)));
+    }
+    expect(peakPcm16).toBeGreaterThan(0);
   });
 
   test("Record with the transport stopped shows the notice", async ({ page }) => {

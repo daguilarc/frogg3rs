@@ -51,6 +51,7 @@ SHEAF_LIB := $(SHEAF_SYNTH_DIR)/build/libsynth.a
 # to app/, not Sheaf's tests/ directory).
 TEST_SOURCES := $(APP_DIR)/FroggersHeadlessTests.cpp
 TEST_BIN := $(BUILD_DIR)/froggers_headless_tests
+BROWSER_HOST_RATE_TEST_BIN := $(BUILD_DIR)/froggers_browser_host_rate_headless_tests
 TEST_CPPFLAGS := $(CPPFLAGS) -I$(SHEAF_SYNTH_DIR)/tests
 
 # --- mono-assumption validation rig (stop-and-ask gate) -------------
@@ -84,6 +85,7 @@ MODULATION_BIN := $(BUILD_DIR)/froggers_modulation_tests
 # tracking, missing-clock-plan safety, and tempo-tracking tests.
 AUDIO_ROUTING_SOURCES := $(APP_DIR)/FroggersAudioRoutingTests.cpp
 AUDIO_ROUTING_BIN := $(BUILD_DIR)/froggers_audio_routing_tests
+BROWSER_HOST_RATE_ROUTING_BIN := $(BUILD_DIR)/froggers_browser_host_rate_routing_tests
 
 # --- VCO scope + transfer-function visualizer tests -------------
 # Scope-channel-bound/connected-flag checks need a real FroggersApp
@@ -174,7 +176,7 @@ NO_JUCE_CHECK := $(BUILD_DIR)/check_no_juce
 DSP_TEST_SOURCES := $(APP_DIR)/FroggersDspParityTests.cpp
 DSP_TEST_BIN := $(BUILD_DIR)/froggers_dsp_parity_tests
 
-.PHONY: all clean check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift check-android-sources-match manual-diagrams test force
+.PHONY: all clean check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift check-android-sources-match manual-diagrams test test-browser-host-rate force
 
 all: check-no-firmware-includes $(APP)
 
@@ -332,6 +334,9 @@ check-no-juce: $(NO_JUCE_CHECK)
 $(TEST_BIN): $(TEST_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(TEST_SOURCES) $(SHEAF_LIB) -o $@
 
+$(BROWSER_HOST_RATE_TEST_BIN): $(TEST_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
+	$(CXX) $(TEST_CPPFLAGS) -DFROGGERS_BROWSER_HOST_RATE $(CXXFLAGS) -MMD -MP -MF $@.d $< $(SHEAF_LIB) -o $@
+
 # --- mono-validation target -------------------------------------------------------------
 $(MONO_VALIDATION_BIN): $(MONO_VALIDATION_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(MONO_VALIDATION_SOURCES) $(SHEAF_LIB) -o $@
@@ -347,6 +352,9 @@ $(MODULATION_BIN): $(MODULATION_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 # --- audio-routing target ------------------------------------------------------------
 $(AUDIO_ROUTING_BIN): $(AUDIO_ROUTING_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(AUDIO_ROUTING_SOURCES) $(SHEAF_LIB) -o $@
+
+$(BROWSER_HOST_RATE_ROUTING_BIN): $(AUDIO_ROUTING_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
+	$(CXX) $(TEST_CPPFLAGS) -DFROGGERS_BROWSER_HOST_RATE $(CXXFLAGS) -MMD -MP -MF $@.d $< $(SHEAF_LIB) -o $@
 
 # --- visualizer target ---------------------------------------------------------
 $(VISUALIZER_BIN): $(VISUALIZER_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
@@ -422,6 +430,11 @@ test: check-no-juce check-no-firmware-includes check-microphone-usage check-cata
 	$(SURFACE_BIN)
 	$(MIDI_CATALOG_BIN)
 	$(CONTROLLERS_PAGE_BIN)
+
+test-browser-host-rate: $(BROWSER_HOST_RATE_TEST_BIN) $(BROWSER_HOST_RATE_ROUTING_BIN)
+	$(BROWSER_HOST_RATE_TEST_BIN)
+	$(BROWSER_HOST_RATE_ROUTING_BIN) patch_change_still_reaches_dsp_while_transport_stopped
+	$(BROWSER_HOST_RATE_ROUTING_BIN) free_running_modulation_source_holds_while_stopped_with_positive_control
 
 clean:
 	rm -rf $(BUILD_DIR)

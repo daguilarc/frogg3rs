@@ -467,12 +467,30 @@ public:
     // possibility, not a hypothetical -- this is the ONE place that
     // possibility is handled.
     static constexpr double kFallbackSampleRateHz = 44100.0;
-    static constexpr std::size_t kEngineFactor = synth::RateSeparatedParameters::kFactor;
+    static constexpr std::size_t kOversampledEngineFactor = synth::RateSeparatedParameters::kFactor;
+#if defined(FROGGERS_BROWSER_HOST_RATE)
+    static constexpr std::size_t kEngineFactor = 1;
+#else
+    static constexpr std::size_t kEngineFactor = kOversampledEngineFactor;
+#endif
     double EngineSampleRate() const { return sampleRate_; }
     double MatrixSampleRate() const { return hostSampleRate_; }
-    std::uint64_t EngineSamplesProcessed() const { return parameters_.RateProcessing().EngineSamples(); }
-    std::uint64_t MatrixFramesProcessed() const { return parameters_.RateProcessing().MatrixFrames(); }
+    std::uint64_t EngineSamplesProcessed() const {
+        if constexpr (kEngineFactor == 1) {
+            return hostRateEngineSamples_;
+        }
+        return parameters_.RateProcessing().EngineSamples();
+    }
+    std::uint64_t MatrixFramesProcessed() const {
+        if constexpr (kEngineFactor == 1) {
+            return hostRateMatrixFrames_;
+        }
+        return parameters_.RateProcessing().MatrixFrames();
+    }
     static constexpr std::size_t OutputLatencyHostSamples() {
+        if constexpr (kEngineFactor == 1) {
+            return 0;
+        }
         return (synth::kFourToOneDecimatorTaps - 1 + 2 * kEngineFactor - 1) / (2 * kEngineFactor);
     }
 
@@ -506,8 +524,13 @@ public:
             sampleRate = kFallbackSampleRateHz;
         }
         hostSampleRate_ = static_cast<float>(sampleRate);
-        modulation_.Prepare(sampleRate * kEngineFactor, true);
-        outputStage_.Reset();
+        modulation_.Prepare(sampleRate * kEngineFactor, kEngineFactor == kOversampledEngineFactor);
+        if constexpr (kEngineFactor == kOversampledEngineFactor) {
+            outputStage_.Reset();
+        } else {
+            hostRateEngineSamples_ = 0;
+            hostRateMatrixFrames_ = 0;
+        }
 
         // The audio-path DSP units below are a
         // SEPARATE set of instances from modulation_'s own private VCOs
@@ -538,7 +561,9 @@ public:
                 48000.0 / synth::kDefaultTargetComputeIntervalSamples,
                 sampleRate / static_cast<double>(targetComputeInterval)),
         });
-        parameters_.ConfigureEngineRate();
+        if constexpr (kEngineFactor == kOversampledEngineFactor) {
+            parameters_.ConfigureEngineRate();
+        }
         // The ASR gate is not forced permanently on -- it is driven per-sample in
         // ProcessBlock() from the master clock's transport quarter-note
         // pulse (see TransportQuarterNotesAt()/the gate computation there).
@@ -1324,28 +1349,35 @@ public:
             wasTransportRunning_ = transportRunningNow;
             wasFreezeLatched_ = freezeLatchedNow;
 
-            // Sources and audio advance at engine cadence. The bridge filters
-            // sources, evaluates the complete editable tree plus Fuego once
-            // per host frame, then publishes four interpolated, low-passed root caches.
-            const auto output = outputStage_.ProcessHostFrame(absoluteOutputSample,
-                [&, this](std::uint64_t internalSample) {
-                    const std::size_t phase = internalSample % kEngineFactor;
-                    const auto vcoDrive = [this](std::size_t voice) {
-                        return FroggersModulationSlate::VcoDrive{
-                            RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::Pitch)),
-                            RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::Shape)),
-                            RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::PhaseMod))};
-                    };
-                    if (transportRunningNow) {
-                        auto position = transportQuarterNotes;
-                        if (position && quarterNotesPerSample) *position += phase * *quarterNotesPerSample;
-                        modulation_.Step(vcoDrive(0), vcoDrive(1), vcoDrive(2), position,
-                            externalAudioInputView.SampleOrSilence(0, frame));
-                    }
+            const auto renderEngineFrame = [&, this](std::uint64_t internalSample) {
+                const std::size_t phase = internalSample % kEngineFactor;
+                const auto vcoDrive = [this](std::size_t voice) {
+                    return FroggersModulationSlate::VcoDrive{
+                        RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::Pitch)),
+                        RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::Shape)),
+                        RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::PhaseMod))};
+                };
+                if (transportRunningNow) {
+                    auto position = transportQuarterNotes;
+                    if (position && quarterNotesPerSample) *position += phase * *quarterNotesPerSample;
+                    modulation_.Step(vcoDrive(0), vcoDrive(1), vcoDrive(2), position,
+                        externalAudioInputView.SampleOrSilence(0, frame));
+                }
+                if constexpr (kEngineFactor == kOversampledEngineFactor) {
                     parameters_.ProcessEngineSample(absoluteOutputSample, phase, transportRunningNow);
-                    const auto audio = RouteAudioSample();
-                    return std::array<float, 2>{audio.l, audio.r};
-                });
+                } else {
+                    parameters_.ProcessSample(absoluteOutputSample);
+                    ++hostRateMatrixFrames_;
+                }
+                const auto audio = RouteAudioSample();
+                return std::array<float, 2>{audio.l, audio.r};
+            };
+            std::array<float, 2> output;
+            if constexpr (kEngineFactor == kOversampledEngineFactor) {
+                output = outputStage_.ProcessHostFrame(absoluteOutputSample, renderEngineFrame);
+            } else {
+                output = renderEngineFrame(absoluteOutputSample);
+            }
             // Reconstruction can overshoot even bounded engine samples.
             // Enforce the device's full-scale bound after the final filter.
             const dsp::StereoSample sample{
@@ -1786,12 +1818,15 @@ private:
     // Ring Mod occupies slots 9-11; PM runs at its fixed rate.
     std::array<float, 3> RouteAudioBank() {
         std::array<float, 3> vcoOut{};
+        constexpr auto processVco = kEngineFactor == kOversampledEngineFactor
+            ? &dsp::Vco::ProcessEngineSample : &dsp::Vco::Process;
         for (std::size_t i = 0; i < audioVcos_.size(); ++i) {
-            vcoOut[i] = audioVcos_[i].ProcessEngineSample(RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::Pitch)),
-                                               RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::Shape)),
-                                               RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::PhaseMod)),
-                                               RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::RingMod)),
-                                               sampleRate_);
+            vcoOut[i] = (audioVcos_[i].*processVco)(
+                RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::Pitch)),
+                RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::Shape)),
+                RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::PhaseMod)),
+                RoutedKnob(FroggersBankId::Audio, AudioSlot(i, VcoSlotRole::RingMod)),
+                sampleRate_);
         }
         return vcoOut;
     }
@@ -2057,6 +2092,9 @@ private:
     // rather than reading raw values, which is why this citation chain
     // exists.
     dsp::StereoSample RouteAudioSample() {
+        if constexpr (kEngineFactor == 1) {
+            ++hostRateEngineSamples_;
+        }
         const std::array<float, 3> vcoOut = RouteAudioBank();
         const float chainIn = RouteEnvelopeBank(vcoOut);
         const float driveOut = RouteDriveBank(chainIn);
@@ -2328,9 +2366,11 @@ private:
     // instances from modulation_'s private VCOs -- see this class's
     // PrepareToPlay() comment.
     float hostSampleRate_ = 48000.0f;
-    float sampleRate_ = 192000.0f;
-    using OutputDecimator = synth::FirDecimator<kEngineFactor, 2, synth::kFourToOneDecimatorTaps>;
-    synth::OversampledOutputStage<kEngineFactor, 2, OutputDecimator> outputStage_{
+    float sampleRate_ = 48000.0f * kEngineFactor;
+    std::uint64_t hostRateEngineSamples_ = 0;
+    std::uint64_t hostRateMatrixFrames_ = 0;
+    using OutputDecimator = synth::FirDecimator<kOversampledEngineFactor, 2, synth::kFourToOneDecimatorTaps>;
+    synth::OversampledOutputStage<kOversampledEngineFactor, 2, OutputDecimator> outputStage_{
         OutputDecimator{synth::FourToOneDecimatorCoefficients()}};
     // Collapsed from three separately-named dsp::Vco audioVco1_/
     // audioVco2_/audioVco3_ members into one std::array -- dsp::Vco is

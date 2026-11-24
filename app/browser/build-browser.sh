@@ -40,6 +40,7 @@ if [ ! -d node_modules ]; then
 fi
 npm run build
 
+EMCC_CFLAGS="${EMCC_CFLAGS:+${EMCC_CFLAGS} }-DFROGGERS_BROWSER_HOST_RATE" \
 node dist/src/build-browser-apps.mjs \
   --manifest "$MANIFEST" \
   --allowed-source-root "$REPO_ROOT/app" \

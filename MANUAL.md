@@ -2,7 +2,7 @@
 
 This is the manual for **Frogg3rs**, a modular synthesizer program running on the Sheaf design platform.
 
-At a 48 kHz audio-device rate, the sound engine runs at 192 kHz and the modulation matrix updates at 48 kHz. Recordings use the audio-device rate.
+At a 48 kHz audio-device rate, the native sound engine runs at 192 kHz and the modulation matrix updates at 48 kHz. In the browser, the sound engine and modulation matrix both run at the device rate. Recordings use the audio-device rate on both paths.
 
 The same instrument core runs in five hosts:
 

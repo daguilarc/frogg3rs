@@ -399,6 +399,7 @@ TEST_CASE(stop_silences_curve_one_grace_active_voice_within_bound) {
     // Liveness gate (a positive control): the arm must actually
     // be audible before Stop, or a silent-by-accident run would make the
     // post-Stop assertions below vacuous.
+    std::cout << "  pre-Stop peak=" << prestopPeak << "\n";
     REQUIRE_TRUE(prestopPeak > 0.05f);
 
     rig.StopAt(timestamp);
@@ -419,10 +420,34 @@ TEST_CASE(stop_silences_curve_one_grace_active_voice_within_bound) {
         for (float sample : frame.channels) postStopPeak = std::max(postStopPeak, std::fabs(sample));
     }
     REQUIRE_TRUE(!rig.SawNaN());
+    std::cout << "  post-release peak=" << postStopPeak << "\n";
     REQUIRE_TRUE(postStopPeak < 1.0e-4f);
 }
 
 // Non-power-of-two blocks exercise cadence across callback boundaries.
+#if defined(FROGGERS_BROWSER_HOST_RATE)
+TEST_CASE(browser_engine_and_matrix_run_once_per_host_frame_and_record_at_host_rate) {
+    for (const double sampleRate : {48000.0, 96000.0}) {
+        synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+            64, UseScratchRuntimeDataPaths("browser_host_rate"),
+            {.sampleRate = sampleRate, .blockSize = 37});
+        auto& app = rig.Application();
+        const auto engineBefore = app.EngineSamplesProcessed();
+        const auto matrixBefore = app.MatrixFramesProcessed();
+        rig.RunBlocks(3);
+        const auto engineFrames = app.EngineSamplesProcessed() - engineBefore;
+        const auto matrixFrames = app.MatrixFramesProcessed() - matrixBefore;
+        std::cout << "  host rate=" << sampleRate << " engine frames=" << engineFrames
+                  << " matrix frames=" << matrixFrames << std::endl;
+        REQUIRE_TRUE(engineFrames == 111);
+        REQUIRE_TRUE(matrixFrames == 111);
+        REQUIRE_TRUE(app.EngineSampleRate() == sampleRate);
+        REQUIRE_TRUE(app.MatrixSampleRate() == sampleRate);
+        REQUIRE_TRUE(app.RecordSampleRate() == sampleRate);
+        REQUIRE_TRUE(!rig.SawNaN());
+    }
+}
+#else
 TEST_CASE(engine_runs_four_samples_per_host_matrix_frame_and_records_at_host_rate) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
         64, UseScratchRuntimeDataPaths("rate_split"),
@@ -438,6 +463,7 @@ TEST_CASE(engine_runs_four_samples_per_host_matrix_frame_and_records_at_host_rat
     REQUIRE_TRUE(app.RecordSampleRate() == 48000.0f);
     REQUIRE_TRUE(!rig.SawNaN());
 }
+#endif
 
 }  // namespace
 

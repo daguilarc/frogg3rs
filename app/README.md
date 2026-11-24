@@ -7,13 +7,18 @@ at `External/Sheaf`. Development tracks a fork of it rather than upstream.
 
 ## Audio and matrix rates
 
-At the preferred 48 kHz device rate, the audio engine and modulation sources run
-at 192 kHz. The editable modulation matrix and Fuego/UI phases run at 48 kHz;
+On native hosts, the audio engine and modulation sources run at 192 kHz at
+the preferred 48 kHz device rate. The editable modulation matrix and Fuego/UI
+phases run at 48 kHz;
 filtered sources feed each evaluation, and processed parameter values interpolate
 across four engine samples and pass through a low-pass that removes the
 interpolation images. Other device rates retain the same 4:1 ratio.
-Recording and scope history stay at device rate. The output FIR adds 143 engine
-samples (35.75 device samples) of delay; the plugin reports 36 samples.
+The native output FIR adds 143 engine samples (35.75 device samples) of delay.
+The plugin reports 36 samples.
+
+Browser builds run the audio chain, modulation sources, and matrix at the
+device rate. The oscillators and Drive keep their local oversampling.
+Recording and scope history run at the device rate on both paths.
 
 The reusable bridge and Lean behavior model live in Sheaf's `projects/synth`.
 With Lean 4.32.0 installed, `make -C External/Sheaf/projects/synth formal-test`
