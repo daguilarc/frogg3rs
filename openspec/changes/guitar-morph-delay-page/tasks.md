@@ -20,7 +20,7 @@ Consumer: the guitarist turning TIME/GRAN live — without numbers, slew and cli
 ## 3. DSP in `src/core/` (host-testable, no daisy headers)
 - [x] 3.1 Mappings (`DelayMappings.hpp`) + tests: spec "Parameter mappings" scenarios.
 - [x] 3.2 History buffer, conventional reader, feedback protector (`MorphDelay.hpp`) + tests: spec "Conventional delay" scenarios and this slew assertion: on the isolated reader (not the full chain — its default output already steps rail to rail, `research/thresholds.md` 1.2), a 440 Hz sine at 0.5, FDBK 0, TIME stepped from 350 ms to T2 ∈ {360 ms, 420 ms, 500 ms, 970 ms, 1500 ms} (420 and 970 ms added: 500 and 1500 ms jumps are whole 440 Hz cycles, so an unsmoothed jump is invisible there) in one block: the wet output's max sample step ≤ S·(1 + |T2 − 350 ms|/0.298 s)·1.05, where S is the max step of the same run with TIME held; and the same check fails on a copy with smoothing removed.
-- [ ] 3.3 Diffuser (four all-pass stages, C2) + tests: spec "Diffusion" scenarios.
+- [x] 3.3 Diffuser (four all-pass stages, C2) + tests: spec "Diffusion" scenarios.
 - [ ] 3.4 Granular reader with the closed-form read guard + tests: spec "Granular reader" and "Morph" scenarios, GRAN-sweep assertion: with both readers running on a 440 Hz sine, GRAN stepped 0→1 and 1→0 in one block, the wet max step ≤ max(S_c, S_g) + D·2P, where S_c/S_g are each reader's own max step in that run, D the largest per-sample change of the smoothed GRAN value, P the larger reader peak — and the check fails on a copy that resets grain voices on a GRAN change; WAV exports of pitch, cloud and recursion cases to `test/firmware/out/` (gitignored).
 - [ ] 3.5 Robustness run: spec "Robustness" under the sanitizer target.
 

@@ -34,7 +34,10 @@ subtracted from every read age, so the echo still arrives at `TIME` (Valhalla De
 length plus straight length equals the displayed time). At `DIFF` = 0 the all-pass stages have
 `g` = 0 and are pure delays whose sum the subtraction cancels, so `DIFF` = 0 is transparent
 (timing exact, unity gain). Stage lengths keep Dattorro's input-diffuser ratios 142:107:379:277
-(Dattorro 1997, nonuniform), read with linear interpolation, lengths smoothed like TIME.
+(Dattorro 1997, nonuniform), as integer lengths M_i = round(fraction_i · L_ap) taken from the smoothed L_ap; the straight read
+subtracts ΣM_i exactly, so at `g` = 0 the network is an exact integer delay with no interpolation
+loss. Stages update round-robin, one stage per sample, so ΣM_i changes in one stage at a time; while
+SIZE moves slowly each update moves one read by one sample.
 
 ## 2. Parameter mappings (x = normalized value after mod and fuego)
 

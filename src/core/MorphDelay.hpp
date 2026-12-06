@@ -2,9 +2,10 @@
 
 // The Guitar Delay page's engine (design.md sections 1, 3, 4, 6), conventional reader only.
 // Header-only, no daisy headers, no allocation: the caller lends 2^19 floats of history
-// storage (SDRAM on hardware). Task 3.2 builds the history buffer, the three-tap conventional
-// reader with the PTCH LFO, the feedback protector and the wet-output saturator. The diffuser
-// (task 3.3) and the granular reader (task 3.4) have named stages below that are identities for now.
+// storage and four all-pass buffers (SDRAM on hardware). Task 3.2 builds the history buffer, the
+// three-tap conventional reader with the PTCH LFO, the feedback protector and the wet-output
+// saturator. Task 3.3 adds the four-stage Schroeder diffuser (design 1, C1, C2). The granular
+// reader (task 3.4) has a named stage below that is an identity for now.
 //
 // Per sample: read -> wet -> feedback protector -> write(input + feedback).
 // SetParams runs once per block; Process runs per sample.
@@ -24,6 +25,11 @@ public:
     static constexpr double kGuard = 2.0;                // G: interpolation reads floor and floor+1
     static constexpr double kAgeSmooth = 0.00007;        // per-sample one-pole on age (design 4), tau ~ 0.298 s
     static constexpr double kLfoHz = 0.5;
+    // Diffuser (design 1, C2): stage lengths M_i = round(f_i * L_ap), f_i = Dattorro 142:107:379:277.
+    static constexpr int kStages = 4;
+    static constexpr uint32_t kApSize[kStages] = {65536, 32768, 131072, 131072};   // power-of-two buffers
+    static constexpr double kApRatio[kStages] = {142.0 / 905.0, 107.0 / 905.0, 379.0 / 905.0, 277.0 / 905.0};
+    static constexpr float kApCoeffMax = 0.75f;          // g = 0.75 * DIFF
     static constexpr float kDcBlockR = 0.998691f;        // 10 Hz at 48 kHz
     static constexpr float kSatKnee = 0.5f;              // identity up to here
     static constexpr float kSatCeiling = 0.95f;          // asymptote of the knee; below 1.0
@@ -44,10 +50,15 @@ public:
         return std::copysign(y, x);
     }
 
-    // Storage must hold kCapacity floats; the engine never owns or grows it.
-    void Init(float* storage, float sampleRate)
+    // `storage` must hold kCapacity floats and `ap[i]` kApSize[i] floats; the engine never owns
+    // or grows them.
+    void Init(float* storage, float* const ap[kStages], float sampleRate)
     {
         m_buf = storage;
+        for (int i = 0; i < kStages; ++i)
+        {
+            m_ap[i] = ap[i];
+        }
         m_fs = sampleRate;
         Clear();
     }
@@ -56,6 +67,14 @@ public:
     void Clear()
     {
         std::fill(m_buf, m_buf + kCapacity, 0.0f);
+        for (int i = 0; i < kStages; ++i)
+        {
+            std::fill(m_ap[i], m_ap[i] + kApSize[i], 0.0f);
+            m_apM[i] = 0;
+        }
+        m_apW = 0;
+        m_apSum = 0;
+        m_apTurn = 0;
         m_wp = 0;
         m_written = 0;
         m_dcX1 = 0.0f;
@@ -68,11 +87,11 @@ public:
 #endif
     }
 
-    // Normalized x values after mod and fuego. DIFF (task 3.3), SIZE's grain meaning,
-    // GRAN's grain side and PTCH's increment (task 3.4) are not used yet.
+    // Normalized x values after mod and fuego. SIZE's grain meaning, GRAN's grain side and
+    // PTCH's increment (task 3.4) are not used yet.
     void SetParams(float time, float fdbk, float diff, float gran, float size, float ptch, float sprd)
     {
-        (void)diff;
+        m_apGTarget = kApCoeffMax * DelayMappings::Clamp01(diff);
         double timeSamples = static_cast<double>(DelayMappings::TimeSeconds(time)) * m_fs;
         m_timeTarget = timeSamples;
         m_lapTarget = static_cast<double>(DelayMappings::Clamp01(size)) * (timeSamples - kGuard);
@@ -86,6 +105,13 @@ public:
             m_lap = m_lapTarget;
             m_sprd = m_sprdTarget;
             m_depth = m_depthTarget;
+            m_apG = m_apGTarget;
+            m_apSum = 0;
+            for (int i = 0; i < kStages; ++i)
+            {
+                m_apM[i] = StageLengthFor(i);
+                m_apSum += m_apM[i];
+            }
             m_primed = true;
         }
     }
@@ -102,6 +128,18 @@ public:
         m_lap += kAgeSmooth * (m_lapTarget - m_lap);
         m_sprd += kAgeSmooth * (m_sprdTarget - m_sprd);
         m_depth += kAgeSmooth * (m_depthTarget - m_depth);
+        m_apG += kAgeSmooth * (m_apGTarget - m_apG);
+
+        // Integer stage lengths from the smoothed L_ap, one stage per sample in round-robin, so ΣM_i
+        // moves by at most one sample per sample (design C2). The straight read subtracts the actual
+        // current sum, so timing stays exact whichever stage has caught up.
+        {
+            const int i = static_cast<int>(m_apTurn);
+            m_apTurn = (m_apTurn + 1) & (kStages - 1);
+            const uint32_t m = StageLengthFor(i);
+            m_apSum += m - m_apM[i];
+            m_apM[i] = m;
+        }
 
         double lfo = m_depth * SDDSine::Evaluate(static_cast<float>(m_phase));
         m_phase += kLfoHz / m_fs;
@@ -113,7 +151,7 @@ public:
         float conv = 0.0f;
         for (int k = 0; k < 3; ++k)
         {
-            double age = ClampAge(m_time * ratio[k] - m_lap + lfo);
+            double age = ClampAge(m_time * ratio[k] - static_cast<double>(m_apSum) + lfo);
 #ifdef FROGGERS_TEST_INSTRUMENTATION
             m_tapAge[k] = age;
 #endif
@@ -135,6 +173,7 @@ public:
         }
 #ifdef FROGGERS_TEST_INSTRUMENTATION
         m_wet = out;
+        m_diffused = wet;
         m_lastFeedback = fb;
 #endif
         return out;
@@ -144,6 +183,9 @@ public:
 
 #ifdef FROGGERS_TEST_INSTRUMENTATION
     float LastWet() const { return m_wet; }
+    float LastDiffused() const { return m_diffused; }
+    uint32_t StageLength(int i) const { return m_apM[i]; }
+    uint32_t StageSum() const { return m_apSum; }
     float LastFeedback() const { return m_lastFeedback; }
     double TapAge(int k) const { return m_tapAge[k]; }
     uint64_t ReadCount() const { return m_readCount; }
@@ -152,6 +194,8 @@ public:
 #endif
 
 private:
+    uint32_t StageLengthFor(int i) const { return static_cast<uint32_t>(std::lround(kApRatio[i] * m_lap)); }
+
     static double ClampAge(double age)
     {
         return std::min(std::max(age, kGuard), static_cast<double>(kCapacity) - kGuard);
@@ -174,9 +218,30 @@ private:
         return a + frac * (b - a);
     }
 
-    // Task 3.3: four all-pass stages, applied to the morphed wet signal (design 1, C1).
-    // Identity here, so with SIZE > 0 the echo arrives L_ap early until the diffuser lands.
-    float Diffuse(float x) { return x; }
+    // Four Schroeder all-pass stages in series on the morphed wet signal (design 1, C1, C2):
+    //   v[n] = x[n] + g v[n-M];  y[n] = -g v[n] + v[n-M]   (integer reads, no interpolation).
+    // At g = 0 each stage is the exact M-sample delay that the straight read subtracted. A stage
+    // with M = 0 passes x through (its recursion would be algebraic) but still records it, so a
+    // stage that later grows reads real history.
+    float Diffuse(float x)
+    {
+        const float g = static_cast<float>(m_apG);
+        for (int i = 0; i < kStages; ++i)
+        {
+            const uint32_t mask = kApSize[i] - 1;
+            const uint32_t m = m_apM[i];
+            float v = x;
+            if (m != 0)
+            {
+                const float delayed = m_ap[i][(m_apW - m) & mask];
+                v = x + g * delayed;
+                x = -g * v + delayed;
+            }
+            m_ap[i][m_apW & mask] = v;
+        }
+        ++m_apW;
+        return x;
+    }
 
     // DC blocker, soft saturator, finite guard (design 6). A non-finite sample becomes 0 and
     // resets the blocker so it cannot poison later samples.
@@ -195,6 +260,12 @@ private:
     }
 
     float* m_buf = nullptr;
+    float* m_ap[kStages] = {nullptr, nullptr, nullptr, nullptr};
+    uint32_t m_apM[kStages] = {0, 0, 0, 0};
+    uint32_t m_apSum = 0;
+    uint32_t m_apW = 0;
+    uint32_t m_apTurn = 0;
+    double m_apG = 0.0, m_apGTarget = 0.0;
     float m_fs = 48000.0f;
     uint32_t m_wp = 0;
     uint32_t m_written = 0;
@@ -213,6 +284,7 @@ private:
 
 #ifdef FROGGERS_TEST_INSTRUMENTATION
     float m_wet = 0.0f;
+    float m_diffused = 0.0f;
     float m_lastFeedback = 0.0f;
     double m_tapAge[3] = {0.0, 0.0, 0.0};
     mutable uint64_t m_readCount = 0;

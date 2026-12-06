@@ -63,7 +63,7 @@ The conventional reader SHALL read three taps from the shared history buffer wit
 - **WHEN** SPRD = 0
 - **THEN** an impulse yields one echo per feedback cycle
 - **WHEN** SPRD = 1, FDBK 0, TIME 100 ms
-- **THEN** echoes appear at 4,800, 6,000 and 8,400 samples (±1) with peaks 1/3 each (±0.01), and their sum is 1.0 ± 0.01
+- **THEN** for a 0.5-amplitude impulse (the wet saturator is the identity up to 0.5) echoes appear at 4,800, 6,000 and 8,400 samples (±1) with peaks 0.5/3 each (±0.005), and their sum is 0.5 ± 0.005
 
 #### Scenario: PTCH LFO
 - **WHEN** PTCH is centred
@@ -77,11 +77,11 @@ The diffuser SHALL leave echo timing and gain unchanged at DIFF = 0 for every SI
 
 #### Scenario: DIFF zero is transparent at any SIZE
 - **WHEN** DIFF = 0 and SIZE ∈ {0, 0.5, 1}
-- **THEN** an impulse's first echo lands at TIME ± 1 sample with peak 1.0 ± 0.01 and no other non-zero samples before the next feedback cycle
+- **THEN** a 0.5-amplitude impulse's first echo lands at TIME ± 1 sample with peak 0.5 ± 0.005 and no non-zero samples outside TIME ± 1 sample before the next feedback cycle
 
 #### Scenario: DIFF spreads energy in time
 - **WHEN** DIFF = 1, SIZE = 0.5, TIME 200 ms, FDBK 0
-- **THEN** the first echo's 90 %-energy width is at least 10× its width at DIFF = 0, and its total energy is 1.0 ± 5 %
+- **THEN** for a 0.5-amplitude impulse the first echo's 90 %-energy width is at least 10× its width at DIFF = 0, and its total energy is 0.25 ± 5 %
 
 ### Requirement: Granular reader is safe, pitched and bounded
 
