@@ -4,6 +4,15 @@ project(froggers_firmware_tests CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# AddressSanitizer + UndefinedBehaviorSanitizer for the host tests. Off by
+# default; `make firmware-test-sanitize` turns it on in its own build dir.
+# UB reports abort (-fno-sanitize-recover=undefined) so ctest sees a failure.
+option(FROGGERS_SANITIZE "Build the firmware tests with ASan + UBSan" OFF)
+if(FROGGERS_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 set(CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../src/core")
 
 function(add_firmware_test name)

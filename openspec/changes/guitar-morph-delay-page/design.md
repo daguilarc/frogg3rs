@@ -76,8 +76,11 @@ inside `DaisyIO::Init` after the engine is constructed (repo-map F3). A hardware
 Taps: age_k = TIME · (1, 1 + 0.25 s, 1 + 0.75 s); weights (1 − 2s/3, s/3, s/3) sum to 1 and the
 secondary taps are 0 at s = 0 (spec's starting ratios kept). One 0.5 Hz sine LFO
 (`SDDSine`-style phase accumulator) adds 5·b ms to every tap's age. Ages are clamped to
-[G, capacity − G]. TIME and L_ap are smoothed by a one-pole on the age in samples whose time
-constant comes from task 2 (the existing 1 kHz `RuntimeParam` is too fast, repo-map Q2).
+[G, capacity − G]. TIME and L_ap are smoothed by a per-sample one-pole on the age in samples with coefficient 0.00007
+(τ ≈ 0.298 s), the value Electro-Smith's own Daisy `MultiEffect` example uses for its delay time
+(`research/thresholds.md` 1.1; sourced range 32–298 ms). The existing 1 kHz `RuntimeParam` is too
+fast (repo-map Q2). A one-pole on age gives read rate 1 − dA/dt, so a large TIME jump glides with
+pitch, briefly reading backward for jumps larger than τ; that is the tape-style behaviour asked for.
 
 ## 5. Granular reader
 

@@ -138,7 +138,7 @@ struct DaisyIO
 
         SetLedTracked(7, 0.0f);
 
-        for (size_t i = 0; i < Parameter::x_numParameters; i++)
+        for (size_t i = 0; i < daisy::DaisyField::KNOB_LAST; i++)
         {
             m_pageManager.KnobUpdate(i, m_field.knob[i].Process());
             SetLedTracked(i + 16, m_pageManager.IsTracking(i) ? 1.0f : 0.0f);
@@ -214,7 +214,7 @@ struct DaisyIO
         daisy::System::Delay(100);
 
         m_field.ProcessAllControls();
-        for (size_t i = 0; i < Parameter::x_numParameters; i++)
+        for (size_t i = 0; i < daisy::DaisyField::KNOB_LAST; i++)
         {
             m_pageManager.m_knobPositions[i] = m_field.knob[i].Process();
         }
