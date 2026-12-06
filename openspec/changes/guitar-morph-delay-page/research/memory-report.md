@@ -9,7 +9,7 @@ Toolchain: /Applications/ArmGNUToolchain/14.3.rel1. Builds run one at a time wit
 | Guitar `make PROFILE=1` | 88,796 | 1,500 | 3,684,036 | — | 128,684 B | same |
 | Solo now | 85,008 | 1,500 | 189,704 | 86,516 B | 173,296 B | 0 |
 
-Solo's `.bin` is byte-identical to the pre-delay build (checked with `cmp` during tasks 4.1 and 4.2/4.3); its text grew 64 B
+Solo's `.bin` differs from origin/main by two bytes (the knob-loop bounds 10→8, two compare instructions); its text grew 64 B
 against the repo-map baseline only from the reorganizer fix (also on main as a07308fc).
 
 Placement (`arm-none-eabi-nm -S build/FroggersGuitar.elf`): all five delay buffers are `b` symbols in `.sdram_bss`

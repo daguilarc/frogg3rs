@@ -87,6 +87,8 @@ The left jack's level stays below 0.95 of full scale even at maximum feedback,
 because the echoes pass a soft ceiling; the right jack is not limited by the
 Delay page.
 
+Plugging in only the left jack gives echoes and no dry signal.
+
 The delay always runs on Guitar, on every page; the Delay page only sets how it
 sounds. At the default settings the left jack carries echoes 350 ms apart, each repeat
 35 % of the one before.
@@ -372,7 +374,8 @@ after the move; grains already playing finish as they started.
 act on **both processing mechanisms at the same time** at intermediate `GRAN`: `SIZE`
 sets the diffusion length and the grain length, `PTCH` sets the wobble and the
 transposition, `SPRD` sets the tap spacing and the grain scatter. Changes to
-`GRAN` glide over about 0.3 s, so a sweep (by hand or by CV) crossfades smoothly.
+`GRAN` follow a 0.3 s time constant: the crossfade reaches 95 % of its move after
+0.89 s and 99 % after 1.37 s, so a sweep (by hand or by CV) crossfades smoothly.
 
 **`DIFF` and `SIZE`: diffusion.** The combined echoes pass four all-pass filters
 in series before they are output and fed back. `DIFF` sets how strongly they smear
@@ -380,7 +383,9 @@ in series before they are output and fed back. `DIFF` sets how strongly they sme
 their total length, `SIZE × TIME` (less 2 samples; four stages at 142 : 107 : 379 : 277
 of that length). The length counts against `TIME`: the echo still arrives at `TIME`,
 with the smear occupying the last `SIZE × TIME` of it. Because diffusion works on the
-combined echoes, it acts at every `GRAN` setting.
+combined echoes, it acts at every `GRAN` setting. With `GRAN` at 0 % and `DIFF` at
+0 %, `SIZE` has no audible effect: it sets the smear length and the grain length,
+and neither is heard then.
 
 **Feedback.** The gain is `1.10 × (1 − (1 − x)²)`: 0 at 0 %, 0.35 at 17.4 %,
 0.825 at 50 %, exactly 1.0 (unity) at **69.8 % of travel (about 70 %)**, and 1.10
@@ -392,10 +397,13 @@ number is replaced by silence. `B1` / `B2` randomization can land `FDBK` above
 unity; that is within range.
 
 **Moving `TIME` glides like tape.** `TIME` (and the diffusion length) moves to a
-new setting over about 0.3 s, and the reader's speed changes while it moves. Turning
-`TIME` down plays the echoes faster (pitch up) during the glide; turning it up plays
-them slower (pitch down); an upward jump of more than about 0.3 s briefly plays
-backward. The echo's pitch settles when the glide ends.
+new setting with a 0.3 s time constant, and the reader's speed changes while it
+moves. Turning `TIME` down plays the echoes faster (pitch up) during the glide;
+turning it up plays them slower (pitch down); an upward jump of more than about
+0.3 s briefly plays backward. The move takes about 1.5 s to finish; how far the
+pitch bends depends on how far `TIME` moves. For example, turning `TIME` from 50 %
+to 30 % (71 ms to 13 ms) leaves the echo 119 cents sharp 0.3 s later and under
+5 cents after about 1.25 s.
 
 ### Mapping formulas
 
@@ -469,13 +477,12 @@ A knob at 25 % or 75 % gives ±6.35 st, not ±12.
 Percentages are knob positions (x × 100) after rounding; the values in brackets
 are what those positions map to. Anything not listed stays at its default (`TIME`
 350 ms, `FDBK` 0.35, `DIFF` 0, `GRAN` 0, `SIZE` 0, `PTCH` 50 %, `SPRD` 0), and
-`FUEG` is at 0. The settings are starting points; the text states what the
-settings are, not how they sound. For every patch, the left jack carries the
+`FUEG` is at 0. For every patch, the left jack carries the
 echoes and the right jack the dry signal; mix them outside the Field.
 
 | Patch | TIME | FDBK | DIFF | GRAN | SIZE | PTCH | SPRD |
 |-------|------|------|------|------|------|------|------|
-| Clean digital delay | 69 % (357 ms) | 17.4 % (0.35) | 0 | 0 | 0 | 50 % (0) | 0 |
+| Clean digital delay | 68.8 % (350 ms) | 17.4 % (0.35) | 0 | 0 | 0 | 50 % (0) | 0 |
 | Modulated tape-like delay | 65 % (254 ms) | 40 % (0.70) | 0 | 0 | 0 | 75 % (wobble 1.3 ms) | 0 |
 | Rhythmic multitap delay | 70 % (388 ms) | 30 % (0.56) | 0 | 0 | 0 | 50 % | 100 % (taps at 388, 485, 680 ms) |
 | Diffuse ambient delay | 73 % (502 ms) | 45 % (0.77) | 100 % (coeff 0.75) | 0 | 100 % (smear 502 ms) | 50 % | 0 |
@@ -489,11 +496,10 @@ echoes and the right jack the dry signal; mix them outside the Field.
 Notes on the patches:
 
 - **Clean digital delay** is the page's default: one tap, no diffusion, no pitch.
-  The settings above are the defaults rounded; at the exact defaults
-  (`TIME` 68.8 %) `TIME` is 350.0 ms.
+  The settings above are the defaults, `TIME` 68.8 % giving 350 ms.
 - **Modulated tape-like delay:** the wobble at `PTCH` 75 % is `5 ms × 0.264 = 1.3 ms`
   at 0.5 Hz, a peak speed change of `2π × 0.5 Hz × 1.3 ms ≈ 0.4 %` (about 7 cents).
-  Turn `TIME` while you play to hear the 0.3 s glide.
+  Turn `TIME` while you play to hear the glide.
 - **Rhythmic multitap delay:** at `SPRD` 100 % the three taps have equal weight
   (⅓ each). Lower `SPRD` for a stronger first tap.
 - **Diffuse ambient delay:** `SIZE` 100 % makes the smear as long as `TIME`.
@@ -543,8 +549,7 @@ toolchain 14.3.rel1):
 The SDRAM holds the delay's recording (2 MiB, 524,288 samples = 10.9 s) and the four
 diffusion buffers (1.44 MB in total). Solo contains no Delay page code and uses no SDRAM.
 
-**No CPU measurement exists yet.** Nobody has run this firmware on a Daisy Field.
-The only numbers above are sizes from a build; the figures for how much of the
+**No CPU figure for the Field exists yet.** The only numbers above are sizes from a build; the figures for how much of the
 audio deadline the delay uses have to come from the profiling build below.
 The target is a peak below 75 % of the callback deadline under the worst case you can
 create.
@@ -631,8 +636,7 @@ Log each case as case / settings / avg / peak. A case with a peak at or above 75
 means the target is missed there; a peak at or above 100 % means audible dropouts
 are possible. In both cases, note the settings and the page where it happened.
 
-**There is no hardware measurement yet.** Nobody has run this firmware on a Daisy
-Field, so no avg or peak figure exists for any case above. Do not read this
+**No hardware measurement exists yet.** No avg or peak figure exists for any case above. Do not read this
 manual's CPU section as a measured result.
 
 ---

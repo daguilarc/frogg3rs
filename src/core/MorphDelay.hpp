@@ -99,6 +99,7 @@ public:
         {
             g = Grain();
         }
+        m_active = 0;
 #ifdef FROGGERS_TEST_INSTRUMENTATION
         m_readCount = 0;
         m_ageViolations = 0;
@@ -227,6 +228,14 @@ public:
 
     uint32_t Written() const { return m_written; }
 
+    // Closed-form safe range of a grain's start age (design 5): the age A + (1 - r)n stays inside
+    // [G, written - G] for every n in [0, N]. The spawn is skipped when aMin > aMax.
+    struct GrainBounds { double aMin, aMax; };
+    static GrainBounds GrainStartBounds(double written, double r, double N)
+    {
+        return {kGuard + std::max(0.0, (r - 1.0) * N), written - kGuard - std::max(0.0, (1.0 - r) * N)};
+    }
+
 #ifdef FROGGERS_TEST_INSTRUMENTATION
     // One grain read and one grain spawn, handed to the test's own hooks.
     struct GrainReadRecord { double A, r, age; uint32_t n, N, w; };
@@ -313,8 +322,9 @@ private:
         const double D = m_sprd * (m_time * 0.5 + N);
         const double aReq = m_time - static_cast<double>(m_apSum) + u * D;
         const double w = static_cast<double>(std::min(m_written, kCapacity));
-        const double aMin = kGuard + std::max(0.0, (r - 1.0) * N);
-        const double aMax = w - kGuard - std::max(0.0, (1.0 - r) * N);
+        const GrainBounds bounds = GrainStartBounds(w, r, N);
+        const double aMin = bounds.aMin;
+        const double aMax = bounds.aMax;
         if (aMin > aMax)                                                           // GUARD-SKIP
         {
 #ifdef FROGGERS_TEST_INSTRUMENTATION

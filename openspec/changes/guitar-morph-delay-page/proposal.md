@@ -13,7 +13,7 @@ jack carries the dry signal alone (what the left jack carries today).
 ## What changes
 
 - New Guitar-only Delay page `TIME FDBK DIFF GRAN / SIZE PTCH SPRD FUEG`, third in the page order
-  (the slot Reverb holds on Solo). Solo is unchanged.
+  (the slot Reverb holds on Solo). Solo's only change is the knob-loop bound (its `.bin` differs from main by those two compare instructions).
 - New host-testable DSP in `src/core/`: one shared history buffer (2^19 floats in SDRAM), a
   three-tap conventional reader with PTCH delay-time LFO, an eight-voice granular reader, a
   four-stage all-pass diffuser on the morphed wet signal, and one feedback processor (DC block,
@@ -24,12 +24,12 @@ jack carries the dry signal alone (what the left jack carries today).
 - Optional `FROGGERS_PROFILE` build that shows audio-callback load from libDaisy `CpuLoadMeter`.
 - Sanitizer (ASan + UBSan) configuration for the firmware host tests.
 - Fix found during inspection: `DaisyIO` reads `knob[0..9]` but the Field has eight knobs
-  (`src/common/DaisyIO.hpp:141,217`, `KNOB_LAST` = 8), so rows 8–9 read past the array.
+  (`DaisyIO::ProcessControls` and `DaisyIO::Init`, `KNOB_LAST` = 8), so rows 8–9 read past the array.
 - `DAISY_MANUAL.md` documents the page, outputs, mappings, example patches and profiling.
 
 ## Not in scope
 
-Solo, the app (`app/`), Sheaf, presets (none exist on the Field), the Filter page's `DELF`/comb.
+Solo's Reverb and mixing (apart from the knob-loop bound), the app (`app/`), Sheaf, presets (none exist on the Field), the Filter page's `DELF`/comb.
 Hardware CPU load and audio are measured only by the owner on a Field; this change ships the
 profiling build and the procedure, and claims no hardware result.
 

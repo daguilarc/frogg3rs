@@ -1,3 +1,5 @@
+This research informed R9; R10 superseded R9.
+
 # Output limiter research: do commercial delays limit dry+wet output, or only wet/feedback?
 
 Date of research: 2026-12-05. Read `Desktop/omni-rule.md` before starting (it binds this task).

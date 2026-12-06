@@ -1,6 +1,6 @@
 # Design — guitar-morph-delay-page
 
-Sources: `rulings.md` (R1–R6), `research/owner-spec.md`, `research/repo-map.md` (firmware facts with
+Sources: `rulings.md` (R1–R12), `research/owner-spec.md`, `research/repo-map.md` (firmware facts with
 file:line), `research/diffusion-term-research.md`. Every number below was computed by the script in
 `research/numbers.md`. Items marked **[C]** are choices Claude filled where the rulings leave a gap;
 they are listed together at the end for the owner's task-order review.
@@ -16,11 +16,11 @@ mix   = conv + GRAN · (gran − conv)                # linear morph
 wet   = Diffuse(mix; g = DIFF·0.75, L_ap = SIZE·(TIME − G))
 fb    = Protect(FDBK_gain · wet)                   # DC block → soft sat → finite guard
 H.write(chain + fb)
-out[0] (left) = Limit(wet)                     # R10: wet only
+out[0] (left) = wet (after the wet saturator)    # R10: wet only
 ```
 
-`ProcessBlock` gains an optional second output pointer for the pre-delay signal; Solo and the
-existing tests pass `nullptr` and keep today's behaviour. R6: no headphone channel exists in the
+`ProcessBlockWetAndChain(in, wetOut, chainOut, n)` writes the wet signal and the pre-delay chain signal;
+`ProcessBlock` is unchanged, and Solo and the existing tests keep calling it. R6: no headphone channel exists in the
 callback, so R4 needs no code; whether the Field hardware has a headphone jack is undeterminable
 from the tree (repo-map Q4) and goes to the owner in the final report.
 
@@ -37,7 +37,8 @@ length plus straight length equals the displayed time). At `DIFF` = 0 the all-pa
 (Dattorro 1997, nonuniform), as integer lengths M_i = round(fraction_i · L_ap) taken from the smoothed L_ap; the straight read
 subtracts ΣM_i exactly, so at `g` = 0 the network is an exact integer delay with no interpolation
 loss. Stages update round-robin, one stage per sample, so ΣM_i changes in one stage at a time; while
-SIZE moves slowly each update moves one read by one sample.
+SIZE moves slowly each update moves one read by one sample. A fast TIME sweep at SIZE 1 moves ΣM_i by up to
+29 samples per sample (measured): round-robin limits the change to one stage per sample, not to one sample.
 
 ## 2. Parameter mappings (x = normalized value after mod and fuego)
 

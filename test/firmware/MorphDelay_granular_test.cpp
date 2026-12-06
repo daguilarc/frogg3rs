@@ -726,6 +726,48 @@ void TestClearReseeds()
     Check(SameBits(a, b), "Clear() reseeds the grain RNG and voices: the same input replays bit for bit");
 }
 
+// ---------------------------------------------------------------- Clear resets the voice count
+
+void TestClearResetsActive()
+{
+    Rig r;
+    r.p.gran = 1.0f;
+    r.p.time = XForTime(0.5f);
+    r.p.size = 1.0f;                                        // 500 ms grains: several live at once
+    auto noise = Noise(3 * 48000, 0.3f, 21);
+    r.Run(3 * 48000, [&](long n) { return noise[n]; });
+    const int before = r.d.ActiveVoices();
+    r.d.Clear();
+    std::printf("  clear: %d active voices before Clear(), %d after\n", before, r.d.ActiveVoices());
+    Check(before > 0, "clear: the setup left voices active (the check is not vacuous)");
+    Check(r.d.ActiveVoices() == 0, "Clear() resets the active-voice count");
+}
+
+// ---------------------------------------------------------------- Start-age bounds, closed form
+
+// Synthetic inputs against design 5 with G = 2: A_min = G + max(0, (r-1)N), A_max = w - G - max(0, (1-r)N).
+// Expected values are written out by hand, so each of the two max() terms is the only thing separating
+// a case from its plain-guard value.
+void TestGrainStartBounds()
+{
+    struct Case { const char* name; double w, r, N, aMin, aMax; bool skip; };
+    const Case cases[] = {
+        {"r = 1 (neither term)",           10000.0, 1.0, 4800.0, 2.0,    9998.0, false},
+        {"r = 2 ((r-1)N term, 4800)",      10000.0, 2.0, 4800.0, 4802.0, 9998.0, false},
+        {"r = 0.5 ((1-r)N term, 2400)",    10000.0, 0.5, 4800.0, 2.0,    7598.0, false},
+        {"r = 2, short history (skip)",     4000.0, 2.0, 4800.0, 4802.0, 3998.0, true},
+        {"r = 0, short history (skip)",     1000.0, 0.0, 4800.0, 2.0,   -3802.0, true},
+    };
+    for (const Case& c : cases)
+    {
+        const MorphDelay::GrainBounds b = MorphDelay::GrainStartBounds(c.w, c.r, c.N);
+        std::printf("  bounds %-30s aMin %.1f aMax %.1f\n", c.name, b.aMin, b.aMax);
+        Check(b.aMin == c.aMin, c.name);
+        Check(b.aMax == c.aMax, c.name);
+        Check((b.aMin > b.aMax) == c.skip, c.name);
+    }
+}
+
 // ---------------------------------------------------------------- WAV exports
 
 std::vector<float> Pluck(long count)
@@ -792,6 +834,8 @@ int main()
     TestRecursion();
     TestGranSweep();
     TestClearReseeds();
+    TestClearResetsActive();
+    TestGrainStartBounds();
     TestExports();
 
     if (g_failures != 0)

@@ -24,3 +24,6 @@ jobs:
 
       - name: Run firmware tests
         run: make firmware-test
+
+      - name: Run firmware tests under AddressSanitizer and UBSan
+        run: make firmware-test-sanitize

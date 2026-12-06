@@ -36,8 +36,6 @@ int main()
     Check(variantmix::SoloHasReverb(), "Solo has the reverb page");
     Check(!variantmix::GuitarHasReverb(), "Guitar has no reverb page");
 
-    // Page navigation wraps against the count, so removing the reverb page
-    // leaves no hole -- Guitar simply has one page fewer.
     // Spec "Guitar has a Delay page third in its page order": Guitar loses the reverb page and gains the
     // Delay page, so it has five pages like Solo -- no longer one fewer.
     Check(variantmix::SoloPageCount() == 5, "Solo has five pages");

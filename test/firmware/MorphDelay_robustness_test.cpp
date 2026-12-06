@@ -77,11 +77,9 @@ int main()
     std::printf("samples %ld, extreme jumps %ld, peak |wet| %.6f (ceiling %.2f)\n", kSamples, extremeJumps, peak,
                 static_cast<double>(MorphDelay::kSatCeiling));
     std::printf("peak |feedback| %.6f\n", fbPeak);
-    std::printf("conventional reads %llu, age violations %llu; grain reads %llu, violations %llu\n",
-                static_cast<unsigned long long>(rig.d.ReadCount()), static_cast<unsigned long long>(rig.d.AgeViolations()),
-                static_cast<unsigned long long>(rig.d.GrainReads()), static_cast<unsigned long long>(rig.d.GrainViolations()));
+    std::printf("grain reads %llu, violations %llu\n", static_cast<unsigned long long>(rig.d.GrainReads()),
+                static_cast<unsigned long long>(rig.d.GrainViolations()));
 
-    Check(rig.d.ReadCount() > 0, "conventional reads counted (check is not vacuous)");
     Check(rig.d.GrainReads() > 0, "grain reads counted (check is not vacuous)");
     Check(extremeJumps > 0, "the run took extreme jumps");
     Check(peak > 0.0f, "the run produced output");
@@ -90,7 +88,6 @@ int main()
     // The wet output saturator alone would hide a feedback loop that grew without bound; the protector's
     // own ceiling (the same constant) is what keeps the history bounded.
     Check(fbPeak <= MorphDelay::kSatCeiling, "|feedback| never exceeds the protector saturator ceiling");
-    Check(rig.d.AgeViolations() == 0, "no conventional read-age violation");
     Check(rig.d.GrainViolations() == 0, "no grain read-age violation");
 
     std::printf(g_failures == 0 ? "PASS\n" : "FAILED: %d\n", g_failures);

@@ -2,7 +2,7 @@
 
 Read first: `/Users/diegoaguilar-canabal/Desktop/omni-rule.md` (read in full). Rulings: `../rulings.md` (not restated).
 Consumer: the guitarist turning TIME/GRAN live (smooth bend vs click). Decision: the two numbers Claude writes into tasks 3.2 and 3.4.
-No source file edited. Harness: `clickbaseline.cpp` (this folder). Tree HEAD `f90a8e8d` (repo-map was taken at `f467b34a`; the engine file read here is today's).
+No source file edited. Harness (a one-off program, since removed): it fed noise and sine signals through `FroggersEngine::ProcessBlock` and printed the largest and 99.9th-percentile sample-to-sample step. Tree HEAD `f90a8e8d` (repo-map was taken at `f467b34a`; the engine file read here is today's).
 
 ## 1.1 Sourced practice for delay-time smoothing
 
@@ -27,7 +27,7 @@ Design consequence (analysis, not sourced): with a one-pole on age, the initial 
 
 Tap: output sample of `FroggersEngine::ProcessBlock` (whole Guitar chain, `FROGGERS_VARIANT_GUITAR=1`), 48 kHz, 48-sample blocks, 96000 samples per signal (2 s), engine fresh per signal, default knobs (`SetAllParamsTracking`, no knob changes), external input driven so the gate is open. Noise: `std::mt19937` seed 12345, `uniform_real_distribution<float>(-0.5, 0.5)`, 2400 samples on / 2400 off starting on. Windows: all (n>=1) and steady (n>=24000). Percentile: sorted |step|, ceil(0.999*N)-th.
 
-Command (run from repo root):
+Command (run from repo root; the harness file is no longer in the tree):
 ```
 clang++ -std=c++17 -O2 -DFROGGERS_VARIANT_GUITAR=1 -DFROGGERS_TEST_INSTRUMENTATION -Isrc/core openspec/changes/guitar-morph-delay-page/research/clickbaseline.cpp -o $SCRATCH/clickbaseline && $SCRATCH/clickbaseline
 ```
@@ -46,7 +46,7 @@ silence (osc only)         window=steady(n>=24000) samples=72000 maxStep=0.00427
 noise bursts 50/50 A=0.5   window=all(from n=1) samples=95999 maxStep=1.999238 p99.9=1.873782 outPeak=1.0039 n(step>0.5)=25261
 noise bursts 50/50 A=0.5   window=steady(n>=24000) samples=72000 maxStep=1.999238 p99.9=1.870255 outPeak=1.0039 n(step>0.5)=18852
 ```
-Analytic cross-check: 2*pi*440/48000 = 0.057596 per unit amplitude: 0.028798 at A=0.5, 0.057596 at A=1.0 (printed by the harness, line "analytic max step").
+Analytic cross-check: 2*pi*440/48000 = 0.057596 per unit amplitude: 0.028798 at A=0.5, 0.057596 at A=1.0 (the harness printed it on the line "analytic max step").
 
 Findings (open questions):
 1. The default Guitar chain is not near-transparent. Max step is ~2.0 (rail to rail; output peak 1.0039) for every external-input signal, 70x the analytic sine step. For the sine the p99.9 is 0.21 / 0.42 (7x the analytic step); 49 / 77 steps exceed 0.5 over 96000 samples. Oscillators alone (silence input) give max step 0.0073, so the large steps come from the external-input path at defaults; I did not locate the stage. Blocks execution of 3.2/3.4 as written? Yes if they assert "max step <= baseline": 2.0 is the physical limit, so a max-step check on the full chain cannot fail. A threshold from these numbers would pass whatever the delay does.
