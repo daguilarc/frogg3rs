@@ -1,0 +1,38 @@
+# Tasks — guitar-morph-delay-page
+
+Estimate: about 8 hours of delegated work plus one owner listening session on hardware.
+Executors run one at a time (shared files; 16 GB Mac). Each executor's deliverable is a report;
+code is a side effect. Every brief names `rulings.md`, `design.md` and the spec.
+
+## 0. Owner review
+- [x] 0.1 Owner reviews this task order and design choices C1–C5 once; recorded as a ruling.
+
+## 1. Measure what the assertions still lack (Sonnet, no source edits)
+Consumer: the guitarist turning TIME/GRAN live — without numbers, slew and click tests get thresholds filled toward green.
+- [ ] 1.1 Find sourced practice for delay-time smoothing that keeps tape-style pitch shifts (time constant or slew limit) and report the number with sources.
+- [ ] 1.2 On today's tree, measure the largest sample-to-sample step of the Guitar chain output for a 440 Hz full-scale sine and for guitar-like noise bursts; report it as the click baseline.
+- [ ] 1.3 Claude writes both numbers into tasks 3.2 and 3.4 assertions before dispatching them.
+
+## 2. Hygiene and test scaffolding
+- [ ] 2.1 Fix `DaisyIO` knob loops to the Field's eight knobs (`src/common/DaisyIO.hpp:141,217`). Consumer: every Field user (out-of-bounds reads of `knob[8..9]`). Check: both firmware builds succeed.
+- [ ] 2.2 Add a sanitizer configuration to `test/firmware` (ASan + UBSan) and a `make firmware-test-sanitize` target; show it red once on a deliberately out-of-bounds test copy. Consumer: a reader trusting the delay's memory safety.
+
+## 3. DSP in `src/core/` (host-testable, no daisy headers)
+- [ ] 3.1 Mappings (`DelayMappings.hpp`) + tests: spec "Parameter mappings" scenarios.
+- [ ] 3.2 History buffer, conventional reader, feedback protector (`MorphDelay.hpp`) + tests: spec "Conventional delay" scenarios and the TIME slew assertion from 1.3.
+- [ ] 3.3 Diffuser (four all-pass stages, C2) + tests: spec "Diffusion" scenarios.
+- [ ] 3.4 Granular reader with the closed-form read guard + tests: spec "Granular reader" and "Morph" scenarios, GRAN-sweep click assertion from 1.3; WAV exports of pitch, cloud and recursion cases to `test/firmware/out/` (gitignored).
+- [ ] 3.5 Robustness run: spec "Robustness" under the sanitizer target.
+
+## 4. Engine and firmware integration
+- [ ] 4.1 Guitar Delay page third, parameter reads at block rate, `ProcessBlock` pre-delay output pointer, Guitar `out[0]`/`out[1]` per R6, SDRAM storage, hardware-ready clear hook. Tests: spec "Delay page", "outputs split" (old-vs-new bit equality), page-change persistence; update `VariantMix_test` page count.
+- [ ] 4.2 OLED text rows for the Delay page (design §7). Check: a host test of the formatter for every row at x = 0, 0.5, default and 1 (PTCH centre prints 0).
+- [ ] 4.3 `FROGGERS_PROFILE` build with `CpuLoadMeter`, OLED readout outside the callback.
+- [ ] 4.4 Build both variants (and the profile build); report sizes, `.sdram_bss` placement from the map, free flash/RAM against the repo-map baseline.
+
+## 5. Docs
+- [ ] 5.1 `DAISY_MANUAL.md`: page list, outputs, Delay page table, mappings, PTCH knob positions from `research/numbers.md`, example patches, read-position limits, memory, profiling and the hardware stress procedure (spec §14 list). Check per `openspec/config.yaml` rules by a context that wrote none of it.
+
+## 6. Review and delivery
+- [ ] 6.1 One review round, separate contexts per axis (spec-vs-code, adversarial on the read guard and saturator, hygiene/blast radius on Solo); fix findings.
+- [ ] 6.2 Final report (spec §16 list) separating host-verified, compile-verified, hardware-unverified. Branch stays unmerged until the owner listens on a Field.
