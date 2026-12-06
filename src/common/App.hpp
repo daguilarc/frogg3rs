@@ -48,7 +48,13 @@ struct App
 
     void Process(daisy::AudioHandle::InputBuffer& in, daisy::AudioHandle::OutputBuffer& out, size_t size)
     {
+#ifdef FROGGERS_PROFILE
+        m_daisyIO.m_cpuMeter.OnBlockStart();
+#endif
         m_app.Process(in, out, size);
+#ifdef FROGGERS_PROFILE
+        m_daisyIO.m_cpuMeter.OnBlockEnd();
+#endif
     }
 
     void Init()

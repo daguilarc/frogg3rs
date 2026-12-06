@@ -22,6 +22,7 @@ app/browser/e2e/playwright-report/
 
 # Daisy firmware build output: the field firmware source is kept, its builds are not
 src/*/build/
+src/*/build-profile/
 
 # Host-side firmware test build output (cmake -S test/firmware -B test/firmware/build)
 test/firmware/build/

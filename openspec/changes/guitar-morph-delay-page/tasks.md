@@ -26,8 +26,8 @@ Consumer: the guitarist turning TIME/GRAN live — without numbers, slew and cli
 
 ## 4. Engine and firmware integration
 - [x] 4.1 Guitar Delay page third, parameter reads at block rate, `ProcessBlock` pre-delay output pointer, Guitar `out[0]`/`out[1]` per R6, SDRAM storage, hardware-ready clear hook. Tests: spec "Delay page", "outputs split" (old-vs-new bit equality), page-change persistence; update `VariantMix_test` page count.
-- [ ] 4.2 OLED text rows for the Delay page (design §7). Check: a host test of the formatter for every row at x = 0, 0.5, default and 1 (PTCH centre prints 0).
-- [ ] 4.3 `FROGGERS_PROFILE` build with `CpuLoadMeter`, OLED readout outside the callback.
+- [x] 4.2 OLED text rows for the Delay page (design §7). Check: a host test of the formatter for every row at x = 0, 0.5, default and 1 (PTCH centre prints 0).
+- [x] 4.3 `FROGGERS_PROFILE` build with `CpuLoadMeter`, OLED readout outside the callback.
 - [ ] 4.4 Build both variants (and the profile build); report sizes, `.sdram_bss` placement from the map, free flash/RAM against the repo-map baseline.
 
 ## 5. Docs

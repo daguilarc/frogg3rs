@@ -114,13 +114,14 @@ it cannot clip the codec; no separate jack limiter exists (R10).
 ## 7. UI
 
 Delay page rows draw text instead of the 72 px bar (5 px are free beside it today, repo-map §3):
-`TIME 350ms`, `FDBK 35%`, `DIFF 0%`, `GRAN 0%`, `SIZE 0%/5ms`, `PTCH 0.0/+0.0` (ms / st),
+`TIME 350ms`, `FDBK 35%`, `DIFF 0%`, `GRAN 0%`, `SIZE 0%/5ms`, `PTCH 0.0/0.0` (ms / st; a value that rounds to zero prints without a sign),
 `SPRD 0%`, `FUEG` keeps its bar. Pickup, badges and mod-assign rows are unchanged. **[C5]**
 
 ## 8. Profiling
 
 `FROGGERS_PROFILE=1` builds call `CpuLoadMeter` (exists, `daisy.h:67`, unused) around the
-callback; the main loop shows average/peak % on the OLED's top row. Deadline = 48 / 48 kHz = 1 ms.
+callback; the main loop shows average/peak % in the FUEG row's value area on every page; peak is since boot
+(all 16 keys are taken, so there is no reset). Deadline = 48 / 48 kHz = 1 ms.
 
 ## Choices for the owner's review
 
