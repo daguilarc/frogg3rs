@@ -30,6 +30,7 @@ add_firmware_test(ModMgr_test ModMgr_test.cpp)
 add_firmware_test(Parameter_fuego_test Parameter_fuego_test.cpp)
 add_firmware_test(DspModules_test DspModules_test.cpp)
 add_firmware_test(Page_test Page_test.cpp)
+add_firmware_test(DelayMappings_test DelayMappings_test.cpp)
 
 # One binary, both variants: each variant's engine is a separate translation
 # unit because the variant is a build-time define, and asserting them together
@@ -48,3 +49,4 @@ add_test(NAME VariantMix_test COMMAND VariantMix_test)
 add_test(NAME Parameter_fuego_test COMMAND Parameter_fuego_test)
 add_test(NAME DspModules_test COMMAND DspModules_test)
 add_test(NAME Page_test COMMAND Page_test)
+add_test(NAME DelayMappings_test COMMAND DelayMappings_test)
