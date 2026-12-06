@@ -34,6 +34,7 @@ add_firmware_test(DelayMappings_test DelayMappings_test.cpp)
 add_firmware_test(MorphDelay_conventional_test MorphDelay_conventional_test.cpp)
 add_firmware_test(MorphDelay_diffuser_test MorphDelay_diffuser_test.cpp)
 add_firmware_test(MorphDelay_granular_test MorphDelay_granular_test.cpp)
+add_firmware_test(MorphDelay_robustness_test MorphDelay_robustness_test.cpp)
 # The granular test exports listening WAVs here (gitignored).
 target_compile_definitions(MorphDelay_granular_test PRIVATE
     FROGGERS_TEST_OUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/out")
@@ -59,3 +60,4 @@ add_test(NAME DelayMappings_test COMMAND DelayMappings_test)
 add_test(NAME MorphDelay_conventional_test COMMAND MorphDelay_conventional_test)
 add_test(NAME MorphDelay_diffuser_test COMMAND MorphDelay_diffuser_test)
 add_test(NAME MorphDelay_granular_test COMMAND MorphDelay_granular_test)
+add_test(NAME MorphDelay_robustness_test COMMAND MorphDelay_robustness_test)
