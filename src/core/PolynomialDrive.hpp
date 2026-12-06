@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 
 #include "OPLowPassFilter.hpp"
@@ -134,8 +135,16 @@ struct DigitalReorganizer
 
     float Process(float input)
     {
+        // With no flip and no hashed bits every code maps to itself, so skip the work.
+        if (m_flip == 0 && m_hashBits == 0)
+        {
+            return input;
+        }
+
+        // Codes are 0..255. Clamp the code, not the signal: the remainder carries what lies
+        // past either end, so (x + 1) * 128 rounding to 256 no longer wraps +1 to -1.
         float inputUp = (input + 1) * 128;
-        uint8_t inputInt = std::round(inputUp);
+        uint8_t inputInt = static_cast<uint8_t>(std::min(255.0f, std::max(0.0f, std::round(inputUp))));
         float inputRemainder = inputUp - inputInt;
 
         inputInt ^= m_flip;

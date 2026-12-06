@@ -13,6 +13,7 @@
 #include "SampleRateReducer.hpp"
 #include "TanhSaturator.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -83,6 +84,43 @@ void TestOPLowPassFilter()
     }
     Check(std::fabs(last - dc) < 1e-4f, "OPLowPassFilter: driven with DC, the filter settles to the DC value");
     std::printf("OPLowPassFilter: first=%f last=%f target=%f\n", first, last, dc);
+}
+
+// DigitalReorganizer maps the signal onto 8-bit codes. At DIGR and HASH zero it is the
+// identity for every input, including the top code where (x + 1) * 128 rounds to 256; with
+// any flip or hash it stays finite and within the input's own range plus the half-code remainder
+// (1/256) that the mapping carries past either end code.
+void TestDigitalReorganizerRange()
+{
+    DigitalReorganizer zero;
+    zero.SetFlip(0.0f);
+    zero.SetHash(0.0f);
+    bool identity = true;
+    for (int i = -1050; i <= 1050; i++)
+    {
+        const float x = i * 0.001f;
+        identity = identity && zero.Process(x) == x;
+    }
+    identity = identity && zero.Process(0.9961f) == 0.9961f && zero.Process(1.0f) == 1.0f;
+    Check(identity, "DigitalReorganizer: at zero flip and hash every input in [-1.05, 1.05] passes unchanged");
+
+    bool bounded = true;
+    for (float flip : {0.1f, 0.6f, 1.0f})
+    {
+        for (float hash : {0.0f, 0.5f, 1.0f})
+        {
+            DigitalReorganizer r;
+            r.SetFlip(flip);
+            r.SetHash(hash);
+            for (int i = -1050; i <= 1050; i++)
+            {
+                const float x = i * 0.001f;
+                const float y = r.Process(x);
+                bounded = bounded && std::isfinite(y) && std::fabs(y) <= std::max(1.0f, std::fabs(x)) + 1.0f / 256.0f + 1e-6f;
+            }
+        }
+    }
+    Check(bounded, "DigitalReorganizer: with flip or hash the output is finite and within max(1, |x|) + 1/256");
 }
 
 // At zero drive (unity gain, flat coefficients, no fuzz, no hash/flip) a
@@ -262,6 +300,7 @@ int main()
     TestBiquadSection();
     TestComb();
     TestOPLowPassFilter();
+    TestDigitalReorganizerRange();
     TestFrogBlock();
     TestRGen();
     TestSDDSine();
