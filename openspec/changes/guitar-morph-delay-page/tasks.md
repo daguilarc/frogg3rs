@@ -31,7 +31,7 @@ Consumer: the guitarist turning TIME/GRAN live — without numbers, slew and cli
 - [x] 4.4 Build both variants (and the profile build); report sizes, `.sdram_bss` placement from the map, free flash/RAM against the repo-map baseline.
 
 ## 5. Docs
-- [ ] 5.1 `DAISY_MANUAL.md`: page list, outputs, Delay page table, mappings, PTCH knob positions from `research/numbers.md`, example patches, read-position limits, memory, profiling and the hardware stress procedure (spec §14 list). Check per `openspec/config.yaml` rules by a context that wrote none of it.
+- [x] 5.1 `DAISY_MANUAL.md`: page list, outputs, Delay page table, mappings, PTCH knob positions from `research/numbers.md`, example patches, read-position limits, memory, profiling and the hardware stress procedure (spec §14 list). Check per `openspec/config.yaml` rules by a context that wrote none of it.
 
 ## 6. Review and delivery
 - [ ] 6.1 One review round, separate contexts per axis (spec-vs-code, adversarial on the read guard and saturator, hygiene/blast radius on Solo); fix findings.
