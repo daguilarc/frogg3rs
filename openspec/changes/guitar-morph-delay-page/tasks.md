@@ -28,7 +28,7 @@ Consumer: the guitarist turning TIME/GRAN live — without numbers, slew and cli
 - [x] 4.1 Guitar Delay page third, parameter reads at block rate, `ProcessBlock` pre-delay output pointer, Guitar `out[0]`/`out[1]` per R6, SDRAM storage, hardware-ready clear hook. Tests: spec "Delay page", "outputs split" (old-vs-new bit equality), page-change persistence; update `VariantMix_test` page count.
 - [x] 4.2 OLED text rows for the Delay page (design §7). Check: a host test of the formatter for every row at x = 0, 0.5, default and 1 (PTCH centre prints 0).
 - [x] 4.3 `FROGGERS_PROFILE` build with `CpuLoadMeter`, OLED readout outside the callback.
-- [ ] 4.4 Build both variants (and the profile build); report sizes, `.sdram_bss` placement from the map, free flash/RAM against the repo-map baseline.
+- [x] 4.4 Build both variants (and the profile build); report sizes, `.sdram_bss` placement from the map, free flash/RAM against the repo-map baseline.
 
 ## 5. Docs
 - [ ] 5.1 `DAISY_MANUAL.md`: page list, outputs, Delay page table, mappings, PTCH knob positions from `research/numbers.md`, example patches, read-position limits, memory, profiling and the hardware stress procedure (spec §14 list). Check per `openspec/config.yaml` rules by a context that wrote none of it.
