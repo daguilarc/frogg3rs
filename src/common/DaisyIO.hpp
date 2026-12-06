@@ -2,6 +2,7 @@
 
 #include "FieldMutationQueue.hpp"
 #include "FieldSwitchGuard.hpp"
+#include "../core/FroggersVariant.hpp"
 #include "../core/Page.hpp"
 #include "../core/RefreshGate.hpp"
 #include "../core/SchmidtTrigger.hpp"
@@ -15,6 +16,11 @@ struct DaisyIO
     PageManager m_pageManager;
     daisy::DaisyField m_field;
     std::function<void(int)> m_buttonCallback;
+#if FROGGERS_HAS_DELAY_PAGE
+    // Runs once between m_field.Init() (which brings up SDRAM) and StartAudio. Unset is fine. Only
+    // the variant with SDRAM buffers carries it; Solo's binary has no hook.
+    std::function<void()> m_hardwareReadyCallback;
+#endif
     SchmidtTrigger m_gateTrigger{0.2f, 0.1f};
     float m_prevCv[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float m_cvPresence[4]{0.0f, 0.0f, 0.0f, 0.0f};
@@ -198,6 +204,12 @@ struct DaisyIO
     void Init(daisy::AudioHandle::AudioCallback process)
     {
         m_field.Init();
+#if FROGGERS_HAS_DELAY_PAGE
+        if (m_hardwareReadyCallback)
+        {
+            m_hardwareReadyCallback();
+        }
+#endif
 
         daisy::System::Delay(100);
 

@@ -39,6 +39,10 @@ add_firmware_test(MorphDelay_robustness_test MorphDelay_robustness_test.cpp)
 target_compile_definitions(MorphDelay_granular_test PRIVATE
     FROGGERS_TEST_OUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/out")
 
+# Guitar's Delay page inside the engine: the engine is compiled as the Guitar variant.
+add_firmware_test(DelayPage_test DelayPage_test.cpp)
+target_compile_definitions(DelayPage_test PRIVATE FROGGERS_VARIANT_GUITAR=1)
+
 # One binary, both variants: each variant's engine is a separate translation
 # unit because the variant is a build-time define, and asserting them together
 # is what stops an edit to one silently moving the other.
@@ -53,6 +57,7 @@ add_test(NAME EngineDeterminism_test COMMAND EngineDeterminism_test)
 add_test(NAME ModMgr_test COMMAND ModMgr_test)
 add_test(NAME RefreshGate_test COMMAND RefreshGate_test)
 add_test(NAME VariantMix_test COMMAND VariantMix_test)
+add_test(NAME DelayPage_test COMMAND DelayPage_test)
 add_test(NAME Parameter_fuego_test COMMAND Parameter_fuego_test)
 add_test(NAME DspModules_test COMMAND DspModules_test)
 add_test(NAME Page_test COMMAND Page_test)

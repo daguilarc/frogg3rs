@@ -9,6 +9,11 @@ Probe GuitarMix(float input, float v1, float v2, float v3, float olvl, bool hasE
     return OneMix(input, v1, v2, v3, olvl, hasExternal);
 }
 
+RowInfo GuitarRow(int page, int row)
+{
+    return OneRow(page, row);
+}
+
 bool GuitarHasReverb()
 {
     return FROGGERS_HAS_REVERB != 0;

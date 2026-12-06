@@ -41,6 +41,15 @@ struct ParamProbe
 };
 ParamProbe SoloUpdateParamsOnce(float target);
 
+// One Parameter slot of one page, as Config() left it: its label and stored value.
+struct RowInfo
+{
+    char name[5];
+    float stored;
+};
+RowInfo SoloRow(int page, int row);
+RowInfo GuitarRow(int page, int row);
+
 bool SoloHasReverb();
 bool GuitarHasReverb();
 int SoloPageCount();

@@ -45,7 +45,7 @@ Each mapping in `design.md` §2 SHALL hold at its endpoints and be finite, bound
 
 #### Scenario: Zero modulation preserves base
 - **WHEN** a mod source is assigned with depth 0, or assigned to an inactive external CV
-- **THEN** every Delay parameter's processed value equals its stored value exactly
+- **THEN** every Delay parameter's processed value equals its processed value with no assignment, bit for bit, and at the defaults equals the stored value exactly (the existing FUEG step re-quantizes through x·255 even at FUEG 0, moving about 1 % of arbitrary stored values by one ulp on every page)
 
 ### Requirement: Conventional delay timing, taps, LFO and feedback
 

@@ -65,6 +65,11 @@ ParamProbe SoloUpdateParamsOnce(float target)
             recomputes};
 }
 
+RowInfo SoloRow(int page, int row)
+{
+    return OneRow(page, row);
+}
+
 bool SoloHasReverb()
 {
     return FROGGERS_HAS_REVERB != 0;

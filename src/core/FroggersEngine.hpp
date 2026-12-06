@@ -3,6 +3,9 @@
 #include "Comb.hpp"
 #include "FroggersVariant.hpp"
 #include "Marbles.hpp"
+#if FROGGERS_HAS_DELAY_PAGE
+#include "MorphDelay.hpp"
+#endif
 #include "Page.hpp"
 #include "PolynomialDrive.hpp"
 #include "ResonantBump.hpp"
@@ -23,6 +26,9 @@ struct FroggersEngine
 {
     ModMgr* m_modMgr;
     Page* m_audioGenParams;
+#if FROGGERS_HAS_DELAY_PAGE
+    Page* m_delayParams;
+#endif
 #if FROGGERS_HAS_REVERB
     Page* m_reverbParams;
 #endif
@@ -92,6 +98,15 @@ struct FroggersEngine
     Comb m_comFilter;
     PureDelay m_pureDelay;
 
+#if FROGGERS_HAS_DELAY_PAGE
+    // The delay's history and all-pass buffers belong to the firmware (SDRAM, which is not usable
+    // until the board is initialised). The engine only holds pointers: binding them and building
+    // the engine touch no buffer memory; OnHardwareReady() is the first thing that does.
+    MorphDelay m_delay;
+    float* m_delayHistory = nullptr;
+    float* m_delayAp[MorphDelay::kStages] = {nullptr, nullptr, nullptr, nullptr};
+#endif
+
     FrogBlock m_frogBlock;
 
     Marbles m_marbles;
@@ -158,6 +173,26 @@ struct FroggersEngine
         m_extInputLimiter.SetInputGain(x_extInputLimiterDrive);
         m_marbles.SetSampleRate(m_sampleRate);
         ApplySmoothingRates();
+    }
+
+#if FROGGERS_HAS_DELAY_PAGE
+    void SetDelayStorage(float* history, float* const ap[MorphDelay::kStages])
+    {
+        m_delayHistory = history;
+        for (int i = 0; i < MorphDelay::kStages; ++i)
+        {
+            m_delayAp[i] = ap[i];
+        }
+    }
+#endif
+
+    // Called once, after the board (and so SDRAM) is up and before audio starts. Guitar zeroes the
+    // delay buffers here; Solo has nothing to do (its DaisyIO does not call it).
+    void OnHardwareReady()
+    {
+#if FROGGERS_HAS_DELAY_PAGE
+        m_delay.Init(m_delayHistory, m_delayAp, m_sampleRate);
+#endif
     }
 
     void SetSimFxInsert(SimFxInsertFn fn, void* ctx)
@@ -249,6 +284,13 @@ struct FroggersEngine
         // Marbles reads its page here, once per block like every other page: seven GetParam calls
         // (modulation, then Fuego) and two powf were running on every sample.
         m_marbles.UpdateParams();
+
+#if FROGGERS_HAS_DELAY_PAGE
+        m_delay.SetParams(
+            m_delayParams->GetParam(0), m_delayParams->GetParam(1), m_delayParams->GetParam(2),
+            m_delayParams->GetParam(3), m_delayParams->GetParam(4), m_delayParams->GetParam(5),
+            m_delayParams->GetParam(6));
+#endif
 
 #if FROGGERS_HAS_REVERB
         m_rvMix.SetTarget(m_reverbParams->GetParam(0));
@@ -374,6 +416,9 @@ struct FroggersEngine
     FroggersEngine()
         : m_modMgr(nullptr)
         , m_audioGenParams(nullptr)
+#if FROGGERS_HAS_DELAY_PAGE
+        , m_delayParams(nullptr)
+#endif
 #if FROGGERS_HAS_REVERB
         , m_reverbParams(nullptr)
 #endif
@@ -417,6 +462,18 @@ struct FroggersEngine
         Page* marblesPage = pageManager->AddPage();
         m_marbles.InitPage(pageManager, marblesPage);
 
+#if FROGGERS_HAS_DELAY_PAGE
+        m_delayParams = pageManager->AddPage();
+        m_delayParams->InitParam("TIME", 0, 0.687777f);
+        m_delayParams->InitParam("FDBK", 1, 0.174277f);
+        m_delayParams->InitParam("DIFF", 2, 0.0f);
+        m_delayParams->InitParam("GRAN", 3, 0.0f);
+        m_delayParams->InitParam("SIZE", 4, 0.0f);
+        m_delayParams->InitParam("PTCH", 5, 0.5f);
+        m_delayParams->InitParam("SPRD", 6, 0.0f);
+        m_delayParams->SetFuegoization();
+#endif
+
 #if FROGGERS_HAS_REVERB
         m_reverbParams = pageManager->AddPage();
         m_reverbParams->InitParam("RVMX", 0, 0.2f);
@@ -459,6 +516,21 @@ struct FroggersEngine
             out[i] = ProcessSample(in[i]);
         }
     }
+
+#if FROGGERS_HAS_DELAY_PAGE
+    // Guitar's two jacks: wetOut gets the delay's wet signal, chainOut the chain exactly as
+    // ProcessBlock writes it (the delay reads the chain, it never feeds it).
+    void ProcessBlockWetAndChain(const float* in, float* wetOut, float* chainOut, size_t n)
+    {
+        ReadParamsBlock();
+        for (size_t i = 0; i < n; i++)
+        {
+            const float chain = ProcessSample(in[i]);
+            chainOut[i] = chain;
+            wetOut[i] = m_delay.Process(chain);
+        }
+    }
+#endif
 
     void ButtonCallback(int button)
     {

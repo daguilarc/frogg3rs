@@ -31,6 +31,16 @@ struct App
         }
     }
 
+#if FROGGERS_HAS_DELAY_PAGE
+    static void StaticHardwareReady()
+    {
+        if (s_instance)
+        {
+            s_instance->m_app.OnHardwareReady();
+        }
+    }
+#endif
+
     void ButtonCallback(int button)
     {
         m_app.ButtonCallback(button);
@@ -45,6 +55,9 @@ struct App
     {
         Config();
         m_daisyIO.m_buttonCallback = StaticButtonCallback;
+#if FROGGERS_HAS_DELAY_PAGE
+        m_daisyIO.m_hardwareReadyCallback = StaticHardwareReady;
+#endif
         s_instance = this;
         m_daisyIO.Init(StaticProcess);
     }
