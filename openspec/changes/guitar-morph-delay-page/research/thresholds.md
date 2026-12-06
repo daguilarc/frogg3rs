@@ -53,3 +53,7 @@ Findings (open questions):
 2. Recommended basis for the assertions (not measured here): test the new DSP in `src/core` on its own (clean 440 Hz input, delay reader isolated, so the analytic 0.0288/0.0576 applies), and compare a knob-moving run against a stationary run of the same code at the same input, asserting the extra step above the stationary maximum. That number does not exist yet and is a task for 3.2/3.4 to measure first, per omni 4 "Write the assertion first".
 3. Two figures for the TIME constant remain a ruling: sourced bracket 32 ms to 298 ms.
 4. Harness caveat: values are float32 engine outputs; the noise burst p99.9 (1.87) shows the chain behaves as a heavy distortion on noise at defaults, so this is the baseline of the shipped chain, not of a clean signal.
+
+## Update 2026-12-06
+
+The rail-to-rail steps in 1.2 were `DigitalReorganizer` wrapping +0.996 to -1.0 (uint8 code 256 -> 0). Fixed on this branch; the same probe now shows 1 step > 0.5 in 96,000 samples (the external-gate onset at n = 500).
