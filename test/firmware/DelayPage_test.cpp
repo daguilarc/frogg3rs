@@ -173,6 +173,26 @@ float XForTime(float seconds)
 
 int main()
 {
+    // Guitar's callback path reads the Marbles page once per block, not once per sample.
+    {
+        Rig r;
+        float in[48], wet[48], chain[48];
+        for (float& x : in)
+        {
+            x = 0.1f;
+        }
+        Marbles::s_updateCount = 0;
+        const uint64_t setBefore = r.e.m_delay.SetParamsCount();
+        const uint64_t procBefore = r.e.m_delay.ProcessCount();
+        r.e.ProcessBlockWetAndChain(in, wet, chain, 48);
+        Check(Marbles::s_updateCount == 1, "Marbles::UpdateParams runs once per 48-sample block");
+        std::printf("one 48-sample block: delay SetParams %llu, delay Process %llu\n",
+                    static_cast<unsigned long long>(r.e.m_delay.SetParamsCount() - setBefore),
+                    static_cast<unsigned long long>(r.e.m_delay.ProcessCount() - procBefore));
+        Check(r.e.m_delay.SetParamsCount() - setBefore == 1, "delay SetParams runs once per 48-sample block");
+        Check(r.e.m_delay.ProcessCount() - procBefore == 48, "delay Process runs once per sample");
+    }
+
     // Stored defaults (spec "Defaults"): within 1e-6 of the stated values, and the labels.
     {
         Rig r;

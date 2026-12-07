@@ -117,6 +117,9 @@ public:
     // duration, PTCH the LFO depth and the grain increment, GRAN the morph target.
     void SetParams(float time, float fdbk, float diff, float gran, float size, float ptch, float sprd)
     {
+#ifdef FROGGERS_TEST_INSTRUMENTATION
+        ++m_setParamsCount;
+#endif
         m_apGTarget = kApCoeffMax * DelayMappings::Clamp01(diff);
         double timeSamples = static_cast<double>(DelayMappings::TimeSeconds(time)) * m_fs;
         m_timeTarget = timeSamples;
@@ -148,6 +151,9 @@ public:
     // One sample in, the wet signal out (bounded by kSatCeiling).
     float Process(float input)
     {
+#ifdef FROGGERS_TEST_INSTRUMENTATION
+        ++m_processCount;
+#endif
         if (!std::isfinite(input))
         {
             input = 0.0f;
@@ -276,6 +282,8 @@ public:
     uint64_t ReadCount() const { return m_readCount; }
     uint64_t AgeViolations() const { return m_ageViolations; }
     const float* History() const { return m_buf; }
+    uint64_t SetParamsCount() const { return m_setParamsCount; }
+    uint64_t ProcessCount() const { return m_processCount; }
 #endif
 
 private:
@@ -520,5 +528,7 @@ private:
     double m_tapAge[3] = {0.0, 0.0, 0.0};
     mutable uint64_t m_readCount = 0;
     mutable uint64_t m_ageViolations = 0;
+    uint64_t m_setParamsCount = 0;
+    uint64_t m_processCount = 0;
 #endif
 };
