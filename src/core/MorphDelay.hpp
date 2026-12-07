@@ -68,6 +68,7 @@ public:
             m_ap[i] = ap[i];
         }
         m_fs = sampleRate;
+        m_lfoInc = kLfoHz / static_cast<double>(m_fs);
         for (int i = 0; i < kHannSize; ++i)
         {
             m_hann[i] = 0.5f * (1.0f - std::cos(6.28318530717958647692f * static_cast<float>(i) / static_cast<float>(kHannSize - 1)));
@@ -181,12 +182,13 @@ public:
         }
 
         double lfo = m_depth * SDDSine::Evaluate(static_cast<float>(m_phase));
-        m_phase += kLfoHz / m_fs;
+        m_phase += m_lfoInc;
         m_phase -= std::floor(m_phase);
 
         // Tap ratios 1, 1 + 0.25 s, 1 + 0.75 s; weights 1 - 2s/3, s/3, s/3 (sum 1).
         const double ratio[3] = {1.0, 1.0 + 0.25 * m_sprd, 1.0 + 0.75 * m_sprd};
-        const double weight[3] = {1.0 - 2.0 * m_sprd / 3.0, m_sprd / 3.0, m_sprd / 3.0};
+        const double third = m_sprd * (1.0 / 3.0);
+        const double weight[3] = {1.0 - 2.0 * third, third, third};
         float conv = 0.0f;
         for (int k = 0; k < 3; ++k)
         {
@@ -294,6 +296,7 @@ private:
         uint32_t N = 0;          // latched duration d in samples; the grain reads n = 0..N
         double r = 1.0;          // latched increment
         double A = 0.0;          // latched start age
+        double envStep = 0.0;    // (kHannSize - 1) / N, set at spawn so the envelope position is a multiply
     };
 
     uint32_t NextRandom()
@@ -353,6 +356,7 @@ private:
         slot->N = m_grainN;
         slot->r = r;
         slot->A = a;
+        slot->envStep = static_cast<double>(kHannSize - 1) / static_cast<double>(m_grainN);
         ++m_active;
 #ifdef FROGGERS_TEST_INSTRUMENTATION
         m_maxActive = std::max(m_maxActive, m_active);
@@ -388,7 +392,7 @@ private:
                 m_readHook({g.A, g.r, age, g.n, g.N, m_written});
             }
 #endif
-            const double pos = static_cast<double>(g.n) * static_cast<double>(kHannSize - 1) / static_cast<double>(g.N);
+            const double pos = static_cast<double>(g.n) * g.envStep;
             const int i0 = std::min(static_cast<int>(pos), kHannSize - 2);
             const float f = static_cast<float>(pos - static_cast<double>(i0));
             const float env = m_hann[i0] + f * (m_hann[i0 + 1] - m_hann[i0]);
@@ -497,6 +501,7 @@ private:
     double m_sprd = 0.0, m_sprdTarget = 0.0;
     double m_depth = 0.0, m_depthTarget = 0.0;           // LFO depth in samples
     double m_phase = 0.0;
+    double m_lfoInc = kLfoHz / 48000.0;                 // LFO phase step, set in Init
     float m_fbGain = 0.0f;
     double m_morph = 0.0, m_morphTarget = 0.0;           // smoothed GRAN, snaps to target
     bool m_primed = false;
