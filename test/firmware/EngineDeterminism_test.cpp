@@ -48,6 +48,25 @@ int main()
         return 1;
     }
 
+    // Marbles reads its page (seven GetParam with modulation and Fuego, two powf) once per block,
+    // like every other page, not once per sample.
+    {
+        PageManager pageManager;
+        FroggersEngine engine;
+        engine.Config(&pageManager);
+        pageManager.SetAllParamsTracking();
+        engine.SetSampleRate(48000.0f);
+        std::vector<float> block(48, 0.1f), blockOut(48);
+        Marbles::s_updateCount = 0;
+        engine.ProcessBlock(block.data(), blockOut.data(), block.size());
+        if (Marbles::s_updateCount != 1)
+        {
+            std::printf("EngineDeterminism_test FAIL Marbles::UpdateParams ran %d times in one 48-sample block, want 1\n",
+                        Marbles::s_updateCount);
+            return 1;
+        }
+    }
+
     std::printf("EngineDeterminism_test PASS\n");
 
     double checksum = 0.0;

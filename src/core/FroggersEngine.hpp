@@ -246,6 +246,9 @@ struct FroggersEngine
         m_pm1.SetTarget(ZeroedExp(m_audioGenParams->GetParam(4)));
         m_pm2.SetTarget(ZeroedExp(m_audioGenParams->GetParam(5)));
         m_oscLvl.SetTarget(ExpMap(0.01f, 1.0f, m_audioGenParams->GetParam(6)));
+        // Marbles reads its page here, once per block like every other page: seven GetParam calls
+        // (modulation, then Fuego) and two powf were running on every sample.
+        m_marbles.UpdateParams();
 
 #if FROGGERS_HAS_REVERB
         m_rvMix.SetTarget(m_reverbParams->GetParam(0));
@@ -366,8 +369,6 @@ struct FroggersEngine
 #if FROGGERS_HAS_REVERB
         m_rvDampFilter.m_alpha = m_rvDamp.Process();
 #endif
-
-        m_marbles.UpdateParams();
     }
 
     FroggersEngine()

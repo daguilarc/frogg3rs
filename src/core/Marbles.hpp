@@ -52,8 +52,16 @@ struct Marbles
         m_sampleRate = sampleRate;
     }
 
+#if defined(FROGGERS_TEST_INSTRUMENTATION)
+    // Host-test only: counts parameter reads so a test can assert they happen once per block.
+    static inline int s_updateCount = 0;
+#endif
+
     void UpdateParams()
     {
+#if defined(FROGGERS_TEST_INSTRUMENTATION)
+        s_updateCount++;
+#endif
         const float sr = m_sampleRate;
         m_probability = m_page->GetParam(0);
         m_dejaVuKnob[0] = m_page->GetParam(1);
