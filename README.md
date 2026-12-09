@@ -5,7 +5,7 @@ filter, a distortion stage, a delay and a reverb. It can be run as:
 * a desktop app, 
 * as a VST3 or Audio Unit plugin in a Digital Audio Workstation (DAW), 
 * in a web browser, and 
-* as a native Android app. 
+* as an Android app, installed from Chrome. 
 
 Personally, I recommend using the web browser version or the plugin versions in a DAW. Since I won't bother paying for an Apple Developer account, and I don't have a computer running Windows, the desktop versions will not appear as automatically "trusted" by Mac or Windows operating systems. Apple now makes you go into System Settings to give permission to this un-trusted software to run on your computer, rather than in a pop-up window, which is kind of annoying. The plugins run on DAW software that was made by professional software developers so you won't need to deal with this janky stuff. Reaper is a free DAW that works pretty darn well, so no need to worry about breaking the bank with Ableton Live.
 
@@ -14,8 +14,9 @@ Two instruments share this repository. **Frogg3rs**, the app this README describ
 **Froggers** firmware for the Daisy Field semi-modular synth lives under `src/`, is frozen, and has its own
 [`DAISY_MANUAL.md`](DAISY_MANUAL.md). They differ in more than where they run: the firmware runs an
 external input through the oscillators as a ring mod (Solo outputs only that ring mod while input is
-present; Guitar mixes the dry input with it), while the app never puts the input in the signal path and
-offers it only as two modulation sources, the raw signal and its envelope follower. Honestly, this is because I got lazy and didn't want to recreate the guitar pedal design from scratch, but your external audio controlling any parameter you want has a similar effect with fewer potential microphone feedback issues, so this isn't really a problem for me.
+present; Guitar mixes the dry input with it). The app lets you choose: ignore the input, use it only as
+two modulation sources (the raw signal and its envelope follower), or play it through the instrument as
+Guitar does, with a guard against microphone feedback (see MANUAL.md, Audio configuration).
 
 Anyway, every parameter is an encoder knob on one of six
 pages of sixteen. Most parameter ranges are exponential, and you can attenuate the modulation depth by turning the knob, so even heavily modulated parameters are still audibly playable.

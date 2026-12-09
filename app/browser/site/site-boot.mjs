@@ -67,7 +67,9 @@ const deviceClass = classifyDevice();
 installViewportWidth(BrowserUiBackend, deviceClass === ANDROID_PHONE || deviceClass === IPHONE);
 
 // Footer: on an Android phone the desktop-app download link becomes the
-// Android release link; on an iPhone there is no APK to offer, so the link
+// manual's install steps for the app (Chrome's Install, which this site's
+// manifest and service worker make possible); on an iPhone there is nothing
+// to install, so the link
 // and the separator right after it are removed outright. Every other device
 // class (including desktop) leaves the footer exactly as index.html wrote
 // it.
@@ -75,8 +77,8 @@ installViewportWidth(BrowserUiBackend, deviceClass === ANDROID_PHONE || deviceCl
   const downloadLink = document.querySelector('[data-site-link="download"]');
   if (!downloadLink) return;
   if (deviceClass === ANDROID_PHONE) {
-    downloadLink.textContent = "Download Android app";
-    downloadLink.href = "https://github.com/daguilarc/frogg3rs/releases/tag/frogg3rs_android";
+    downloadLink.textContent = "Install Android app";
+    downloadLink.href = "https://github.com/daguilarc/frogg3rs/blob/main/MANUAL.md#installing-the-android-app";
   } else if (deviceClass === IPHONE) {
     const separator = downloadLink.nextElementSibling;
     downloadLink.remove();

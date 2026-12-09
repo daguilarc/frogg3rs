@@ -97,6 +97,12 @@ constexpr const char* kVisiblePageIndexKey = "visibleBankIndex";
 // 0 ("None"), the same default a fresh session already starts at -- opt-in
 // audio is off until the operator affirmatively selects a channel again.
 constexpr const char* kInputSelectionKey = "inputSelection";
+// IN:'s three-way external-input mode:
+// 0 None, 1 Mod, 2 Pass. Its own key, because inputSelection's 2 and 3 once
+// meant a single channel and Sum and must restore as Mod, never Pass.
+// inputSelection is still written (0 or 1) so an older plugin reading this
+// state restores On for Mod and Pass alike.
+constexpr const char* kInputModeKey = "inputMode";
 // Fifth sessionExtras sibling key: whether this snapshot carries the
 // instance's own controller rows, always written true by AttachSessionExtras
 // (see that method's own comment). A restore reads this to tell its own
@@ -532,7 +538,8 @@ std::vector<std::string> FroggersPluginProcessor::ComputeInputOptionLabels() con
     if (inputBus == nullptr || !inputBus->isEnabled() || inputBus->getNumberOfChannels() <= 0) {
         return labels;
     }
-    labels.push_back("On");
+    labels.push_back("Mod");
+    labels.push_back("Pass");
     return labels;
 }
 
@@ -545,9 +552,10 @@ void FroggersPluginProcessor::ApplyInputSelection(int selectionIndex) {
     // had) falls back to index 0 ("None") rather than reading a channel
     // that is gone. Never trusts `selectionIndex` merely because a caller
     // (the surface's tap handler, or a restored session blob) named it.
-    // Any non-zero selection means On while the bus offers it; a session
-    // saved when IN: listed each channel and Sum (indices 1-3) restores as On.
-    inputSelection_ = (selectionIndex > 0 && optionCount > 1) ? 1 : 0;
+    // A selection the current option list does not offer falls back to
+    // None. Legacy saved values are mapped before they get here (see the
+    // restore in PumpStatePersistence()).
+    inputSelection_ = (selectionIndex > 0 && selectionIndex < optionCount) ? selectionIndex : 0;
     // Pushes the freshly-derived option list and the (possibly just
     // fallen-back) selection into the portable surface -- the ONLY writer
     // of the surface's rendered copy, so what the operator sees can never
@@ -568,6 +576,10 @@ void FroggersPluginProcessor::ApplyInputSelection(int selectionIndex) {
     // comment on why the apply is deferred off this, message-thread,
     // call).
     inputRoutingSignal_.Publish(inputSelection_ != 0);
+    // Mod or Pass for a routed input; None also unroutes it above.
+    engine_.Application().SetExternalInputMode(inputSelection_ == 2   ? synth_froggers::ExternalInputMode::Pass
+                                               : inputSelection_ == 1 ? synth_froggers::ExternalInputMode::Mod
+                                                                      : synth_froggers::ExternalInputMode::None);
 }
 
 bool FroggersPluginProcessor::ResolveSelectedInputChannel(const float* const* channels, int numChannels,
@@ -1355,7 +1367,8 @@ void FroggersPluginProcessor::AttachSessionExtras(synth::JsonArena& arena, synth
     sessionExtras.SetNew(
         kVisiblePageIndexKey,
         arena.Integer(static_cast<std::int64_t>(synth_froggers::FroggersVisiblePageIndex(engine_.Context()))));
-    sessionExtras.SetNew(kInputSelectionKey, arena.Integer(static_cast<std::int64_t>(inputSelection_)));
+    sessionExtras.SetNew(kInputSelectionKey, arena.Integer(inputSelection_ != 0 ? 1 : 0));
+    sessionExtras.SetNew(kInputModeKey, arena.Integer(static_cast<std::int64_t>(inputSelection_)));
     sessionExtras.SetNew(kControllerRowsKey, arena.Boolean(true));
     if (const std::optional<std::string> currentPatch = engine_.CurrentPatchRelativePath();
         currentPatch.has_value()) {
@@ -1581,13 +1594,19 @@ void FroggersPluginProcessor::PumpStatePersistence() {
                 // is a claim from a document, never a fact about the
                 // currently running host, and a claim that does not fit is
                 // dropped rather than trusted.
+                const synth::JSON inputModeJson = root.Get(kSessionExtrasKey).Get(kInputModeKey);
                 const synth::JSON inputSelectionJson = root.Get(kSessionExtrasKey).Get(kInputSelectionKey);
-                if (IsJsonInteger(inputSelectionJson)) {
+                if (IsJsonInteger(inputModeJson)) {
+                    const std::int64_t requestedMode = inputModeJson.IntegerValue();
+                    if (requestedMode >= 0 && requestedMode <= 2) {
+                        ApplyInputSelection(static_cast<int>(requestedMode));
+                    }
+                } else if (IsJsonInteger(inputSelectionJson)) {
+                    // State saved before inputMode existed: any channel, Sum
+                    // or On restores as Mod, the behaviour it had then.
                     const std::int64_t requestedInputSelection = inputSelectionJson.IntegerValue();
-                    const std::vector<std::string> labels = ComputeInputOptionLabels();
-                    if (requestedInputSelection >= 0 &&
-                        static_cast<std::uint64_t>(requestedInputSelection) < labels.size()) {
-                        ApplyInputSelection(static_cast<int>(requestedInputSelection));
+                    if (requestedInputSelection >= 0) {
+                        ApplyInputSelection(requestedInputSelection > 0 ? 1 : 0);
                     }
                 }
                 // The current patch names itself the same way regardless of

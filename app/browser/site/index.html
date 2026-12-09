@@ -52,6 +52,12 @@
     <title>frogg3rs</title>
     <link rel="stylesheet" href="./sheaf-public/synth-browser.css" />
     <link rel="stylesheet" href="./site.css" />
+    <!-- Installable as a PWA (openspec/changes/app-external-pass-through, R12):
+         Chrome on Android offers Install from this manifest, and
+         coi-serviceworker.js keeps a copy of every same-origin file it serves,
+         so the installed app also starts offline. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#000000" />
   </head>
   <body>
     <header class="site-header">

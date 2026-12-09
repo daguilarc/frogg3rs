@@ -5,6 +5,14 @@ on:
     branches: [main]
     paths-ignore: ['openspec/**', 'README.md']
   workflow_dispatch:
+    inputs:
+      preview_branch:
+        description: >-
+          Deploy this branch to Pages in place of main, so it can be installed on a
+          phone before merge. Redeploy main afterwards. Also needs the branch allowed
+          in the github-pages environment's deployment branches.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -101,13 +109,14 @@ jobs:
           path: app/browser/dist/site
 
   # DEPLOY GATED ON MAIN: a workflow_dispatch from any other ref runs
-  # build-and-test only (the pre-main dry run); this job only runs for
-  # refs/heads/main, so it never fires on a branch dispatch even though
-  # `on: workflow_dispatch` has no ref restriction of its own. `on: push`
-  # is already main-only, so branch pushes never reach either job.
+  # build-and-test only (the pre-main dry run) unless it sets preview_branch,
+  # the one deliberate way to put a branch on Pages for a phone test before
+  # merge; the github-pages environment's own branch policy must also allow
+  # that branch. `on: push` is already main-only, so branch pushes never reach
+  # either job.
   deploy:
     needs: build-and-test
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.preview_branch)
     runs-on: ubuntu-latest
     permissions:
       pages: write

@@ -4513,6 +4513,171 @@ TEST_CASE(every_filter_target_consumes_its_actual_internal_audio_rate_modulation
     }
 }
 
+// -----------------------------------------------------------------------
+// The input stays out of the chain in None and Mod (R15,
+// openspec/changes/app-external-pass-through). With no route from External
+// Audio or External Audio EF, a full-scale input and a silent one must
+// render identical output. None is the rig's own state (SynthRig wires no
+// routed-input signal, so both sources read disconnected); Mod is the same
+// rig with both sources marked connected, which is all a routed input does
+// to the app today. Nothing else in this file asserts what the input does
+// to the output.
+// -----------------------------------------------------------------------
+namespace input_isolation {
+
+std::vector<Rig::OutputFrame> Render(const std::string& name, bool modMode, float inputPeak) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths(name.c_str()));
+    synth_froggers::FroggersParameterModel& model = rig.Application().Parameters();
+    // Neutralize every External Audio / External Audio EF depth at both scene
+    // poles, so "no routes from the external sources" holds whatever the
+    // default patch materializes.
+    for (std::size_t bank = 0; bank < synth_froggers::kFroggersPageCount; ++bank) {
+        for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot) {
+            synth::Parameter& parameter =
+                model.PageParameter(static_cast<synth_froggers::FroggersBankId>(bank), slot);
+            for (const std::size_t source :
+                 {std::size_t{synth_froggers::kModSlotExternalAudio}, std::size_t{synth_froggers::kModSlotExternalAudioEf}}) {
+                if (synth::Parameter* depth = parameter.ModulationDepthParameter(source)) {
+                    depth->SceneCenter(0) = synth_froggers::detail::kNeutralModulationDepthCenter;
+                    depth->SceneCenter(1) = synth_froggers::detail::kNeutralModulationDepthCenter;
+                }
+            }
+        }
+    }
+    rig.Application().Modulation().SetExternalAudioConnected(modMode);
+    REQUIRE_TRUE(rig.Application().Modulation().ExternalAudioConnected() == modMode);
+    ApplyPatchNow(rig);
+
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    std::vector<float> input(blockFrames);
+    for (std::size_t i = 0; i < blockFrames; ++i) {
+        // 375 Hz at 48 kHz: a whole number of cycles per 128-frame block is
+        // not required, the rig replays this same buffer every block.
+        input[i] = inputPeak * std::sin(2.0f * 3.14159265f * 375.0f * static_cast<float>(i) / 48000.0f);
+    }
+    REQUIRE_TRUE(rig.SetInputChannel(0, input));
+
+    rig.StartAt(0);
+    rig.RunBlocks(48);
+    REQUIRE_TRUE(!rig.SawNaN());
+    return rig.Output();
+}
+
+void RequireSameOutput(const std::vector<Rig::OutputFrame>& a, const std::vector<Rig::OutputFrame>& b) {
+    REQUIRE_TRUE(a.size() == b.size());
+    for (std::size_t frame = 0; frame < a.size(); ++frame) {
+        REQUIRE_TRUE(a[frame].channels == b[frame].channels);
+    }
+}
+
+}  // namespace input_isolation
+
+TEST_CASE(input_never_reaches_output_in_none_or_mod_without_external_routes) {
+    for (const bool modMode : {false, true}) {
+        const std::string mode = modMode ? "mod" : "none";
+        const auto loud = input_isolation::Render("input_isolation_loud_" + mode, modMode, 1.0f);
+        const auto quiet = input_isolation::Render("input_isolation_quiet_" + mode, modMode, 0.0f);
+        // The comparison means something only if the patch is sounding.
+        REQUIRE_TRUE(PeakAbs(quiet) > 1.0e-4f);
+        input_isolation::RequireSameOutput(loud, quiet);
+    }
+}
+
+// openspec/changes/app-external-pass-through, "Pass routes the input through
+// the chain" and Q3 (R16): with the transport stopped the VCO envelopes are
+// idle, so the chain input is the conditioned input's dry term alone. In Pass a
+// loud input is heard through the chain; in None and Mod the same render is
+// what a silent input gives (the input never reaches the chain).
+namespace pass_through {
+
+std::vector<Rig::OutputFrame> RenderStopped(const std::string& name, synth_froggers::ExternalInputMode mode,
+                                            float inputPeak) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths(name.c_str()));
+    rig.Application().TestQueueExternalAudioRouted(true);
+    rig.Application().SetExternalInputMode(mode);
+    ApplyPatchNow(rig);
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    std::vector<float> input(blockFrames);
+    for (std::size_t i = 0; i < blockFrames; ++i) {
+        input[i] = inputPeak * std::sin(2.0f * 3.14159265f * 375.0f * static_cast<float>(i) / 48000.0f);
+    }
+    REQUIRE_TRUE(rig.SetInputChannel(0, input));
+    rig.RunBlocks(48);  // transport never started
+    REQUIRE_TRUE(!rig.SawNaN());
+    REQUIRE_TRUE(rig.Application().PassActive() == (mode == synth_froggers::ExternalInputMode::Pass));
+    return rig.Output();
+}
+
+}  // namespace pass_through
+
+TEST_CASE(pass_puts_the_input_through_the_chain_with_the_transport_stopped) {
+    using synth_froggers::ExternalInputMode;
+    const auto passLoud = pass_through::RenderStopped("pass_loud", ExternalInputMode::Pass, 1.0f);
+    const auto passQuiet = pass_through::RenderStopped("pass_quiet", ExternalInputMode::Pass, 0.0f);
+    REQUIRE_TRUE(PeakAbs(passLoud) > 1.0e-2f);
+    REQUIRE_TRUE(PeakAbs(passLoud) > 100.0f * PeakAbs(passQuiet));
+    std::cout << "  pass, stopped: peak with input " << PeakAbs(passLoud) << ", silent input "
+              << PeakAbs(passQuiet) << "\n";
+    for (const ExternalInputMode mode : {ExternalInputMode::None, ExternalInputMode::Mod}) {
+        const std::string tag = mode == ExternalInputMode::None ? "none" : "mod";
+        input_isolation::RequireSameOutput(pass_through::RenderStopped("pass_ctl_loud_" + tag, mode, 1.0f),
+                                           pass_through::RenderStopped("pass_ctl_quiet_" + tag, mode, 0.0f));
+    }
+}
+
+// The feedback guard (D7, R18): a mic -> speaker -> mic loop in Pass. Each
+// block's input is the previous block's left output times the loop gain. With
+// no guard this loop holds about -4.25 dBFS at gain 4 (measured); the guard
+// back off (R19): over 30 s it must average at least 20 dB under that, and
+// its last 10 s must be quiet.
+struct ClosedLoopLevels {
+    double wholeDb;
+    double lastTenSecondsDb;
+};
+
+ClosedLoopLevels ClosedLoopLevelsDb(const std::string& name, float loopGain) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths(name.c_str()));
+    rig.Application().TestQueueExternalAudioRouted(true);
+    rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+    ApplyPatchNow(rig);
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    std::vector<float> input(blockFrames, 0.0f);
+    input[0] = 0.01f;  // a click starts the loop
+    rig.StartAt(0);
+    double wholeEnergy = 0.0, tailEnergy = 0.0;
+    std::size_t wholeFrames = 0, tailFrames = 0;
+    const std::size_t blocks = 30 * 48000 / blockFrames;
+    for (std::size_t b = 0; b < blocks; ++b) {
+        REQUIRE_TRUE(rig.SetInputChannel(0, input));
+        rig.ClearOutput();
+        rig.RunBlocks(1);
+        REQUIRE_TRUE(!rig.SawNaN());
+        for (std::size_t i = 0; i < blockFrames; ++i) {
+            const float out = rig.Output()[i].channels[0];
+            input[i] = loopGain * out;
+            wholeEnergy += out * out;
+            ++wholeFrames;
+            if (b * blockFrames + i >= 20 * 48000) {
+                tailEnergy += out * out;
+                ++tailFrames;
+            }
+        }
+    }
+    return {10.0 * std::log10(wholeEnergy / static_cast<double>(wholeFrames) + 1e-20),
+            10.0 * std::log10(tailEnergy / static_cast<double>(tailFrames) + 1e-20)};
+}
+
+TEST_CASE(feedback_guard_stops_a_closed_mic_to_speaker_loop_in_pass) {
+    const ClosedLoopLevels levels = ClosedLoopLevelsDb("feedback_guard_loop", 4.0f);
+    std::cout << "  closed loop at gain 4 with the guard, 30 s: average " << levels.wholeDb << " dBFS, last 10 s "
+              << levels.lastTenSecondsDb << " dBFS\n";
+    REQUIRE_TRUE(levels.wholeDb <= -24.0);
+    REQUIRE_TRUE(levels.lastTenSecondsDb <= -40.0);
+}
+
 int main(int argc, char** argv) {
     int failed = 0;
     std::size_t selected = 0;

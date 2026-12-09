@@ -1,7 +1,7 @@
 // Footer download-link coverage for the device-gated behaviour task 3.2
 // adds to site-boot.mjs (via device-class.mjs's classification): the
-// generic desktop-app download link becomes the Android release on an
-// Android phone, and is removed together with the separator right after it
+// generic desktop-app download link becomes the manual's Android install
+// steps on an Android phone, and is removed together with the separator right after it
 // on an iPhone. Runs under android, mobile (iPhone -- see
 // playwright.config.mjs's own userAgent) and desktop.
 // link-roles.spec.mjs's own "the download role resolves per project" test
@@ -12,8 +12,8 @@ import { expect, test } from "@playwright/test";
 
 const EXPECTATIONS = {
   android: {
-    text: "Download Android app",
-    href: "https://github.com/daguilarc/frogg3rs/releases/tag/frogg3rs_android",
+    text: "Install Android app",
+    href: "https://github.com/daguilarc/frogg3rs/blob/main/MANUAL.md#installing-the-android-app",
   },
   desktop: {
     text: "Download the desktop app",

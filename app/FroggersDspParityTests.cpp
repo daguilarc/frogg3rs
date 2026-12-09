@@ -11,6 +11,8 @@
 #include "dsp/Drive.hpp"
 #include "dsp/DspMath.hpp"
 #include "dsp/EnvelopeFollowers.hpp"
+#include "dsp/ExternalInput.hpp"
+#include "synth/DspBuffers.hpp"  // the decimator coefficients Pass mode's upsampler shares
 #include "dsp/FilterFx.hpp"
 #include "dsp/Fuegoize.hpp"
 #include "dsp/RandomShLane.hpp"
@@ -34,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <random>
 #include <vector>
 
 // The capacity checks below use the invariant compares dsp/Delay.hpp compiles
@@ -10336,6 +10339,116 @@ TEST_CASE(filter_recovery_ceiling_retains_measured_state_margin) {
     REQUIRE_TRUE(m.samples==384000 && m.nonfiniteSamples==0);
     REQUIRE_TRUE(largest>50 && largest<60);
     REQUIRE_TRUE(dsp::kMaxUnitStateMagnitude>10*largest);
+}
+
+// Pass mode's input upsampler on the oversampled build. A changed coefficient table or a
+// broken phase order would image the input spectrum into Drive's folding,
+// which no routing test hears. Bounds set from a measurement of this
+// interpolator (each phase's DC gain within 3e-6 of 1; worst image -89.3 dB over 100 Hz to
+// 20 kHz at 48 kHz host rate), with margin: 1e-4 and -85 dB.
+TEST_CASE(pass_input_interpolator_has_unity_gain_and_rejects_images) {
+    constexpr std::size_t kFactor = 4;
+    constexpr std::size_t kTaps = synth::kFourToOneDecimatorTaps;
+    synth_froggers::dsp::FirInterpolator<kFactor, kTaps> interpolator{synth::kFourToOneDecimatorCoefficients};
+    const double hostRate = 48000.0;
+    const double engineRate = hostRate * kFactor;
+    const auto magnitudeAt = [](const std::vector<float>& x, double frequency, double rate) {
+        double re = 0.0, im = 0.0;
+        for (std::size_t n = 0; n < x.size(); ++n) {
+            const double angle = 2.0 * 3.141592653589793 * frequency * static_cast<double>(n) / rate;
+            re += x[n] * std::cos(angle);
+            im -= x[n] * std::sin(angle);
+        }
+        return std::sqrt(re * re + im * im) / static_cast<double>(x.size());
+    };
+    for (const double tone : {1000.0, 20000.0}) {
+        interpolator.Reset();
+        std::vector<float> out;
+        // 13000 host frames, the first 1000 (4000 engine samples) dropped as
+        // settling: the 48000-sample window holds a whole number of cycles of
+        // every tone and image below (4 Hz bins), so no leakage from the tone
+        // itself lands on an image frequency.
+        for (int n = 0; n < 13000; ++n) {
+            interpolator.Push(static_cast<float>(std::sin(2.0 * 3.141592653589793 * tone * n / hostRate)));
+            for (std::size_t phase = 0; phase < kFactor; ++phase) out.push_back(interpolator.Phase(phase));
+        }
+        out.erase(out.begin(), out.begin() + 4000);  // past the filter's settling
+        const double signal = magnitudeAt(out, tone, engineRate);
+        REQUIRE_TRUE(std::fabs(2.0 * signal - 1.0) < 1.0e-3);
+        for (int image = 1; image <= 3; ++image) {
+            for (const double side : {-1.0, 1.0}) {
+                const double frequency = image * hostRate + side * tone;
+                const double rejectionDb = 20.0 * std::log10(magnitudeAt(out, frequency, engineRate) / signal);
+                REQUIRE_TRUE(rejectionDb < -85.0);
+            }
+        }
+    }
+    for (std::size_t phase = 0; phase < kFactor; ++phase) {
+        interpolator.Reset();
+        for (int n = 0; n < 200; ++n) interpolator.Push(1.0f);
+        REQUIRE_TRUE(std::fabs(interpolator.Phase(phase) - 1.0f) < 1.0e-4f);
+    }
+}
+
+// Pass mode's input conditioning (D3): Guitar's saturator curve at drive 5,
+// so a full-scale input stays within +-1 and a small one passes at about
+// five times its level; a constant offset decays away.
+TEST_CASE(pass_input_conditioner_follows_guitar_and_blocks_dc) {
+    synth_froggers::dsp::ExternalInputConditioner conditioner;
+    conditioner.Prepare(48000.0f);
+    float peak = 0.0f;
+    for (int n = 0; n < 4800; ++n) {
+        peak = std::max(peak, std::fabs(conditioner.Process(std::sin(2.0f * 3.14159265f * 440.0f * n / 48000.0f))));
+    }
+    REQUIRE_TRUE(peak <= 1.0f && peak > 0.9f);
+    conditioner.Reset();
+    REQUIRE_TRUE(std::fabs(conditioner.Process(0.001f) - 0.005f) < 1.0e-4f);
+    float last = 0.0f;
+    for (int n = 0; n < 48000; ++n) last = conditioner.Process(0.25f);  // one second of DC
+    REQUIRE_TRUE(std::fabs(last) < 1.0e-3f);
+}
+
+// The feedback guard (D7, R18) must not mistake playing for a howl:
+// Karplus-Strong plucks and six-string strums normalized to full-scale peaks
+// never hold the input level above its threshold long enough to duck.
+TEST_CASE(feedback_guard_never_ducks_plucks_or_strums) {
+    const float rate = 48000.0f;
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> excitation(-1.0f, 1.0f);
+    const auto strum = [&](std::vector<float> frequencies, float interval, float decay) {
+        std::vector<float> out(static_cast<std::size_t>(4.0f * rate), 0.0f);
+        for (float start = 0.0f; start < 4.0f; start += interval) {
+            for (const float hz : frequencies) {
+                const std::size_t period = static_cast<std::size_t>(rate / hz);
+                std::vector<float> line(period);
+                for (float& v : line) v = excitation(rng);
+                for (std::size_t n = static_cast<std::size_t>(start * rate); n < out.size(); ++n) {
+                    const std::size_t i = n % period;
+                    out[n] += line[i];
+                    line[i] = decay * 0.5f * (line[i] + line[(i + 1) % period]);
+                }
+            }
+        }
+        float peak = 0.0f;
+        for (const float v : out) peak = std::max(peak, std::fabs(v));
+        for (float& v : out) v /= peak;
+        return out;
+    };
+    const std::vector<std::vector<float>> signals{
+        strum({110.0f}, 0.25f, 0.996f),
+        strum({330.0f}, 0.25f, 0.996f),
+        strum({82.0f, 110.0f, 147.0f, 196.0f, 247.0f, 330.0f}, 0.5f, 0.996f),
+        strum({82.0f, 110.0f, 147.0f, 196.0f, 247.0f, 330.0f}, 0.125f, 0.996f),
+        strum({82.0f, 110.0f, 147.0f, 196.0f, 247.0f, 330.0f}, 4.0f, 0.9995f),
+    };
+    for (const auto& signal : signals) {
+        synth_froggers::dsp::FeedbackGuard guard;
+        guard.Prepare(rate);
+        for (const float x : signal) {
+            REQUIRE_TRUE(guard.Process(x) == 1.0f);
+            REQUIRE_TRUE(!guard.Ducked());
+        }
+    }
 }
 
 int main() {

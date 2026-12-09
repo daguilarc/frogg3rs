@@ -9,8 +9,8 @@ The same instrument core runs in five hosts:
 - **Standalone** — a self-contained desktop app, with its own audio-device and
   MIDI-controller configuration (see MIDI controllers, below).
 - **Browser build** — the same core running in web browser.
-- **Android app** — the same core as an app on an Android phone (see Installing the Android
-  app, below).
+- **Android app** — the browser build installed as an app on an Android phone (see Installing the
+  Android app, below).
 - **VST3** and **AU plugin** — the same core loaded inside a DAW, where the host owns audio
   devices, transport and tempo.
 
@@ -30,7 +30,8 @@ disk image and a Windows zip holding the standalone executable.
 The VST3 plugin releases for macOS and Windows. The Audio Unit releases for macOS only, because
 the format exists only there.
 
-The Android app releases as a signed APK, on its own GitHub release tagged `frogg3rs_android`.
+The Android app is the browser build, installed from Chrome on the phone (Installing the Android app,
+below).
 
 ### Opening a downloaded build
 
@@ -70,9 +71,10 @@ release.
 
 ### Installing the Android app
 
-On your phone, open the [Android release page](https://github.com/daguilarc/frogg3rs/releases/tag/frogg3rs_android)
-and download `Frogg3rs-android.apk`. Open the downloaded file: Android asks whether to let your
-browser install apps, and you allow it, then install. A newer APK installs over the old one.
+On your phone, open the [Frogg3rs site](https://daguilarc.github.io/frogg3rs/) in Chrome, open Chrome's
+menu and choose **Install app** (on some phones, **Add to Home screen**, then **Install**). Frogg3rs gets
+its own icon and opens full screen. After it has opened once with a connection, it also opens and plays
+with none; with a connection it picks up a newer version by itself.
 
 ---
 
@@ -296,11 +298,33 @@ that view's depths to their launch values.
 
 ## Audio configuration
 
+### What the input does: None, Mod and Pass
+
+Once an audio input is connected, you choose what Frogg3rs does with it:
+
+- **None** — the input is ignored.
+- **Mod** — the input steers the instrument without being heard: it drives the External Audio and
+  External Audio EF modulation sources (Global controls, above), and nothing else.
+- **Pass** — the input is heard, played through the instrument the way Froggers Guitar does it: mostly
+  the dry input, plus the input ring-modulated against the three VCOs, all through Drive, Filter, Delay
+  and Reverb. In Pass the VCOs are heard only in that ring mod, so with no input there is no sound; the
+  Envelope page shapes how much ring you hear, and the Ringmod knobs still color the VCOs the input rings
+  against. External Audio and External Audio EF show as disconnected and do nothing in Pass. Pass plays
+  the input whether or not the transport is running, and Stop leaves Delay and Reverb tails ringing.
+
+**Feedback in Pass.** With a built-in microphone and speakers — a phone or a laptop — Pass hears itself
+and howls. Use headphones, or an audio interface with a line or instrument input. As a safety net, Pass
+silences the input when its level stays high without a break for about a twentieth of a second, the way
+a howl does; it lets the input back in after a second of quiet, and each time it has to step in again it
+waits twice as long, up to about half a minute. Choosing Pass again starts it over. A long, loud held
+note can trip it too.
+
 ### Standalone
 
 An **Audio I/O** page (reached from the app's sidebar) offers **Output device** and **Input device**
-selectors listing the machine's own audio devices, plus a **Retry Input** button if capture fails; it is
-separate from the Audio parameter page. A
+selectors listing the machine's own audio devices, plus a **Retry Input** button if capture fails, and a
+**Use input as** selector for None, Mod or Pass (above), which starts at Mod each time the app opens; it
+is separate from the Audio parameter page. A
 **Controllers** page maps an external MIDI controller to this app's own controls; see MIDI controllers, below. A **Sync** page offers **Send clock**, **Receive clock**, **Send transport** and
 **Receive transport** toggles and a **PPQN** field 1–960; Receive clock and Receive transport slave
 the transport to incoming MIDI clock, and while slaved, the BPM control (Global controls, above)
@@ -346,10 +370,10 @@ plugin's own controller rows are the only route a controller reaches the instrum
 MIDI buffer is accepted but never read for this.
 
 **Input audio** is opt-in. The plugin has one optional stereo input bus, disabled until the host routes
-into it. On the plugin's own surface, an **IN:** button beside Freeze switches between **None** (the
-default) and **On**, which mixes whatever the host routes in down to mono. Turning it On is what connects
-External Audio and External Audio EF (Global controls, above) — routing the DAW's bus into the plugin is
-not itself enough. In Ableton Live, the input appears as the plug-in's sidechain: pick the source track in
+into it. On the plugin's own surface, an **IN:** button beside Freeze steps through **None** (the
+default), **Mod** and **Pass** (What the input does, above); either of the last two mixes whatever the
+host routes in down to mono. Choosing Mod is what connects External Audio and External Audio EF — routing
+the DAW's bus into the plugin is not itself enough. In Ableton Live, the input appears as the plug-in's sidechain: pick the source track in
 the sidechain section on the left of the Frogg3rs device. Like every modulation source, External Audio
 moves only while the transport is playing.
 
@@ -380,21 +404,11 @@ the power button still locks it.
 
 ### Android app
 
-The app fills the phone's screen and hides the status and navigation bars while it's in front, the way
-a full-screen instrument does — swipe in from the top or bottom edge to see them again, and they hide
-themselves again a few seconds later. There is no menu bar.
-
-While the app is open it shows a notification and keeps playing and answering a Twister connected over
-USB even with the screen off; swiping the app away from recent apps stops it.
-
-Choosing an input on the Audio I/O page (Standalone, above) asks for the microphone; refusing it leaves
-the output running and the page reports "Microphone access was not granted."
-
-A finished recording is saved through Android's own save screen, into whatever folder you choose there
-each time — unlike the standalone, whose save dialog (Record, above) opens on the Documents folder.
-
-Connecting a MIDI Fighter Twister over USB, the Controllers page offers its preset the same way it does
-on the desktop (MIDI Fighter Twister, below).
+The Android app is the browser build (Browser build, above), installed from Chrome, so everything there
+applies: Chrome asks for the microphone when you choose an input, a stopped recording downloads as
+`YYYY-MM-DD.wav`, and the screen stays on while the sound is running. Installed, it opens full screen
+with no browser bar. It keeps playing if you lock the phone. If you choose Pass with the phone's own
+microphone and speaker, expect feedback (Feedback in Pass, above).
 
 ---
 

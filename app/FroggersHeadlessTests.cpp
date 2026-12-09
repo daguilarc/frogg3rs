@@ -250,6 +250,89 @@ TEST_CASE(external_audio_connected_follows_the_routed_signal_read_at_startup_and
     REQUIRE_TRUE(app.Modulation().Metadata(synth_froggers::kModSlotExternalAudioEf).connected);
 }
 
+// The external-input mode (R3, D6): with an input
+// routed, the mode decides the two external sources' connected state. Mod
+// connects them; Pass and None leave them disconnected, which is what keeps
+// them inert, drawn as disconnected and out of Randomize All
+// (disconnected_external_audio_never_receives_randomized_depth,
+// FroggersModulationTests.cpp, covers that last part for any disconnected
+// source). A mode change, like a routing change, lands at the next
+// ProcessFrame(), not before.
+TEST_CASE(external_input_mode_decides_connected_and_pass_while_routed) {
+    synth::ParameterManager manager;
+    synth::InputRoutingSignal signal;
+    signal.Publish(true);
+
+    synth::AppContext context;
+    context.parameterManager = &manager;
+    context.inputRoutingSignal = &signal;
+
+    synth_froggers::FroggersAppCore app;
+    app.Init(&context);
+    const auto connected = [&app] {
+        const bool audio = app.Modulation().Metadata(synth_froggers::kModSlotExternalAudio).connected;
+        REQUIRE_TRUE(audio == app.Modulation().Metadata(synth_froggers::kModSlotExternalAudioEf).connected);
+        return audio;
+    };
+
+    // Default mode is Mod: routed means connected, as before this change.
+    REQUIRE_TRUE(connected());
+    REQUIRE_TRUE(!app.PassActive());
+
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+    REQUIRE_TRUE(connected());  // not yet applied
+    app.ProcessFrame();
+    REQUIRE_TRUE(!connected());
+    REQUIRE_TRUE(app.PassActive());
+
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Mod);
+    app.ProcessFrame();
+    REQUIRE_TRUE(connected());
+    REQUIRE_TRUE(!app.PassActive());
+
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::None);
+    app.ProcessFrame();
+    REQUIRE_TRUE(!connected());
+    REQUIRE_TRUE(!app.PassActive());
+
+    // Pass with the input unrouted is not Pass: nothing to put in the chain.
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+    signal.Publish(false);
+    app.ProcessFrame();
+    REQUIRE_TRUE(!connected());
+    REQUIRE_TRUE(!app.PassActive());
+}
+
+// The Audio page's
+// "Use input as" row starts at Mod, and choosing Pass in it puts the engine in
+// Pass for a routed input -- the same mode the plugin's IN: sets.
+TEST_CASE(audio_page_input_mode_row_selects_the_engine_mode) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("audio_page_input_mode_row"));
+    synth_froggers::FroggersApp& app = rig.Application();
+    app.TestQueueExternalAudioRouted(true);
+    rig.RunBlocks(1);
+    const auto selectedOption = [&app] {
+        const synth::ui::Subtree section = app.AudioPageSection(synth::ui::Bounds{0.0f, 0.0f, 600.0f, 200.0f});
+        for (const synth::ui::Node& node : section.tree.nodes) {
+            if (node.id == synth::ui::NodeId(synth_froggers::FroggersActions::kInputMode)) return node.selectedOption;
+        }
+        throw std::runtime_error("the Audio page section has no input-mode selector");
+    };
+    REQUIRE_TRUE(selectedOption() == "mod");
+    REQUIRE_TRUE(!app.PassActive());
+
+    app.PortableSurface().DispatchAction(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kInputMode, "pass"));
+    rig.RunBlocks(1);
+    REQUIRE_TRUE(app.PassActive());
+    REQUIRE_TRUE(selectedOption() == "pass");
+
+    app.PortableSurface().DispatchAction(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kInputMode, "none"));
+    rig.RunBlocks(1);
+    REQUIRE_TRUE(!app.PassActive());
+    REQUIRE_TRUE(!app.Modulation().ExternalAudioConnected());
+}
+
 // The privacy property itself: a signal that has never been told "routed"
 // -- exactly what a platform-default-opened device with an empty persisted
 // selection derives (Runtime.hpp's RefreshInputRoutedState, JUCE-side and

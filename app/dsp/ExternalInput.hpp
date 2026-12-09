@@ -1,0 +1,167 @@
+#pragma once
+
+// The external input's path into the chain in Pass mode
+// (openspec/changes/app-external-pass-through, D3 and D4).
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+
+#include "EnvelopeFollowers.hpp"  // dsp::SingleEnvelopeFollower, the feedback guard's level.
+#include "FilterFx.hpp"  // dsp::PadeSaturator, the firmware TanhSaturator's curve.
+
+namespace synth_froggers::dsp {
+
+// D3: a DC blocker, then Guitar's input stage. The firmware drives the input
+// into its TanhSaturator<true> at x_extInputLimiterDrive = 5
+// (src/core/FroggersEngine.hpp) and normalizes by the curve's value at the
+// drive; PadeSaturator::Saturate is that same curve. The DC blocker is the
+// app's addition: a one-pole high-pass at kDcCutoffHz, so an interface's
+// offset does not push the saturator off centre. Runs once per host frame.
+struct ExternalInputConditioner {
+    static constexpr float kDrive = 5.0f;
+    static constexpr float kDcCutoffHz = 10.0f;
+
+    void Prepare(float hostSampleRate) {
+        dcPole_ = std::exp(-2.0f * 3.14159265358979f * kDcCutoffHz / hostSampleRate);
+        Reset();
+    }
+
+    void Reset() {
+        previousInput_ = 0.0f;
+        previousOutput_ = 0.0f;
+    }
+
+    float Process(float input) {
+        const float dcBlocked = input - previousInput_ + dcPole_ * previousOutput_;
+        previousInput_ = input;
+        previousOutput_ = dcBlocked;
+        return PadeSaturator::Saturate(kDrive * dcBlocked) / PadeSaturator::Saturate(kDrive);
+    }
+
+private:
+    float dcPole_ = 0.0f;
+    float previousInput_ = 0.0f;
+    float previousOutput_ = 0.0f;
+};
+
+// D4: raises the host-rate input to the oversampled engine rate. A polyphase
+// FIR built from the same coefficients the output decimator uses
+// (synth::kFourToOneDecimatorCoefficients), so input and output share one
+// low-pass; the coefficients are scaled by Factor because zero-stuffing
+// divides the passband gain by Factor. Push() once per host frame, then
+// Phase(p) for p = 0 .. Factor-1, one per engine frame.
+template <std::size_t Factor, std::size_t Taps>
+class FirInterpolator {
+    static constexpr std::size_t kHistory = (Taps + Factor - 1) / Factor;
+
+public:
+    explicit FirInterpolator(const std::array<double, Taps>& coefficients) {
+        for (std::size_t i = 0; i < Taps; ++i) {
+            coefficients_[i] = static_cast<float>(coefficients[i] * static_cast<double>(Factor));
+        }
+    }
+
+    void Reset() {
+        history_.fill(0.0f);
+        newest_ = 0;
+    }
+
+    void Push(float hostSample) {
+        newest_ = newest_ == 0 ? kHistory - 1 : newest_ - 1;
+        history_[newest_] = hostSample;
+    }
+
+    float Phase(std::size_t phase) const {
+        float sum = 0.0f;
+        std::size_t index = newest_;
+        for (std::size_t tap = phase; tap < Taps; tap += Factor) {
+            sum += coefficients_[tap] * history_[index];
+            index = index + 1 == kHistory ? 0 : index + 1;
+        }
+        return sum;
+    }
+
+private:
+    std::array<float, Taps> coefficients_{};
+    std::array<float, kHistory> history_{};
+    std::size_t newest_ = 0;
+};
+
+// D7: stops a mic -> speaker -> mic loop. A howl holds the raw input's level
+// high without a break; plucked and strummed strings, even peaking at full
+// scale, do not (measured: a howl keeps SingleEnvelopeFollower at 0.68 or more,
+// strums never hold it above 0.5 at all). Level above kThreshold for
+// kHoldSeconds ducks the input to silence; it comes back once the level has
+// stayed below kThreshold for the release time. A loop that is still there
+// rebuilds on every release, so each trip doubles the release time, from
+// kReleaseSeconds up to kMaxReleaseSeconds (R19); Reset(), when Pass turns on,
+// starts it over. A sustained loud note may be
+// ducked too, which the owner accepted (R18). Runs once per host frame.
+class FeedbackGuard {
+public:
+    static constexpr float kThreshold = 0.5f;
+    static constexpr float kHoldSeconds = 0.05f;
+    static constexpr float kReleaseSeconds = 1.0f;
+    static constexpr float kMaxReleaseSeconds = 32.0f;
+    static constexpr float kDuckRampSeconds = 0.01f;
+    static constexpr float kRestoreRampSeconds = 0.5f;
+
+    void Prepare(float hostSampleRate) {
+        follower_.SetSampleRate(hostSampleRate);
+        holdFrames_ = static_cast<std::size_t>(kHoldSeconds * hostSampleRate);
+        firstReleaseFrames_ = static_cast<std::size_t>(kReleaseSeconds * hostSampleRate);
+        maxReleaseFrames_ = static_cast<std::size_t>(kMaxReleaseSeconds * hostSampleRate);
+        duckStep_ = 1.0f / (kDuckRampSeconds * hostSampleRate);
+        restoreStep_ = 1.0f / (kRestoreRampSeconds * hostSampleRate);
+        Reset();
+    }
+
+    void Reset() {
+        follower_.level = 0.0f;
+        framesAbove_ = framesBelow_ = 0;
+        releaseFrames_ = firstReleaseFrames_;
+        ducked_ = tripped_ = false;
+        gain_ = 1.0f;
+    }
+
+    // `rawInput` is the routed input before conditioning; returns the gain to
+    // apply to the conditioned input for this frame.
+    float Process(float rawInput) {
+        const bool loud = follower_.Process(rawInput) > kThreshold;
+        framesAbove_ = loud ? framesAbove_ + 1 : 0;
+        framesBelow_ = loud ? 0 : framesBelow_ + 1;
+        if (framesAbove_ >= holdFrames_) {
+            if (!ducked_ && tripped_) releaseFrames_ = std::min(2 * releaseFrames_, maxReleaseFrames_);
+            ducked_ = tripped_ = true;
+        } else if (framesBelow_ >= releaseFrames_) {
+            ducked_ = false;
+        }
+        gain_ = ducked_ ? std::max(0.0f, gain_ - duckStep_) : std::min(1.0f, gain_ + restoreStep_);
+        return gain_;
+    }
+
+    bool Ducked() const { return ducked_; }
+
+private:
+    SingleEnvelopeFollower follower_;
+    std::size_t holdFrames_ = 0, firstReleaseFrames_ = 0, maxReleaseFrames_ = 0, releaseFrames_ = 0;
+    std::size_t framesAbove_ = 0, framesBelow_ = 0;
+    float duckStep_ = 0.0f, restoreStep_ = 0.0f, gain_ = 1.0f;
+    bool ducked_ = false, tripped_ = false;
+};
+
+// D2: Pass mode's chain input, as Froggers Guitar mixes it
+// (src/core/FroggersEngine.hpp, MixExternalAndOsc): the conditioned input
+// dry at 7/12 plus 5/12 of the input ringed against the VCO mix. Here the VCO
+// mix is the enveloped, balanced one (dsp::MixOscVoices via
+// RouteEnvelopeBank), so the Envelope page shapes the ring term (R11 keeps
+// the Ringmod knobs as they are).
+inline float PassChainInput(float conditionedInput, float envelopedVcoMix) {
+    constexpr float kDryWeight = 7.0f / 12.0f;
+    constexpr float kRingWeight = 5.0f / 12.0f;
+    return kDryWeight * conditionedInput + kRingWeight * conditionedInput * envelopedVcoMix;
+}
+
+}  // namespace synth_froggers::dsp

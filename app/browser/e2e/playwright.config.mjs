@@ -33,13 +33,13 @@ if (!process.env.CI) {
 }
 
 const MOBILE_SPECS = [/link-roles\.spec\.mjs$/, /mobile-stacking\.spec\.mjs$/, /visibility\.spec\.mjs$/, /runtime-pages-narrow\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/];
-const DESKTOP_SPECS = [/link-roles\.spec\.mjs$/, /desktop-layout\.spec\.mjs$/, /visibility\.spec\.mjs$/, /blank-frame\.spec\.mjs$/, /audio-activation\.spec\.mjs$/, /midi-activation\.spec\.mjs$/, /recording\.spec\.mjs$/, /controllers-persistence\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/];
+const DESKTOP_SPECS = [/link-roles\.spec\.mjs$/, /desktop-layout\.spec\.mjs$/, /visibility\.spec\.mjs$/, /blank-frame\.spec\.mjs$/, /audio-activation\.spec\.mjs$/, /midi-activation\.spec\.mjs$/, /recording\.spec\.mjs$/, /controllers-persistence\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/, /input-mode-row\.spec\.mjs$/];
 // The Android Chrome phone project (task 3.4): only the specs whose
 // behaviour is actually gated on the Android-phone device class, plus the
 // narrow-viewport runtime pages coverage that already runs at phone widths
 // under "mobile" and applies just as well here.
 const ANDROID_SPECS = [/mobile-stacking\.spec\.mjs$/, /link-roles\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/, /runtime-pages-narrow\.spec\.mjs$/];
-const PAGES_SPECS = [/blank-frame\.spec\.mjs$/, /first-visit-race\.spec\.mjs$/];
+const PAGES_SPECS = [/blank-frame\.spec\.mjs$/, /first-visit-race\.spec\.mjs$/, /offline\.spec\.mjs$/];
 // Measured on this machine's Playwright Chromium (audio-devices.spec.mjs's
 // own header comment carries the numbers): a plain launch's
 // `enumerateDevices()` reports three placeholder entries with both `label`
@@ -51,6 +51,10 @@ const PAGES_SPECS = [/blank-frame\.spec\.mjs$/, /first-visit-race\.spec\.mjs$/];
 // project alone rather than added to `desktop`, which every other desktop spec
 // still runs under unchanged.
 const AUDIO_DEVICE_SPECS = [/audio-devices\.spec\.mjs$/];
+// A real Android system image driven over adb (playwright-core's `_android`),
+// not an emulated device class: openspec/changes/app-external-pass-through
+// task 0.4. Skips itself when adb lists no device.
+const ANDROID_DEVICE_SPECS = [/android-device\.spec\.mjs$/];
 
 export default defineConfig({
   testDir: ".",
@@ -127,6 +131,10 @@ export default defineConfig({
         viewport: { width: 1280, height: 800 },
         baseURL: `http://${host}:${pagesPort}`,
       },
+    },
+    {
+      name: "android-device",
+      testMatch: ANDROID_DEVICE_SPECS,
     },
     {
       // Fake capture devices only for this project's own spec -- see

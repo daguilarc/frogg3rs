@@ -259,10 +259,13 @@ inline constexpr const char* kBpm = "froggers.bpm";
 inline constexpr const char* kEncoderPress = "froggers.encoder.press";
 inline constexpr const char* kEncoderDrag = "froggers.encoder.drag";
 // Cycles the plugin's input-channel selection to the next option in the
-// surface's own currently-rendered list (None -> channel 1 -> ... -> Sum ->
+// surface's own currently-rendered list (None -> Mod -> Pass ->
 // None). See FroggersNodeIds::kInputSelect above and HandleAction's own
 // branch for the exact cycle/callback mechanics.
 inline constexpr const char* kInputSelect = "froggers.transport.input";
+// The Audio page's "Use input as" selector (FroggersApp::AudioPageSection):
+// its value is the chosen option id, "none", "mod" or "pass".
+inline constexpr const char* kInputMode = "froggers.audio.input_mode";
 // Dispatched by a browser shell to report its own viewport width in CSS
 // px, not something this surface measures itself -- the value this
 // surface's SelfSizedSurface implementation resolves its own root against
@@ -1072,6 +1075,13 @@ public:
     // for why re-validation belongs there, not here.
     void SetInputSelectionChangedCallback(std::function<void(int)> callback) {
         inputSelectionChangedCallback_ = std::move(callback);
+    }
+
+    // Message-thread only: registers the callback HandleAction's kInputMode
+    // branch invokes with the option id the Audio page's selector chose.
+    // FroggersApp owns what it means (FroggersApp::Init).
+    void SetInputModeSelectedCallback(std::function<void(std::string_view)> callback) {
+        inputModeSelectedCallback_ = std::move(callback);
     }
 
     synth::ui::NodeTree BuildTree() override {
@@ -2485,10 +2495,16 @@ private:
             PushMessage(synth::MessageIn::SetSceneBlend(NowMicros(), blend));
             return;
         }
+        if (action.name == FroggersActions::kInputMode) {
+            if (inputModeSelectedCallback_) {
+                inputModeSelectedCallback_(action.value);
+            }
+            return;
+        }
         if (action.name == FroggersActions::kInputSelect) {
             // Cycles to the next option in the list this surface was last
-            // handed (SetInputOptions(), above) -- None -> channel 1 -> ...
-            // -> Sum -> None. Applied to inputSelection_ directly (a live
+            // handed (SetInputOptions(), above) -- None -> Mod -> Pass ->
+            // None. Applied to inputSelection_ directly (a live
             // render-state write, the same "surface owns this fact, the
             // plugin listens for changes" split pluginHostMode_ established
             // above) and handed to the plugin's callback so IT can
@@ -2639,6 +2655,7 @@ private:
     std::vector<std::string> inputOptionLabels_{"None"};
     int inputSelection_ = 0;
     std::function<void(int)> inputSelectionChangedCallback_;
+    std::function<void(std::string_view)> inputModeSelectedCallback_;
     mutable std::uint64_t fallbackTimestamp_ = 1;
 };
 

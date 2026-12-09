@@ -15,13 +15,13 @@ const COMMON_ROLES = [
 
 // The download role's href (and whether it exists at all) is gated by
 // site-boot.mjs's device-class treatment (task 3.2): absent under "mobile"
-// (an iPhone user agent), the desktop release under "desktop", the Android
-// release under "android". download-link.spec.mjs covers the resulting
+// (an iPhone user agent), the desktop release under "desktop", the manual's
+// Android install steps under "android". download-link.spec.mjs covers the resulting
 // text and the separator's fate at finer grain; this file only asserts
 // which project resolves to which role.
 const DOWNLOAD_HREF_BY_PROJECT = {
   desktop: "https://github.com/daguilarc/frogg3rs/releases/tag/frogg3rs_v2",
-  android: "https://github.com/daguilarc/frogg3rs/releases/tag/frogg3rs_android",
+  android: "https://github.com/daguilarc/frogg3rs/blob/main/MANUAL.md#installing-the-android-app",
 };
 
 test.describe("site link roles", () => {

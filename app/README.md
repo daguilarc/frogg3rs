@@ -54,7 +54,8 @@ modulation slate, and portable UI surface live under `app/` alongside this
 file; `app/vst/` hosts the VST3/AU plugin build, `app/browser/` hosts the
 browser build and its site/e2e suite, `app/standalone/` hosts the Windows
 standalone build, a CMake project producing the same application
-`app/build-launcher.sh` produces on macOS, and `app/android/` hosts the
-Android app build (the `.jucer` project and `build-android.sh`). `Main.cpp` is a minimal
+`app/build-launcher.sh` produces on macOS. Android runs the browser build,
+installed from Chrome as an app; `app/android/midi-test-device/` is only a
+test MIDI device for the emulator. `Main.cpp` is a minimal
 build-skeleton translation unit kept separate from the real app entry points
 (`Froggers.hpp`/`FroggersMain.cpp`) -- see its own header comment.

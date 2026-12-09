@@ -63,6 +63,7 @@
 #include "dsp/Limiter.hpp"
 #include "dsp/RecoveryTier.hpp"
 #include "dsp/Reverb.hpp"
+#include "dsp/ExternalInput.hpp"
 #include "dsp/Vco.hpp"
 #include "dsp/VoiceEnvelope.hpp"
 
@@ -281,6 +282,13 @@ enum class FroggersCommand : std::size_t {
     kResetPage,
 };
 
+// What a routed external input does (openspec/changes/app-external-pass-through):
+// None ignores it, Mod feeds only External Audio and External Audio EF, Pass
+// also puts it in the audio chain and mutes those two sources (R3). Host input
+// state, never a patch parameter (D1). Mod is the default so a host that never
+// sets a mode keeps today's behaviour: a routed input is a modulation source.
+enum class ExternalInputMode : int { None = 0, Mod = 1, Pass = 2 };
+
 class FroggersAppCore {
 public:
     // The ONLY hand-written constructor work this class needs -- everything
@@ -444,7 +452,8 @@ public:
         // else touches modulation_'s metadata until the audio thread starts
         // running, so the signal's current value can be read and applied
         // here, once, without racing anything.
-        modulation_.SetExternalAudioConnected(context_->InputRouted());
+        externalAudioRouted_ = context_->InputRouted();
+        modulation_.SetExternalAudioConnected(ExternalSourcesConnected());
 
         // Applies the default patch once, on first start, now that slate
         // indices 6-8 (VCO audio sources) exist.
@@ -525,6 +534,9 @@ public:
         }
         hostSampleRate_ = static_cast<float>(sampleRate);
         modulation_.Prepare(sampleRate * kEngineFactor, kEngineFactor == kOversampledEngineFactor);
+        inputConditioner_.Prepare(static_cast<float>(sampleRate));
+        feedbackGuard_.Prepare(static_cast<float>(sampleRate));
+        inputInterpolator_.Reset();
         if constexpr (kEngineFactor == kOversampledEngineFactor) {
             outputStage_.Reset();
         } else {
@@ -984,9 +996,15 @@ public:
         // Applies the most recent routed-input transition queued by Init()'s
         // callback (message thread), if any -- at most once per block, never
         // per sample, and always before ProcessBlock() reads it below.
+        // The routed signal and the mode (SetExternalInputMode, message
+        // thread) are applied together: the two sources are connected only
+        // while an input is routed AND the mode is Mod (D6).
         const int routedRequest = pendingExternalAudioRouted_.exchange(-1, std::memory_order_acq_rel);
-        if (routedRequest >= 0) {
-            const bool connected = routedRequest != 0;
+        const int modeRequest = pendingExternalInputMode_.exchange(-1, std::memory_order_acq_rel);
+        if (routedRequest >= 0 || modeRequest >= 0) {
+            if (routedRequest >= 0) externalAudioRouted_ = routedRequest != 0;
+            if (modeRequest >= 0) externalInputMode_ = static_cast<ExternalInputMode>(modeRequest);
+            const bool connected = ExternalSourcesConnected();
             const bool changed = connected != modulation_.ExternalAudioConnected();
             modulation_.SetExternalAudioConnected(connected);
             if (changed) {
@@ -1228,7 +1246,11 @@ public:
             // already-idle-at-the-stop-edge site and the deferred-clear site
             // below so the two can never drift apart in what "clear" means.
             const auto clearDelayReverb = [this]() {
-                ForEachStatefulUnit([](auto& unit, auto) { unit.Reset(); });
+                // Pass processes the input whether or not the transport runs,
+                // so a stop leaves its delay and reverb tails alone (Q3, R16).
+                if (!PassActive()) {
+                    ForEachStatefulUnit([](auto& unit, auto) { unit.Reset(); });
+                }
                 delayReverbClearPending_ = false;
             };
             const auto runStopTeardown = [this, &clearDelayReverb]() {
@@ -1349,8 +1371,33 @@ public:
             wasTransportRunning_ = transportRunningNow;
             wasFreezeLatched_ = freezeLatchedNow;
 
+            // Pass (D2-D4): the input is conditioned once per host frame and,
+            // on the oversampled build, interpolated to the engine rate; each
+            // engine frame below reads its own phase. Filter state restarts
+            // whenever Pass turns on, so no stale input is heard.
+            const bool passActive = PassActive();
+            if (passActive != wasPassActive_) {
+                inputConditioner_.Reset();
+                inputInterpolator_.Reset();
+                feedbackGuard_.Reset();
+                wasPassActive_ = passActive;
+            }
+            float conditionedInput = 0.0f;
+            if (passActive) {
+                const float rawInput = externalAudioInputView.SampleOrSilence(0, frame);
+                conditionedInput = feedbackGuard_.Process(rawInput) * inputConditioner_.Process(rawInput);
+            }
+            if constexpr (kEngineFactor == kOversampledEngineFactor) {
+                if (passActive) inputInterpolator_.Push(conditionedInput);
+            }
+
             const auto renderEngineFrame = [&, this](std::uint64_t internalSample) {
                 const std::size_t phase = internalSample % kEngineFactor;
+                if constexpr (kEngineFactor == kOversampledEngineFactor) {
+                    passInputSample_ = passActive ? inputInterpolator_.Phase(phase) : 0.0f;
+                } else {
+                    passInputSample_ = conditionedInput;
+                }
                 const auto vcoDrive = [this](std::size_t voice) {
                     return FroggersModulationSlate::VcoDrive{
                         RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::Pitch)),
@@ -1546,6 +1593,22 @@ public:
     // Test/inspection access to the modulation slate.
     FroggersModulationSlate& Modulation() { return modulation_; }
 
+    // Message thread: the host's external-input mode (the plugin's IN:
+    // button; the Audio I/O page's row on the other hosts). Queued, applied
+    // by the next ProcessFrame(), like the routed-input signal.
+    void SetExternalInputMode(ExternalInputMode mode) {
+        pendingExternalInputMode_.store(static_cast<int>(mode), std::memory_order_release);
+    }
+    // Audio thread: true while the routed input belongs in the audio chain.
+    bool PassActive() const { return externalAudioRouted_ && externalInputMode_ == ExternalInputMode::Pass; }
+
+private:
+    bool ExternalSourcesConnected() const {
+        return externalAudioRouted_ && externalInputMode_ == ExternalInputMode::Mod;
+    }
+
+public:
+
     // Test/inspection access to this class's own page/drill-in bookkeeping.
     std::size_t ActivePageIndex() const { return activePageIx_; }
     FroggersModulationDrillIn& ActiveDrillIn() { return *drillIn_; }
@@ -1655,6 +1718,11 @@ public:
     // SceneCenter write converge exactly before the first RunBlocks()
     // (the convergence's own settling rule).
     synth::ParameterManager& TestParameterManager() { return *context_->parameterManager; }
+    // Test-only, same convention: queues a routed-input transition the way
+    // Init()'s routed-signal callback does, for rigs that wire no signal.
+    void TestQueueExternalAudioRouted(bool routed) {
+        pendingExternalAudioRouted_.store(routed ? 1 : 0, std::memory_order_release);
+    }
 
 private:
     synth::AppContext* context_ = nullptr;
@@ -2096,7 +2164,10 @@ private:
             ++hostRateEngineSamples_;
         }
         const std::array<float, 3> vcoOut = RouteAudioBank();
-        const float chainIn = RouteEnvelopeBank(vcoOut);
+        const float vcoMix = RouteEnvelopeBank(vcoOut);
+        // None and Mod feed the chain the VCO mix alone, unchanged; Pass mixes
+        // the input in as Froggers Guitar does (D2).
+        const float chainIn = PassActive() ? dsp::PassChainInput(passInputSample_, vcoMix) : vcoMix;
         const float driveOut = RouteDriveBank(chainIn);
         const float filterOut = RouteFilterBank(driveOut);
         const dsp::StereoSample delayOut = RouteDelayBank(filterOut);
@@ -2556,6 +2627,19 @@ private:
     // thread), as a sentinel/exchange atomic. -1 = no pending transition,
     // 0 = not routed, 1 = routed.
     std::atomic<int> pendingExternalAudioRouted_{-1};
+    // Same sentinel/exchange shape for SetExternalInputMode(): -1 = none
+    // pending, otherwise an ExternalInputMode value.
+    std::atomic<int> pendingExternalInputMode_{-1};
+    // Audio-thread copies ProcessFrame() applies the two atomics into.
+    bool externalAudioRouted_ = false;
+    ExternalInputMode externalInputMode_ = ExternalInputMode::Mod;
+    // Pass mode's input path (dsp/ExternalInput.hpp), audio thread only.
+    dsp::ExternalInputConditioner inputConditioner_;
+    dsp::FeedbackGuard feedbackGuard_;
+    dsp::FirInterpolator<kOversampledEngineFactor, synth::kFourToOneDecimatorTaps> inputInterpolator_{
+        synth::kFourToOneDecimatorCoefficients};
+    float passInputSample_ = 0.0f;
+    bool wasPassActive_ = false;
 
     // ApplyAppCommand()/ProcessFrame() state: both run on the audio thread,
     // one right after the other within the same block (AppConcepts.hpp's

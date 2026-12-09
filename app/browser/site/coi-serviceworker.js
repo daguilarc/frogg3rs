@@ -34,8 +34,22 @@ if (typeof window === "undefined") {
   self.addEventListener("activate", (event) => {
     event.waitUntil(self.clients.claim());
   });
+  // Offline copy (openspec/changes/app-external-pass-through, R12): every
+  // same-origin GET this worker serves from the network is also written
+  // here, and when the network fails the copy is served instead, so an
+  // installed app starts with no connection once it has loaded online once.
+  // Network first, so an online load always gets the current build. One
+  // cache: the files a newer build stops requesting stay in it (about 1.7 MB
+  // a build) until the browser evicts the origin's storage.
+  const OFFLINE_CACHE = "frogg3rs-offline-v1";
+  const isOfflineCopyable = (request) =>
+    request.method === "GET" && new URL(request.url).origin === self.location.origin;
   self.addEventListener("fetch", (event) => {
     if (event.request.cache === "only-if-cached" && event.request.mode !== "same-origin") return;
+    const offlineCopy = () =>
+      isOfflineCopyable(event.request)
+        ? caches.open(OFFLINE_CACHE).then((cache) => cache.match(event.request, { ignoreSearch: true }))
+        : Promise.resolve(undefined);
     event.respondWith(
       fetch(event.request).then((response) => {
         // Opaque/opaqueredirect responses (cross-origin, no-cors) carry no
@@ -52,12 +66,17 @@ if (typeof window === "undefined") {
         headers.set("Cross-Origin-Resource-Policy", "cross-origin");
         headers.set("Cross-Origin-Embedder-Policy", "require-corp");
         headers.set("Cross-Origin-Opener-Policy", "same-origin");
-        return new Response(response.body, {
+        const isolated = new Response(response.body, {
           status: response.status,
           statusText: response.statusText,
           headers,
         });
-      }).catch(() => fetch(event.request)),
+        if (response.ok && isOfflineCopyable(event.request)) {
+          const copy = isolated.clone();
+          event.waitUntil(caches.open(OFFLINE_CACHE).then((cache) => cache.put(event.request, copy)));
+        }
+        return isolated;
+      }).catch(() => offlineCopy().then((cached) => cached ?? fetch(event.request))),
     );
   });
 } else {

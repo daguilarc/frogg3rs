@@ -2695,7 +2695,7 @@ TEST_CASE(input_bus_selecting_a_channel_connects_the_external_sources) {
     REQUIRE_TRUE(!processor.ApplicationForTest().Modulation().ExternalAudioConnected());
 
     // The OPERATOR's own affirmative act: a tap on the rendered
-    // input-select control, cycling None -> the bus's first channel.
+    // input-select control, cycling None -> Mod.
     DispatchInputSelect(processor);
     REQUIRE_TRUE(processor.InputSelectionForTest() == 1);
 
@@ -2710,7 +2710,7 @@ TEST_CASE(input_bus_selecting_a_channel_connects_the_external_sources) {
     REQUIRE_TRUE(processor.ApplicationForTest().Modulation().ExternalAudioConnected());
 
     processor.releaseResources();
-    std::cout << "  [input bus] selecting the bus's first channel: external sources report connected (was NOT "
+    std::cout << "  [input bus] selecting Mod: external sources report connected (was NOT "
                  "connected beforehand).\n";
 }
 
@@ -2731,7 +2731,7 @@ TEST_CASE(input_bus_returning_to_none_makes_the_external_sources_inert_again) {
     juce::AudioProcessor::Bus* inputBus = processor.getBus(true, 0);
     REQUIRE_TRUE(inputBus != nullptr);
     REQUIRE_TRUE(inputBus->setCurrentLayout(juce::AudioChannelSet::mono()));
-    DispatchInputSelect(processor);  // None -> the bus's first channel.
+    DispatchInputSelect(processor);  // None -> Mod.
     REQUIRE_TRUE(processor.InputSelectionForTest() == 1);
     buffer.clear();
     processor.processBlock(buffer, midi);
@@ -2741,8 +2741,14 @@ TEST_CASE(input_bus_returning_to_none_makes_the_external_sources_inert_again) {
     // pass even if the None branch were never wired at all.
     REQUIRE_TRUE(processor.ApplicationForTest().Modulation().ExternalAudioConnected());
 
-    // A second tap: the only other option (with one channel on the bus) is
-    // "None", so this cycles straight back to it.
+    // IN: cycles None -> Mod -> Pass -> None: a second tap is Pass, which also
+    // leaves the sources inert, and a third returns to None.
+    DispatchInputSelect(processor);
+    REQUIRE_TRUE(processor.InputSelectionForTest() == 2);
+    buffer.clear();
+    processor.processBlock(buffer, midi);
+    REQUIRE_TRUE(!processor.ApplicationForTest().Modulation().ExternalAudioConnected());
+    REQUIRE_TRUE(processor.ApplicationForTest().PassActive());
     DispatchInputSelect(processor);
     REQUIRE_TRUE(processor.InputSelectionForTest() == 0);
     buffer.clear();
@@ -2803,7 +2809,7 @@ TEST_CASE(input_bus_layout_change_removing_the_selected_channel_falls_back_to_no
     juce::AudioProcessor::Bus* inputBus = processor.getBus(true, 0);
     REQUIRE_TRUE(inputBus != nullptr);
     REQUIRE_TRUE(inputBus->enable(true));
-    DispatchInputSelect(processor);  // None -> the bus's first channel.
+    DispatchInputSelect(processor);  // None -> Mod.
     REQUIRE_TRUE(processor.InputSelectionForTest() == 1);
     buffer.clear();
     processor.processBlock(buffer, midi);
@@ -2826,6 +2832,90 @@ TEST_CASE(input_bus_layout_change_removing_the_selected_channel_falls_back_to_no
     std::cout << "  [input bus] layout change removed the selected channel: selection fell back to None.\n";
 }
 
+// IN:'s Pass survives a save and restore, and a state saved before IN: had a mode restores as Mod even
+// when its old selection index (2 = the second channel, 3 = Sum) is the
+// index Pass now has.
+namespace input_mode_state {
+
+std::string SavedState(frogg3rs_vst::FroggersPluginProcessor& processor) {
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    REQUIRE_TRUE(state.getSize() > 0);
+    return std::string(static_cast<const char*>(state.getData()), state.getSize());
+}
+
+// The same document with no inputMode key and `legacySelection` as its
+// inputSelection: a state written before inputMode existed.
+std::string AsLegacyState(const std::string& text, std::int64_t legacySelection) {
+    synth::JsonArena arena(256 * 1024);
+    synth::JSON original = arena.Loads(text.c_str());
+    REQUIRE_TRUE(!original.IsNull());
+    synth::JSON originalExtras = original.Get("sessionExtras");
+    REQUIRE_TRUE(!originalExtras.IsNull());
+    REQUIRE_TRUE(!originalExtras.Get("inputMode").IsNull());  // the key this strips really was written.
+    synth::JSON extras = arena.Object();
+    for (const char* key : {"freezeLatched", "visibleBankIndex", "controllerRows", "currentPatch"}) {
+        if (!originalExtras.Get(key).IsNull()) extras.SetNew(key, originalExtras.Get(key));
+    }
+    extras.SetNew("inputSelection", arena.Integer(legacySelection));
+    synth::JSON result = arena.Object();
+    for (const char* key : {"schema", "schemaVersion", "patchName", "parameterValues", "midiInstrument"}) {
+        if (!original.Get(key).IsNull()) result.SetNew(key, original.Get(key));
+    }
+    result.SetNew("sessionExtras", extras);
+    char* dumped = result.Dumps(JSON_ENCODE_ANY);
+    REQUIRE_TRUE(dumped != nullptr);
+    std::string out(dumped);
+    std::free(dumped);
+    return out;
+}
+
+// A fresh processor with its input bus enabled, restored from `text`.
+void Restore(frogg3rs_vst::FroggersPluginProcessor& fresh, const std::string& text) {
+    REQUIRE_TRUE(fresh.getBus(true, 0) != nullptr && fresh.getBus(true, 0)->enable(true));
+    fresh.setRateAndBufferSizeDetails(48000.0, 256);
+    fresh.prepareToPlay(48000.0, 256);
+    REQUIRE_TRUE(fresh.InputSelectionForTest() == 0);
+    fresh.setStateInformation(text.data(), static_cast<int>(text.size()));
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    PumpAndSettle(fresh, buffer, midi);
+}
+
+}  // namespace input_mode_state
+
+TEST_CASE(state_information_round_trips_pass_and_restores_a_legacy_selection_as_mod) {
+    frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_input_mode_source"));
+    REQUIRE_TRUE(source.getBus(true, 0) != nullptr && source.getBus(true, 0)->enable(true));
+    source.setRateAndBufferSizeDetails(48000.0, 256);
+    source.prepareToPlay(48000.0, 256);
+    DispatchInputSelect(source);  // None -> Mod
+    DispatchInputSelect(source);  // Mod -> Pass
+    REQUIRE_TRUE(source.InputSelectionForTest() == 2);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    PumpAndSettle(source, buffer, midi);
+    REQUIRE_TRUE(source.ApplicationForTest().PassActive());
+    const std::string saved = input_mode_state::SavedState(source);
+    source.releaseResources();
+
+    frogg3rs_vst::FroggersPluginProcessor passTarget(ScratchDataPaths("state_input_mode_pass_target"));
+    input_mode_state::Restore(passTarget, saved);
+    REQUIRE_TRUE(passTarget.InputSelectionForTest() == 2);
+    REQUIRE_TRUE(passTarget.ApplicationForTest().PassActive());
+    REQUIRE_TRUE(!passTarget.ApplicationForTest().Modulation().ExternalAudioConnected());
+    passTarget.releaseResources();
+
+    for (const std::int64_t legacy : {std::int64_t{1}, std::int64_t{2}, std::int64_t{3}}) {
+        frogg3rs_vst::FroggersPluginProcessor legacyTarget(ScratchDataPaths("state_input_mode_legacy_target"));
+        input_mode_state::Restore(legacyTarget, input_mode_state::AsLegacyState(saved, legacy));
+        REQUIRE_TRUE(legacyTarget.InputSelectionForTest() == 1);
+        REQUIRE_TRUE(!legacyTarget.ApplicationForTest().PassActive());
+        REQUIRE_TRUE(legacyTarget.ApplicationForTest().Modulation().ExternalAudioConnected());
+        legacyTarget.releaseResources();
+    }
+}
+
 TEST_CASE(state_information_round_trips_the_input_selection_when_a_channel_is_chosen) {
     frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_input_selection_source"));
     source.setRateAndBufferSizeDetails(48000.0, 256);
@@ -2836,7 +2926,7 @@ TEST_CASE(state_information_round_trips_the_input_selection_when_a_channel_is_ch
     juce::AudioProcessor::Bus* sourceInputBus = source.getBus(true, 0);
     REQUIRE_TRUE(sourceInputBus != nullptr);
     REQUIRE_TRUE(sourceInputBus->enable(true));
-    DispatchInputSelect(source);  // None -> the bus's first channel.
+    DispatchInputSelect(source);  // None -> Mod.
     REQUIRE_TRUE(source.InputSelectionForTest() == 1);
     PumpAndSettle(source, sourceBuffer, midi);
     REQUIRE_TRUE(source.ApplicationForTest().Modulation().ExternalAudioConnected());
@@ -2942,7 +3032,7 @@ TEST_CASE(input_bus_selected_channel_signal_reaches_the_external_audio_source) {
     juce::AudioProcessor::Bus* inputBus = processor.getBus(true, 0);
     REQUIRE_TRUE(inputBus != nullptr);
     REQUIRE_TRUE(inputBus->enable(true));
-    DispatchInputSelect(processor);  // None -> the bus's first channel.
+    DispatchInputSelect(processor);  // None -> Mod.
     REQUIRE_TRUE(processor.InputSelectionForTest() == 1);
 
     // Step() only runs while the transport is running (FroggersAppCore::
@@ -3056,7 +3146,7 @@ TEST_CASE(input_bus_mono_and_disabled_are_still_accepted) {
     std::cout << "  [input bus] mono() and disabled() both still accepted after the stereo widening.\n";
 }
 
-TEST_CASE(input_bus_stereo_options_are_none_and_on) {
+TEST_CASE(input_bus_stereo_options_are_none_mod_and_pass) {
     frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("input_bus_stereo_options"));
     processor.setRateAndBufferSizeDetails(48000.0, 256);
     processor.prepareToPlay(48000.0, 256);
@@ -3067,17 +3157,19 @@ TEST_CASE(input_bus_stereo_options_are_none_and_on) {
     REQUIRE_TRUE(inputBus->getNumberOfChannels() == 2);
 
     // External Audio is one mono signal: a stereo bus offers no per-channel
-    // choice, only None and On.
+    // choice, only what the downmix does: None, Mod or Pass.
     const std::vector<std::string> labels = processor.InputOptionLabelsForTest();
-    REQUIRE_TRUE(labels.size() == 2);
+    REQUIRE_TRUE(labels.size() == 3);
     REQUIRE_TRUE(labels[0] == "None");
-    REQUIRE_TRUE(labels[1] == "On");
+    REQUIRE_TRUE(labels[1] == "Mod");
+    REQUIRE_TRUE(labels[2] == "Pass");
 
     processor.releaseResources();
-    std::cout << "  [input bus] stereo option labels: [" << labels[0] << ", " << labels[1] << "].\n";
+    std::cout << "  [input bus] stereo option labels: [" << labels[0] << ", " << labels[1] << ", " << labels[2]
+              << "].\n";
 }
 
-TEST_CASE(input_bus_stereo_on_reads_the_mono_downmix_and_a_second_tap_returns_to_none) {
+TEST_CASE(input_bus_stereo_mod_reads_the_mono_downmix_and_the_cycle_returns_to_none) {
     frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("input_bus_stereo_on_downmix"));
     processor.setRateAndBufferSizeDetails(48000.0, 256);
     processor.prepareToPlay(48000.0, 256);
@@ -3105,21 +3197,26 @@ TEST_CASE(input_bus_stereo_on_reads_the_mono_downmix_and_a_second_tap_returns_to
         processor.processBlock(buffer, midi);
     };
 
-    DispatchInputSelect(processor);  // None -> On.
+    DispatchInputSelect(processor);  // None -> Mod.
     REQUIRE_TRUE(processor.InputSelectionForTest() == 1);
     runDrivenBlock();
     REQUIRE_TRUE(processor.ApplicationForTest().Modulation().ExternalAudioConnected());
     const float onValue = processor.ApplicationForTest().Modulation().ExternalAudioSourceForTest();
     REQUIRE_TRUE(std::fabs(onValue - 0.6f) < 1.0e-4f);
 
-    DispatchInputSelect(processor);  // On -> None: only two options.
+    DispatchInputSelect(processor);  // Mod -> Pass.
+    REQUIRE_TRUE(processor.InputSelectionForTest() == 2);
+    runDrivenBlock();
+    REQUIRE_TRUE(!processor.ApplicationForTest().Modulation().ExternalAudioConnected());
+    REQUIRE_TRUE(processor.ApplicationForTest().PassActive());
+    DispatchInputSelect(processor);  // Pass -> None.
     REQUIRE_TRUE(processor.InputSelectionForTest() == 0);
     runDrivenBlock();
     REQUIRE_TRUE(!processor.ApplicationForTest().Modulation().ExternalAudioConnected());
 
     processor.releaseResources();
-    std::cout << "  [input bus] stereo On: mean of 0.6 and -0.2 -> " << onValue
-              << " (expected 0.6); a second tap returns to None.\n";
+    std::cout << "  [input bus] stereo Mod: mean of 0.6 and -0.2 -> " << onValue
+              << " (expected 0.6); Pass then None complete the cycle.\n";
 }
 
 // -- 7. Plugin data paths -----------------------------------------------
