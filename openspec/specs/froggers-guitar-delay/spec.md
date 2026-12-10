@@ -1,5 +1,8 @@
-## ADDED Requirements
+# froggers-guitar-delay Specification
 
+## Purpose
+TBD - created by archiving change guitar-morph-delay-page. Update Purpose after archive.
+## Requirements
 ### Requirement: Guitar has a Delay page third in its page order
 
 Froggers Guitar SHALL have five pages in the order Audio, Marbles, Delay, Filter, Drive. The Delay
@@ -137,3 +140,4 @@ Both firmware variants SHALL build, and the delay's buffers SHALL be linked into
 - **WHEN** `make` runs in `src/FroggersGuitar` and `src/FroggersSolo`
 - **THEN** both succeed, and the Guitar map places the history and diffuser buffers in `.sdram_bss` at 0xC0000000-range addresses
 - **AND** Solo's `.text`/`.data`/`.bss` sizes equal the baseline recorded in `research/repo-map.md` except for the DaisyIO knob-loop fix
+
