@@ -311,6 +311,8 @@ Once an audio input is connected, you choose what Frogg3rs does with it:
   Envelope page shapes how much ring you hear, and the Ringmod knobs still color the VCOs the input rings
   against. External Audio and External Audio EF show as disconnected and do nothing in Pass. Pass plays
   the input whether or not the transport is running, and Stop leaves Delay and Reverb tails ringing.
+  Drive and Filter change the input's tone without making it much louder. The scope draws the input as a
+  white line.
 
 **Feedback in Pass.** With a built-in microphone and speakers — a phone or a laptop — Pass hears itself
 and howls. Use headphones, or an audio interface with a line or instrument input. As a safety net, Pass

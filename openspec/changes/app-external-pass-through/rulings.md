@@ -21,6 +21,9 @@
 | R17 | 2026-12-08 | "as long as you follow the same pattern, i approve" (answering: edit Sheaf to add the input-mode row to the Audio I/O page, following the existing Sheaf PR pattern) |
 | R18 | 2026-12-08 | "who cares about sustained guitar notes, the point is to prevent microphone feedback! option 3 please! omni rule" (answering: a feedback guard in Pass that ducks the input on detected feedback; ducking a sustained note by mistake is acceptable) |
 | R19 | 2026-12-09 | "back off sounds great" (answering: after each trip the guard waits twice as long before restoring the input, rather than latching until Pass is chosen again) |
+| R20 | 2026-12-10 | "when this merges, since we are deleting the old shitty APK, i will want you to update the install link. stand by for test approval" — at merge: retire the APK and update the install link; the merge waits for the owner's test approval. |
+| R21 | 2026-12-10 | "let's take 5x out of main froggers" (the app's Pass input boost, copied from `x_extInputLimiterDrive`; the Daisy firmware is not part of this) — narrows R16's D3 to the DC blocker alone. |
+| R22 | 2026-12-11 | "and yes, go ahead" (answering: "Build the Drive volume fix and the input scope trace?" — in Pass, Drive changes the tone but adds at most 6 dB; the scope draws the input as a white fourth trace in Pass). Placed after the Filter page, not right after Drive: 16 Randomize All patches measured, worst hiss -41 dBFS against -18. |
 
 R1 is a direction, not an approval of any design below: R3 settles Q1 (both external sources muted in Pass, slate size unchanged);
 the Ringmod knobs, transport and host control stay open (design.md, Q2–Q4). R4/R5 add the

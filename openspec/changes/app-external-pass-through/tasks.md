@@ -63,11 +63,11 @@ need a second, native Android implementation.
   sweep are the start). `check_android_sources_match.py` and `midi-test-device/` are candidates to
   keep or retarget.
   - Done 2026-12-09: removed `app/android/{Frogg3rs.jucer,build-android.sh,sign-apk.sh,java/}`,
-    `app/check_android_sources_match.py` and its Makefile target, `.github/workflows/android-app.yml`;
+    the Android source-match check and its Makefile target, `.github/workflows/android-app.yml`;
     `midi-test-device/` kept for emulator MIDI tests; the Android footer link now points at the
     manual's install steps. Every mention found by the opening sweep was resolved.
 - [x] 0.6 A preview deployment of a branch so Diego can install it on a phone before merge (R7).
-  - Done 2026-12-09 per R13: `pages.yml` takes a `preview_branch` dispatch input that lets a branch
+  - Done 2026-12-09 per R13: `pages.yml` takes a preview-branch dispatch input that lets a branch
     deploy; the github-pages environment's branch policy must also allow the branch (a repository
     setting, changed only with Diego's go-ahead), and main is redeployed after the test.
 - [x] 0.7 Run every rewritten android-host check on the emulator, and record the literal output.
@@ -107,7 +107,7 @@ need a second, native Android implementation.
   0. Record what was tapped and under which settings.
   - Consumer: standalone and plugin users playing live input.
   - Measured 2026-12-08 (Apple M2, clang -O2, scratch program over `dsp::FirInterpolator<4, 287>`
-    with `synth::kFourToOneDecimatorCoefficients`, Push plus four Phase calls per host frame, 2M
+    with Sheaf's four-to-one decimator coefficients, Push plus four Phase calls per host frame, 2M
     frames): 202.6 ns per host frame, 0.97% of a 48 kHz frame period. Only the polyphase FIR was
     built: it shares the output decimator's low-pass (one filter for both rate boundaries, §9.3), and
     its cost and rejection below left nothing for a halfband cascade to win.
@@ -157,14 +157,17 @@ need a second, native Android implementation.
 ## 4. Pass signal path
 
 - [x] 4.1 Input conditioning (D3) and the upsampler chosen in task 2.
-  - `app/dsp/ExternalInput.hpp`: `ExternalInputConditioner` (10 Hz DC blocker, then
-    `PadeSaturator::Saturate` at drive 5 normalized, the firmware's curve), `FirInterpolator<4, 287>`
+  - `app/dsp/ExternalInput.hpp`: `ExternalInputConditioner` (10 Hz DC blocker, R21), `FirInterpolator<4, 287>`
     on the oversampled build, nothing on the host-rate build. Both reset when Pass turns on.
   - Tests `pass_input_interpolator_has_unity_gain_and_rejects_images` (red on a zero-order-hold copy,
-    "rejectionDb < -85.0") and `pass_input_conditioner_follows_guitar_and_blocks_dc` (red with the DC
-    blocker removed); DSP suite "194" passed, exit 0.
+    "rejectionDb < -85.0") and `pass_input_conditioner_keeps_the_input_level_and_blocks_dc` (red on
+    the former 5x stage); DSP suite "194" passed, exit 0.
   - Not compensated: the interpolator delays the input by about 36 host samples (0.75 ms at 48 kHz),
     which the plugin's reported latency does not include.
+- [x] 4.1a Remove the 5x input stage (R21), hold the Drive and Filter pages to 6 dB of gain in Pass (D8)
+  and draw the input in the scope (D9). Tests `pass_drive_and_filter_pages_do_not_turn_the_input_up`
+  (red without the limit: 54 dB) and `scope_draws_the_external_input_in_pass_only` (red with nothing
+  written to the trace).
 - [x] 4.2 Compute `chainIn` in Pass per D2 and Q2.
   - Revised while building: the drafted "Test 2" (silent input in Pass equals Mod output) contradicts
     D2, which drops Guitar's gate: in Pass a silent input makes the chain input zero, so the VCOs are

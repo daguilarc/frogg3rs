@@ -115,10 +115,10 @@ sample for sample. Show it red once against a copy that adds the input to the ch
   the VCO envelopes already decide when VCOs sound, and in Pass the dry term is just silence when the
   input is silent.
 
-- **D3. Input conditioning.** Guitar's `m_extInputLimiter` is a `TanhSaturator<true>` driven by
-  `x_extInputLimiterDrive` (`src/core/FroggersEngine.hpp`), not a limiter. Following Guitar means a
-  tanh stage with that drive; `app/dsp/Limiter.hpp` would be a departure and needs a ruling. Plus a
-  DC blocker. Both run once per host frame, before upsampling.
+- **D3. Input conditioning (R21).** A DC blocker alone, once per host frame, before upsampling. The
+  input keeps its own level. Guitar's input stage (`TanhSaturator<true>` at `x_extInputLimiterDrive`)
+  is not copied: normalized, its drive of 5 raises a quiet input by 13.7 dB, and it held the default
+  patch's Pass output 10.9 dB above the input.
 
 - **D4. Rate.** The oversampled build needs an interpolating upsampler for the input. Zero-order hold
   images the input spectrum into everything Drive folds. `HalfbandDecimator.hpp` only decimates, so
@@ -157,6 +157,16 @@ sample for sample. Show it red once against a copy that adds the input to the ch
     cross-thread level hand-off and react a UI tick (about 30 ms) later, which is more machinery.
   - **Reuse checked:** Sheaf has no follower, gate or ducker (`grep` over
     `External/Sheaf/projects/synth/include`); the app's `SingleEnvelopeFollower` is reused.
+
+- **D8. Page gain limit (R22).** In Pass, `dsp::PassLevelLimit` scales the Filter page's output down so
+  its level stays within 6 dB of the chain input's; it never turns anything up. Measured at the
+  browser's rate before it: the Drive page alone lifts a -66 dBFS hiss by up to 59 dB, and a
+  randomized patch plays a -36 dBFS strum at -11 (median of 16); with it, -62 and -29. It sits ahead
+  of Delay and Reverb so their tails are not cut. Consequence: a distorted note fades with the string
+  instead of sustaining, and a ringing comb fades over about 0.1 s once the input stops.
+
+- **D9. Input trace (R22).** The VCO scope gains a fourth, white trace: the input as it enters the
+  chain, after the feedback guard, so a muted input shows flat. Connected only while Pass is active.
 
 ## Open questions for Diego
 

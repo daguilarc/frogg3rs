@@ -292,8 +292,8 @@ enum class ExternalInputMode : int { None = 0, Mod = 1, Pass = 2 };
 class FroggersAppCore {
 public:
     // The ONLY hand-written constructor work this class needs -- everything
-    // else is default member initializers. Reserves the VCO scope's three
-    // channels (one per VCO) and wires each VCO's ScopeWriterHolder/color,
+    // else is default member initializers. Reserves the VCO scope's four
+    // channels (one per VCO, one for the external input) and wires each VCO's ScopeWriterHolder/color,
     // then constructs the two transfer-function Visualizers over this
     // instance's own peakUiState_/combUiState_ (UIState members, populated
     // once per block in ProcessBlock()).
@@ -304,8 +304,10 @@ public:
         : vco1ScopeHolder_(vcoScopeWriter_.ReserveChans(1)),
           vco2ScopeHolder_(vcoScopeWriter_.ReserveChans(1)),
           vco3ScopeHolder_(vcoScopeWriter_.ReserveChans(1)),
+          externalInputScopeHolder_(vcoScopeWriter_.ReserveChans(1)),
           vcoScopeVisualizer_(
-              std::array<dsp::Vco::UIState*, 3>{&vco1ScopeUiState_, &vco2ScopeUiState_, &vco3ScopeUiState_},
+              std::array<dsp::Vco::UIState*, 4>{&vco1ScopeUiState_, &vco2ScopeUiState_, &vco3ScopeUiState_,
+                                               &externalInputScopeUiState_},
               // Sizing verdict: the defaults below are correct for this app;
               // no change needed.
               //   - Read window 512 samples across a 340px-wide panel
@@ -316,7 +318,7 @@ public:
               //     default voice (110Hz, 9.1ms period) shows ~1.2 cycles and
               //     the highest (330Hz) ~3.5. That is a readable window.
               //   - ScopeWriter's default ring is maxFrames=4096 (DspScope.hpp),
-              //     8x the read window and 85ms of history, with 3 of its 16
+              //     8x the read window and 85ms of history, with 4 of its 16
               //     channels reserved. Ample.
               //   - Braid 4's kScopeFrames = 6'553'600 is NOT a target to
               //     match: that sizes a marker-aligned long-window display it
@@ -551,6 +553,7 @@ public:
         // never summed to the output bus -- see that header's own scope
         // note). These need their own sample-rate-dependent setup.
         sampleRate_ = static_cast<float>(sampleRate * kEngineFactor);
+        passLevelLimit_.Prepare(sampleRate_);
         audioAdsr_.init(sampleRate_);
 
         // The matrix and its UI/Fuego phases run once per host frame. Target
@@ -1380,6 +1383,7 @@ public:
                 inputConditioner_.Reset();
                 inputInterpolator_.Reset();
                 feedbackGuard_.Reset();
+                passLevelLimit_.Reset();
                 wasPassActive_ = passActive;
             }
             float conditionedInput = 0.0f;
@@ -1558,6 +1562,10 @@ public:
         audioVcos_[0].PopulateUIState(vco1ScopeUiState_);
         audioVcos_[1].PopulateUIState(vco2ScopeUiState_);
         audioVcos_[2].PopulateUIState(vco3ScopeUiState_);
+        externalInputScopeUiState_.scopeColor.Store(synth::Color::White);
+        externalInputScopeUiState_.scope.store(externalInputScopeHolder_.Writer());
+        externalInputScopeUiState_.scopeChannel.store(externalInputScopeHolder_.FlatChan());
+        externalInputScopeUiState_.connected.store(PassActive());
         filterChain_.mainFilter.PopulateUIState(mainFilterUiState_);
         filterChain_.PopulatePeakUiState(peakUiState_);
         filterChain_.comb.PopulateUIState(combUiState_);
@@ -1581,6 +1589,10 @@ public:
             default: return vco3ScopeUiState_;
         }
     }
+
+    // Test/inspection access: the scope's external-input trace, connected only
+    // while Pass is active.
+    const dsp::Vco::UIState& ExternalInputScopeUiState() const { return externalInputScopeUiState_; }
 
     // Test/inspection access to the transfer-function visualizers.
     synth::ui::Visualizer& PeakVisualizer() { return peakVisualizer_; }
@@ -2167,9 +2179,15 @@ private:
         const float vcoMix = RouteEnvelopeBank(vcoOut);
         // None and Mod feed the chain the VCO mix alone, unchanged; Pass mixes
         // the input in as Froggers Guitar does (D2).
-        const float chainIn = PassActive() ? dsp::PassChainInput(passInputSample_, vcoMix) : vcoMix;
+        const bool pass = PassActive();
+        const float chainIn = pass ? dsp::PassChainInput(passInputSample_, vcoMix) : vcoMix;
         const float driveOut = RouteDriveBank(chainIn);
-        const float filterOut = RouteFilterBank(driveOut);
+        float filterOut = RouteFilterBank(driveOut);
+        if (pass) {
+            // Ahead of Delay and Reverb, so their tails ring out untouched (D8).
+            filterOut = passLevelLimit_.Process(chainIn, filterOut);
+            externalInputScopeHolder_.Write(passInputSample_);
+        }
         const dsp::StereoSample delayOut = RouteDelayBank(filterOut);
         const dsp::StereoSample reverbOut = RouteReverbBank(delayOut);
         return SanitizeOutputSample(reverbOut);
@@ -2589,7 +2607,7 @@ private:
     // detected, for the full logic.
     bool delayReverbClearPending_ = false;
 
-    // One ScopeWriter, ReserveChans(1) per VCO
+    // One ScopeWriter, ReserveChans(1) per VCO and for the external input
     // returning a ScopeWriterHolder -- declared before the holders below
     // since the constructor's init list calls vcoScopeWriter_.ReserveChans()
     // to construct them (member init order follows declaration order, not
@@ -2598,11 +2616,13 @@ private:
     synth::ScopeWriterHolder vco1ScopeHolder_;
     synth::ScopeWriterHolder vco2ScopeHolder_;
     synth::ScopeWriterHolder vco3ScopeHolder_;
+    synth::ScopeWriterHolder externalInputScopeHolder_;
     // Populated once per block (ProcessBlock(), after the
     // per-sample loop) via dsp::Vco::PopulateUIState().
     dsp::Vco::UIState vco1ScopeUiState_;
     dsp::Vco::UIState vco2ScopeUiState_;
     dsp::Vco::UIState vco3ScopeUiState_;
+    dsp::Vco::UIState externalInputScopeUiState_;
     // The ScopeVisualizer<UIState> instance itself -- this is the
     // "no app-level drawing code" half (VcoScopeVisualizer() above
     // exposes it for the surface to place).
@@ -2636,6 +2656,7 @@ private:
     // Pass mode's input path (dsp/ExternalInput.hpp), audio thread only.
     dsp::ExternalInputConditioner inputConditioner_;
     dsp::FeedbackGuard feedbackGuard_;
+    dsp::PassLevelLimit passLevelLimit_;
     dsp::FirInterpolator<kOversampledEngineFactor, synth::kFourToOneDecimatorTaps> inputInterpolator_{
         synth::kFourToOneDecimatorCoefficients};
     float passInputSample_ = 0.0f;

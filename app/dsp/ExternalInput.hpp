@@ -9,18 +9,14 @@
 #include <cstddef>
 
 #include "EnvelopeFollowers.hpp"  // dsp::SingleEnvelopeFollower, the feedback guard's level.
-#include "FilterFx.hpp"  // dsp::PadeSaturator, the firmware TanhSaturator's curve.
 
 namespace synth_froggers::dsp {
 
-// D3: a DC blocker, then Guitar's input stage. The firmware drives the input
-// into its TanhSaturator<true> at x_extInputLimiterDrive = 5
-// (src/core/FroggersEngine.hpp) and normalizes by the curve's value at the
-// drive; PadeSaturator::Saturate is that same curve. The DC blocker is the
-// app's addition: a one-pole high-pass at kDcCutoffHz, so an interface's
-// offset does not push the saturator off centre. Runs once per host frame.
+// D3, R21: a DC blocker and nothing else, so the input keeps the level its
+// interface gave it: a one-pole high-pass at kDcCutoffHz, so an interface's
+// offset does not push the chain's nonlinear stages off centre. Runs once per
+// host frame.
 struct ExternalInputConditioner {
-    static constexpr float kDrive = 5.0f;
     static constexpr float kDcCutoffHz = 10.0f;
 
     void Prepare(float hostSampleRate) {
@@ -37,7 +33,7 @@ struct ExternalInputConditioner {
         const float dcBlocked = input - previousInput_ + dcPole_ * previousOutput_;
         previousInput_ = input;
         previousOutput_ = dcBlocked;
-        return PadeSaturator::Saturate(kDrive * dcBlocked) / PadeSaturator::Saturate(kDrive);
+        return dcBlocked;
     }
 
 private:
@@ -150,6 +146,46 @@ private:
     std::size_t framesAbove_ = 0, framesBelow_ = 0;
     float duckStep_ = 0.0f, restoreStep_ = 0.0f, gain_ = 1.0f;
     bool ducked_ = false, tripped_ = false;
+};
+
+// D8, R22: in Pass, the Drive and Filter pages shape the input without turning
+// it up. The VCOs reach those pages already loud, so their gain mostly meets a
+// ceiling; the same gain lifts a quiet input, a room's hiss or a microphone by
+// tens of dB. Follows the level of the chain input and of the Filter page's
+// output, and scales that output down so it stays within kMaxGain of the
+// input; it never turns anything up. Both followers share their times, so a
+// page that leaves the level alone is left alone. Runs once per engine frame.
+struct PassLevelLimit {
+    static constexpr float kMaxGain = 2.0f;  // +6 dB
+    static constexpr float kAttackSeconds = 0.002f;
+    static constexpr float kReleaseSeconds = 0.1f;
+
+    void Prepare(float engineSampleRate) {
+        attackCoeff_ = 1.0f - std::exp(-1.0f / (kAttackSeconds * engineSampleRate));
+        releaseCoeff_ = 1.0f - std::exp(-1.0f / (kReleaseSeconds * engineSampleRate));
+        Reset();
+    }
+
+    void Reset() { inputLevel_ = outputLevel_ = 0.0f; }
+
+    float Process(float chainInput, float shaped) {
+        Follow(inputLevel_, chainInput);
+        Follow(outputLevel_, shaped);
+        if (!std::isfinite(inputLevel_) || !std::isfinite(outputLevel_)) {
+            Reset();
+            return 0.0f;
+        }
+        const float allowed = kMaxGain * inputLevel_;
+        return outputLevel_ > allowed ? shaped * (allowed / outputLevel_) : shaped;
+    }
+
+private:
+    void Follow(float& level, float x) const {
+        const float target = std::fabs(x);
+        level += (target - level) * (target > level ? attackCoeff_ : releaseCoeff_);
+    }
+
+    float attackCoeff_ = 1.0f, releaseCoeff_ = 1.0f, inputLevel_ = 0.0f, outputLevel_ = 0.0f;
 };
 
 // D2: Pass mode's chain input, as Froggers Guitar mixes it

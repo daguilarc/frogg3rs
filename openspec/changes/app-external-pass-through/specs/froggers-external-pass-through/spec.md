@@ -35,7 +35,7 @@ Audio or External Audio EF, the output SHALL be the same whatever the input carr
 - Check: `app/FroggersAudioRoutingTests.cpp`, `input_never_reaches_output_in_none_or_mod_without_external_routes`.
 
 ### Requirement: Pass routes the input through the chain
-In Pass, the input SHALL pass a DC blocker and Froggers Guitar's input saturator (drive 5), SHALL be
+In Pass, the input SHALL pass a DC blocker that leaves its level unchanged, SHALL be
 raised to the engine rate by an interpolator sharing the output decimator's coefficients on the
 oversampled build, and SHALL enter the chain where the VCO mix enters it, as 7/12 of the input dry plus
 5/12 of the input times the enveloped VCO mix, then pass through Drive, Filter, Delay and Reverb. Input
@@ -50,7 +50,26 @@ while Pass is active (R16).
 #### Scenario: The input is conditioned and raised to the engine rate cleanly
 - **WHEN** the conditioner and interpolator process test tones
 - **THEN** a constant offset decays away, and images of tones up to 20 kHz stay below -85 dB
-- Check: `app/FroggersDspParityTests.cpp`, `pass_input_conditioner_follows_guitar_and_blocks_dc` and `pass_input_interpolator_has_unity_gain_and_rejects_images`.
+- Check: `app/FroggersDspParityTests.cpp`, `pass_input_conditioner_keeps_the_input_level_and_blocks_dc` and `pass_input_interpolator_has_unity_gain_and_rejects_images`.
+
+### Requirement: The Drive and Filter pages do not turn the input up in Pass
+In Pass, the level leaving the Filter page SHALL be held within 6 dB of the level entering the chain,
+whatever the Drive and Filter knobs are set to, and SHALL never be raised (R22). Delay and Reverb tails
+SHALL be unaffected.
+
+#### Scenario: Random Drive and Filter settings keep a quiet input quiet
+- **WHEN** the mode is Pass and the Drive and Filter knobs are set at random
+- **THEN** a hiss-level input and a strum-level input each come out within 12 dB of the level they went in at
+- Check: `app/FroggersAudioRoutingTests.cpp`, `pass_drive_and_filter_pages_do_not_turn_the_input_up`.
+
+### Requirement: The scope shows the input in Pass
+While Pass is active, the VCO scope SHALL also draw the external input, as a white trace, whether or
+not the transport runs; in None and Mod it SHALL NOT.
+
+#### Scenario: The input trace appears only in Pass
+- **WHEN** an input is routed and the mode goes from Mod to Pass and back, with the transport stopped
+- **THEN** the scope draws the input in Pass and not in Mod
+- Check: `app/FroggersVisualizerTests.cpp`, `scope_draws_the_external_input_in_pass_only`.
 
 ### Requirement: External modulation sources are muted in Pass
 While the mode is Pass, External Audio and External Audio EF SHALL be marked not connected, exactly as

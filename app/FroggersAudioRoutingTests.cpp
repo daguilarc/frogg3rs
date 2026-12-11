@@ -42,6 +42,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -4624,6 +4625,62 @@ TEST_CASE(pass_puts_the_input_through_the_chain_with_the_transport_stopped) {
         const std::string tag = mode == ExternalInputMode::None ? "none" : "mod";
         input_isolation::RequireSameOutput(pass_through::RenderStopped("pass_ctl_loud_" + tag, mode, 1.0f),
                                            pass_through::RenderStopped("pass_ctl_quiet_" + tag, mode, 0.0f));
+    }
+}
+
+// The page gain limit (D8, R22): the Drive and Filter pages shape the input in
+// Pass but cannot turn it up past dsp::PassLevelLimit::kMaxGain. Every Drive
+// and Filter knob is drawn at random and held; a quiet hiss and a strum-level
+// input both come out within 12 dB of the level they went in at, in either
+// direction. Without the limit the Drive page alone lifts the hiss by 40 to
+// 59 dB (measured). Delay and Reverb stay at their defaults, so nothing but
+// those two pages is being measured.
+TEST_CASE(pass_drive_and_filter_pages_do_not_turn_the_input_up) {
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    for (unsigned seed = 100; seed < 106; ++seed) {
+        for (const float level : {0.0005f, 0.06f}) {
+            Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_level_limit"));
+            rig.Application().TestQueueExternalAudioRouted(true);
+            rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+            std::mt19937 rng(seed);
+            std::uniform_real_distribution<float> knob(0.0f, 1.0f);
+            for (const auto bank : {synth_froggers::FroggersBankId::Drive, synth_froggers::FroggersBankId::Filter}) {
+                for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot) {
+                    // A dark filter legitimately removes hiss, so the filter
+                    // page keeps its open cutoffs and mixes (its defaults).
+                    if (bank == synth_froggers::FroggersBankId::Filter && slot != 1 && slot != 7 && slot != 9 &&
+                        slot != 11) {
+                        continue;
+                    }
+                    synth::Parameter& parameter = rig.Application().Parameters().PageParameter(bank, slot);
+                    const float value = knob(rng);
+                    parameter.SceneCenter(0) = value;
+                    parameter.SceneCenter(1) = value;
+                }
+            }
+            ApplyPatchNow(rig);
+            std::normal_distribution<float> noise(0.0f, 1.0f);
+            std::vector<float> input(blockFrames);
+            double in = 0.0, out = 0.0;
+            for (int block = 0; block < 200; ++block) {
+                for (float& v : input) v = level * noise(rng);
+                REQUIRE_TRUE(rig.SetInputChannel(0, input));
+                rig.ClearOutput();
+                rig.RunBlocks(1);  // transport never started
+                if (block < 100) continue;
+                for (std::size_t i = 0; i < blockFrames; ++i) {
+                    in += input[i] * input[i];
+                    out += rig.Output()[i].channels[0] * rig.Output()[i].channels[0];
+                }
+            }
+            REQUIRE_TRUE(!rig.SawNaN());
+            const double gainDb = 10.0 * std::log10(out / in + 1e-20);
+            std::cout << "  pass, random Drive/Filter, seed " << seed << ", input " << level << ": gain " << gainDb
+                      << " dB\n";
+            REQUIRE_TRUE(gainDb < 12.0);
+            REQUIRE_TRUE(gainDb > -12.0);
+        }
     }
 }
 

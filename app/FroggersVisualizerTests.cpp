@@ -148,6 +148,47 @@ TEST_CASE(vco_scope_traces_are_flat_when_transport_never_started) {
 }
 
 // -----------------------------------------------------------------------
+// In Pass (openspec/changes/app-external-pass-through, R22) the scope also draws
+// the external input, with the transport stopped too, while the VCO traces
+// stay flat. In Mod the input has no trace, and leaving Pass takes it away.
+// -----------------------------------------------------------------------
+TEST_CASE(scope_draws_the_external_input_in_pass_only) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("scope_external_input"));
+    auto& app = rig.Application();
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    std::vector<float> input(blockFrames);
+    for (std::size_t i = 0; i < blockFrames; ++i) {
+        input[i] = 0.25f * std::sin(2.0f * 3.14159265f * 750.0f * static_cast<float>(i) / 48000.0f);
+    }
+    REQUIRE_TRUE(rig.SetInputChannel(0, input));
+    app.TestQueueExternalAudioRouted(true);
+    auto& visualizer = app.VcoScopeVisualizer();
+    visualizer.SetBounds(synth::ui::Bounds{0.0f, 0.0f, 300.0f, 120.0f});
+
+    rig.RunBlocks(8);  // Mod, transport never started
+    REQUIRE_TRUE(!app.ExternalInputScopeUiState().connected.load());
+    const std::size_t commandsInMod = visualizer.Draw().size();
+
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+    rig.RunBlocks(16);
+    const auto& state = app.ExternalInputScopeUiState();
+    REQUIRE_TRUE(state.connected.load());
+    REQUIRE_TRUE(state.scopeChannel.load() == 3);
+    const synth::ScopeReader reader(state.scope.load(), state.scopeChannel.load(), /*numXSamples=*/256);
+    REQUIRE_TRUE(!reader.Empty());
+    float peak = 0.0f;
+    for (int x = 0; x < 256; ++x) peak = std::max(peak, std::fabs(reader.Get(static_cast<double>(x))));
+    REQUIRE_TRUE(peak > 0.2f && peak < 0.3f);
+    REQUIRE_TRUE(visualizer.Draw().size() > commandsInMod);
+
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Mod);
+    rig.RunBlocks(2);
+    REQUIRE_TRUE(!app.ExternalInputScopeUiState().connected.load());
+    REQUIRE_TRUE(visualizer.Draw().size() == commandsInMod);
+}
+
+// -----------------------------------------------------------------------
 // Self-oscillating comb feedback must produce only finite plot
 // values, with the displayed magnitude bounded rather than drawn out of
 // frame. Drives dsp::Comb::UIState with the comb's own worst-case

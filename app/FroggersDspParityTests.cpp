@@ -10390,19 +10390,21 @@ TEST_CASE(pass_input_interpolator_has_unity_gain_and_rejects_images) {
     }
 }
 
-// Pass mode's input conditioning (D3): Guitar's saturator curve at drive 5,
-// so a full-scale input stays within +-1 and a small one passes at about
-// five times its level; a constant offset decays away.
-TEST_CASE(pass_input_conditioner_follows_guitar_and_blocks_dc) {
+// Pass mode's input conditioning (D3, R21): the input keeps its own level, at
+// any level -- nothing here makes a quiet input or a room's hiss louder -- and
+// a constant offset decays away.
+TEST_CASE(pass_input_conditioner_keeps_the_input_level_and_blocks_dc) {
     synth_froggers::dsp::ExternalInputConditioner conditioner;
     conditioner.Prepare(48000.0f);
-    float peak = 0.0f;
-    for (int n = 0; n < 4800; ++n) {
-        peak = std::max(peak, std::fabs(conditioner.Process(std::sin(2.0f * 3.14159265f * 440.0f * n / 48000.0f))));
+    for (const float level : {0.001f, 0.1f, 1.0f}) {
+        conditioner.Reset();
+        float peak = 0.0f;
+        for (int n = 0; n < 4800; ++n) {
+            peak = std::max(peak, std::fabs(conditioner.Process(level * std::sin(2.0f * 3.14159265f * 440.0f * n / 48000.0f))));
+        }
+        REQUIRE_TRUE(std::fabs(peak / level - 1.0f) < 0.03f);
     }
-    REQUIRE_TRUE(peak <= 1.0f && peak > 0.9f);
     conditioner.Reset();
-    REQUIRE_TRUE(std::fabs(conditioner.Process(0.001f) - 0.005f) < 1.0e-4f);
     float last = 0.0f;
     for (int n = 0; n < 48000; ++n) last = conditioner.Process(0.25f);  // one second of DC
     REQUIRE_TRUE(std::fabs(last) < 1.0e-3f);
