@@ -282,7 +282,7 @@ enum class FroggersCommand : std::size_t {
     kResetPage,
 };
 
-// What a routed external input does (openspec/changes/app-external-pass-through):
+// What a routed external input does (openspec/changes/archive/2026-12-11-app-external-pass-through):
 // None ignores it, Mod feeds only External Audio and External Audio EF, Pass
 // also puts it in the audio chain and mutes those two sources (R3). Host input
 // state, never a patch parameter (D1). Mod is the default so a host that never

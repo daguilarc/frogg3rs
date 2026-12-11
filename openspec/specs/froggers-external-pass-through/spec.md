@@ -1,5 +1,8 @@
-## ADDED Requirements
+# froggers-external-pass-through Specification
 
+## Purpose
+TBD - created by archiving change app-external-pass-through. Update Purpose after archive.
+## Requirements
 ### Requirement: Three-way external-input mode
 The app SHALL offer three external-input modes: **None**, **Mod** (the input feeds only the External
 Audio and External Audio EF modulation sources) and **Pass** (the input also enters the audio chain).
@@ -79,3 +82,4 @@ when no input is routed. The slate SHALL keep fifteen sources in the same order.
 - **WHEN** the mode is Pass and an input is routed
 - **THEN** External Audio and External Audio EF are not connected, and Randomize All never selects either
 - Check: `app/FroggersHeadlessTests.cpp`, `external_input_mode_decides_connected_and_pass_while_routed`; `app/FroggersModulationTests.cpp`, `disconnected_external_audio_never_receives_randomized_depth`.
+

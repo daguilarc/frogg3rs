@@ -87,6 +87,12 @@ derive not-routed and SHALL NOT connect the sources. The connected state SHALL
 be written once per routing transition, from the host's change notification,
 never recomputed per sample from channel presence.
 
+**The external-input mode can also leave them disconnected.** A routed input
+SHALL connect the two sources only while the host's external-input mode is Mod.
+In None and in Pass the sources SHALL be marked not connected exactly as when no
+input is routed: present, inert, rendered as disconnected, never randomized, the
+slate unchanged in size and order (app-external-pass-through, R3).
+
 **Requesting an input channel SHALL NOT open an input device.** A host SHALL
 NOT open a capture device on the strength of an application's requested
 channel count. It SHALL open one only when the operator has selected a device,
@@ -179,6 +185,11 @@ change appearance.
 - **WHEN** the operator affirmatively routes an input and the host's routed signal reports routed
 - **THEN** both sources are marked connected
 - **THEN** their depth parameters materialize on next use, in the same cell positions
+
+#### Scenario: Pass leaves both external sources disconnected
+- **WHEN** an input is routed and the external-input mode is Pass, then Mod, then None
+- **THEN** both sources are not connected in Pass, connected in Mod, and not connected in None
+- Check: `app/FroggersHeadlessTests.cpp`, `external_input_mode_decides_connected_and_pass_while_routed`.
 
 ### Requirement: Randomization uses the framework's authority
 The framework's own randomization entry point SHALL remain the sole mutator of randomized modulation-depth values. The app SHALL NOT implement a parallel randomization mutator, and SHALL NOT introduce a per-source randomizability flag beside the connection state the framework already consults. The app SHALL, however, choose the target set passed to a randomization call and the aggregate reach of that call.

@@ -15,7 +15,7 @@ __pycache__/
 
 # The test-only virtual MIDI device (android/midi-test-device/), kept for
 # Web MIDI checks on an emulator after the JUCE Android app was retired
-# (openspec/changes/app-external-pass-through task 0.5), is a plain Gradle
+# (openspec/changes/archive/2026-12-11-app-external-pass-through task 0.5), is a plain Gradle
 # project, committed as source; only its own and Gradle's build
 # output, reproducible from that source, is never tracked.
 android/midi-test-device/**/build/
