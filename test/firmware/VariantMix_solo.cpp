@@ -39,6 +39,9 @@ ParamProbe SoloUpdateParamsOnce(float target)
 {
     FroggersEngine& e = Engine();
     e.SetSampleRate(48000.0f);
+    // UpdateParams advances every smoother; give the comb its real target first, as ProcessBlock
+    // does, or its zero frequency becomes an infinite delay length.
+    e.ReadParamsBlock();
     e.m_bumpFreq.m_filter.m_output = 0.0f;
     e.m_bumpWidth.m_filter.m_output = 0.0f;
     e.m_bumpResonance.m_filter.m_output = 0.0f;
@@ -60,6 +63,11 @@ ParamProbe SoloUpdateParamsOnce(float target)
             e.m_bumpWidth.m_filter.m_output,
             oneStep,
             recomputes};
+}
+
+RowInfo SoloRow(int page, int row)
+{
+    return OneRow(page, row);
 }
 
 bool SoloHasReverb()

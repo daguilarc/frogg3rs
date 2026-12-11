@@ -22,9 +22,13 @@ app/browser/e2e/playwright-report/
 
 # Daisy firmware build output: the field firmware source is kept, its builds are not
 src/*/build/
+src/*/build-profile/
 
 # Host-side firmware test build output (cmake -S test/firmware -B test/firmware/build)
 test/firmware/build/
+test/firmware/build-sanitize/
+# WAV exports written by the granular delay test
+test/firmware/out/
 
 # Archived openspec changes stay local: they are a working record, not
 # something the published repo needs to carry.

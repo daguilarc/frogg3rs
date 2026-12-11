@@ -2,12 +2,16 @@
 
 #include "FieldMutationQueue.hpp"
 #include "FieldSwitchGuard.hpp"
+#include "../core/DelayText.hpp"
+#include "../core/FroggersVariant.hpp"
 #include "../core/Page.hpp"
 #include "../core/RefreshGate.hpp"
 #include "../core/SchmidtTrigger.hpp"
 #include "daisy_field.h"
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 
 struct DaisyIO
@@ -15,6 +19,11 @@ struct DaisyIO
     PageManager m_pageManager;
     daisy::DaisyField m_field;
     std::function<void(int)> m_buttonCallback;
+#if FROGGERS_HAS_DELAY_PAGE
+    // Runs once between m_field.Init() (which brings up SDRAM) and StartAudio. Unset is fine. Only
+    // the variant with SDRAM buffers carries it; Solo's binary has no hook.
+    std::function<void()> m_hardwareReadyCallback;
+#endif
     SchmidtTrigger m_gateTrigger{0.2f, 0.1f};
     float m_prevCv[4]{0.0f, 0.0f, 0.0f, 0.0f};
     float m_cvPresence[4]{0.0f, 0.0f, 0.0f, 0.0f};
@@ -23,6 +32,11 @@ struct DaisyIO
     RefreshGate m_screenGate;
     RefreshGate m_ledGate;
     float m_ledShadow[daisy::DaisyField::LED_LAST]{};
+#ifdef FROGGERS_PROFILE
+    // Profiling build only. The audio callback brackets itself with OnBlockStart/OnBlockEnd (App::Process);
+    // the main loop only reads the result in UpdateScreen. Peak is since boot: every key is taken.
+    daisy::CpuLoadMeter m_cpuMeter;
+#endif
 
     // LED values are computed every poll; only the I2C transmit is rationed.
     // Without this the bus is driven at whatever rate MainLoop happens to spin
@@ -138,7 +152,7 @@ struct DaisyIO
 
         SetLedTracked(7, 0.0f);
 
-        for (size_t i = 0; i < Parameter::x_numParameters; i++)
+        for (size_t i = 0; i < daisy::DaisyField::KNOB_LAST; i++)
         {
             m_pageManager.KnobUpdate(i, m_field.knob[i].Process());
             SetLedTracked(i + 16, m_pageManager.IsTracking(i) ? 1.0f : 0.0f);
@@ -160,6 +174,26 @@ struct DaisyIO
         }
     }
 
+#ifdef FROGGERS_PROFILE
+    // "avg/peak%" of the audio-callback load (0..1 -> whole percent), "--" before the first block.
+    void FormatLoad(char* out) const
+    {
+        const float avg = m_cpuMeter.GetAvgCpuLoad();
+        const float peak = m_cpuMeter.GetMaxCpuLoad();
+        if (std::isnan(avg) || std::isnan(peak))
+        {
+            std::strcpy(out, "--");
+            return;
+        }
+        char* p = out;
+        p = DelayText::detail::PutInt(p, std::min(999, DelayText::detail::RoundNonNeg(avg * 100.0f)));
+        *p++ = '/';
+        p = DelayText::detail::PutInt(p, std::min(999, DelayText::detail::RoundNonNeg(peak * 100.0f)));
+        *p++ = '%';
+        *p = '\0';
+    }
+#endif
+
     void UpdateScreen()
     {
         m_field.display.Fill(0);
@@ -176,7 +210,30 @@ struct DaisyIO
             m_field.display.SetCursor(xName, yPos);
             m_field.display.WriteString(name, Font_6x8, true);
 
-            m_field.display.DrawRect(xValue, yPos, xValueEnd, yValueEnd, true, true);
+#ifdef FROGGERS_PROFILE
+            if (row == 7)
+            {
+                char text[DelayText::kBufSize];
+                FormatLoad(text);
+                m_field.display.SetCursor(xValue, yPos);
+                m_field.display.WriteString(text, Font_6x8, true);
+            }
+            else
+#endif
+#if FROGGERS_HAS_DELAY_PAGE
+            if (m_pageManager.m_currentPage == DelayText::kPageIndex && m_pageManager.m_modIndex == 255
+                && row < DelayText::kTextRows)
+            {
+                char text[DelayText::kBufSize];
+                DelayText::Format(row, paramValue, text);
+                m_field.display.SetCursor(xValue, yPos);
+                m_field.display.WriteString(text, Font_6x8, true);
+            }
+            else
+#endif
+            {
+                m_field.display.DrawRect(xValue, yPos, xValueEnd, yValueEnd, true, true);
+            }
 
             m_field.display.SetCursor(xValue + 74, yPos);
             char buf[5];
@@ -198,6 +255,12 @@ struct DaisyIO
     void Init(daisy::AudioHandle::AudioCallback process)
     {
         m_field.Init();
+#if FROGGERS_HAS_DELAY_PAGE
+        if (m_hardwareReadyCallback)
+        {
+            m_hardwareReadyCallback();
+        }
+#endif
 
         daisy::System::Delay(100);
 
@@ -209,12 +272,15 @@ struct DaisyIO
         m_switchGuard.RunBootAudit(m_field);
 
         m_field.StartAdc();
+#ifdef FROGGERS_PROFILE
+        m_cpuMeter.Init(m_field.AudioSampleRate(), static_cast<int>(m_field.AudioBlockSize()));
+#endif
         m_field.StartAudio(process);
 
         daisy::System::Delay(100);
 
         m_field.ProcessAllControls();
-        for (size_t i = 0; i < Parameter::x_numParameters; i++)
+        for (size_t i = 0; i < daisy::DaisyField::KNOB_LAST; i++)
         {
             m_pageManager.m_knobPositions[i] = m_field.knob[i].Process();
         }

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "Check.hpp"
 
@@ -35,12 +36,45 @@ int main()
     Check(variantmix::SoloHasReverb(), "Solo has the reverb page");
     Check(!variantmix::GuitarHasReverb(), "Guitar has no reverb page");
 
-    // Page navigation wraps against the count, so removing the reverb page
-    // leaves no hole -- Guitar simply has one page fewer.
+    // Spec "Guitar has a Delay page third in its page order": Guitar loses the reverb page and gains the
+    // Delay page, so it has five pages like Solo -- no longer one fewer.
     Check(variantmix::SoloPageCount() == 5, "Solo has five pages");
-    Check(variantmix::GuitarPageCount() == 4, "Guitar has four pages");
-    Check(variantmix::SoloPageCount() - variantmix::GuitarPageCount() == 1,
-          "Guitar is exactly one page shorter than Solo");
+    Check(variantmix::GuitarPageCount() == 5, "Guitar has five pages: Audio, Marbles, Delay, Filter, Drive");
+    Check(variantmix::SoloPageCount() == variantmix::GuitarPageCount(),
+          "Guitar's Delay page takes the page count Solo's reverb page gives it");
+
+    // Page order, labels and stored defaults of every slot (rows 8-9 are the unnamed spare slots). The
+    // Solo table is what Config() produced before the Delay page existed; Guitar is that table with the
+    // Reverb page replaced by the Delay page, so Audio, Marbles, Filter and Drive are shared by value.
+    {
+        struct Expect { const char* name; float stored; };
+        const Expect solo[5][10] = {
+            {{"V1VO", 0.35f}, {"V2VO", 0.4f}, {"V3VO", 0.45f}, {"XCPL", 0.5f}, {"PM1A", 0.0f}, {"PM2A", 0.0f}, {"OLVL", 0.4f}, {"FUEG", 0.0f}, {"", 0.0f}, {"", 0.0f}},
+            {{"PROB", 1.0f}, {"DJV1", 0.5f}, {"SZ1", 1.0f}, {"SLW1", 0.0f}, {"DJV2", 0.5f}, {"SZ2", 1.0f}, {"SLW2", 0.0f}, {"FUEG", 0.0f}, {"", 0.0f}, {"", 0.0f}},
+            {{"RVMX", 0.2f}, {"RSIZ", 0.4f}, {"RDEC", 0.5f}, {"RPRE", 0.1f}, {"RDMP", 0.6f}, {"RMOD", 0.2f}, {"RRAT", 0.2f}, {"FUEG", 0.0f}, {"", 0.0f}, {"", 0.0f}},
+            {{"DELF", 0.5f}, {"BUPF", 0.5f}, {"BUPR", 0.0f}, {"BUPW", 0.5f}, {"COMF", 0.5f}, {"COMQ", 0.5f}, {"CMLP", 1.0f}, {"FUEG", 0.0f}, {"", 0.0f}, {"", 0.0f}},
+            {{"GAIN", 0.0f}, {"SHAP", 0.0f}, {"SRR1", 0.0f}, {"SRR2", 0.0f}, {"DIGR", 0.0f}, {"HASH", 0.0f}, {"FUZZ", 0.0f}, {"FUEG", 0.0f}, {"", 0.0f}, {"", 0.0f}},
+        };
+        // Spec "Defaults": TIME 0.687777, FDBK 0.174277, DIFF 0, GRAN 0, SIZE 0, PTCH 0.5, SPRD 0, FUEG 0.
+        const Expect delay[10] = {{"TIME", 0.687777f}, {"FDBK", 0.174277f}, {"DIFF", 0.0f}, {"GRAN", 0.0f}, {"SIZE", 0.0f},
+                                  {"PTCH", 0.5f}, {"SPRD", 0.0f}, {"FUEG", 0.0f}, {"", 0.0f}, {"", 0.0f}};
+        int soloBad = 0;
+        int guitarBad = 0;
+        for (int page = 0; page < 5; ++page)
+        {
+            for (int row = 0; row < 10; ++row)
+            {
+                const variantmix::RowInfo s = variantmix::SoloRow(page, row);
+                const variantmix::RowInfo g = variantmix::GuitarRow(page, row);
+                const Expect& es = solo[page][row];
+                const Expect& eg = page == 2 ? delay[row] : es;
+                soloBad += !(std::strcmp(s.name, es.name) == 0 && Exact(s.stored, es.stored));
+                guitarBad += !(std::strcmp(g.name, eg.name) == 0 && Near(g.stored, eg.stored, page == 2 ? 1e-6f : 0.0f));
+            }
+        }
+        Check(soloBad == 0, "Solo's pages, labels and stored defaults equal today's (Audio, Marbles, Reverb, Filter, Drive)");
+        Check(guitarBad == 0, "Guitar's pages are Audio, Marbles, Delay (TIME FDBK DIFF GRAN SIZE PTCH SPRD FUEG), Filter, Drive, with the stored defaults");
+    }
 
     // Guitar's gate-open mix, against the exact weights.
     const float guitarOpen = variantmix::GuitarMix(in, v1, v2, v3, olvl, true).mix;
@@ -107,7 +141,7 @@ int main()
 
     if (g_failures == 0)
     {
-        std::printf("PASS: VariantMix_test, 24 checks\n");
+        std::printf("PASS: VariantMix_test, 26 checks\n");
         return 0;
     }
     std::printf("FAILED: %d check(s)\n", g_failures);

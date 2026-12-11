@@ -50,6 +50,16 @@ FroggersEngine& Engine()
 }
 
 
+variantmix::RowInfo OneRow(int page, int row)
+{
+    Engine();
+    const Parameter& p = Pages().m_pages[page].m_parameters[row];
+    variantmix::RowInfo info{};
+    std::strncpy(info.name, p.GetName(), 4);
+    info.stored = p.m_knobValue;
+    return info;
+}
+
 variantmix::Probe OneMix(float input, float v1, float v2, float v3, float olvl, bool hasExternal)
 {
     FroggersEngine& e = Engine();

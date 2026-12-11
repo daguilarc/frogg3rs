@@ -4,6 +4,15 @@ project(froggers_firmware_tests CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# AddressSanitizer + UndefinedBehaviorSanitizer for the host tests. Off by
+# default; `make firmware-test-sanitize` turns it on in its own build dir.
+# UB reports abort (-fno-sanitize-recover=undefined) so ctest sees a failure.
+option(FROGGERS_SANITIZE "Build the firmware tests with ASan + UBSan" OFF)
+if(FROGGERS_SANITIZE)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
 set(CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../src/core")
 
 function(add_firmware_test name)
@@ -21,6 +30,19 @@ add_firmware_test(ModMgr_test ModMgr_test.cpp)
 add_firmware_test(Parameter_fuego_test Parameter_fuego_test.cpp)
 add_firmware_test(DspModules_test DspModules_test.cpp)
 add_firmware_test(Page_test Page_test.cpp)
+add_firmware_test(DelayMappings_test DelayMappings_test.cpp)
+add_firmware_test(DelayText_test DelayText_test.cpp)
+add_firmware_test(MorphDelay_conventional_test MorphDelay_conventional_test.cpp)
+add_firmware_test(MorphDelay_diffuser_test MorphDelay_diffuser_test.cpp)
+add_firmware_test(MorphDelay_granular_test MorphDelay_granular_test.cpp)
+add_firmware_test(MorphDelay_robustness_test MorphDelay_robustness_test.cpp)
+# The granular test exports listening WAVs here (gitignored).
+target_compile_definitions(MorphDelay_granular_test PRIVATE
+    FROGGERS_TEST_OUT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/out")
+
+# Guitar's Delay page inside the engine: the engine is compiled as the Guitar variant.
+add_firmware_test(DelayPage_test DelayPage_test.cpp)
+target_compile_definitions(DelayPage_test PRIVATE FROGGERS_VARIANT_GUITAR=1)
 
 # One binary, both variants: each variant's engine is a separate translation
 # unit because the variant is a build-time define, and asserting them together
@@ -36,6 +58,13 @@ add_test(NAME EngineDeterminism_test COMMAND EngineDeterminism_test)
 add_test(NAME ModMgr_test COMMAND ModMgr_test)
 add_test(NAME RefreshGate_test COMMAND RefreshGate_test)
 add_test(NAME VariantMix_test COMMAND VariantMix_test)
+add_test(NAME DelayPage_test COMMAND DelayPage_test)
 add_test(NAME Parameter_fuego_test COMMAND Parameter_fuego_test)
 add_test(NAME DspModules_test COMMAND DspModules_test)
 add_test(NAME Page_test COMMAND Page_test)
+add_test(NAME DelayMappings_test COMMAND DelayMappings_test)
+add_test(NAME DelayText_test COMMAND DelayText_test)
+add_test(NAME MorphDelay_conventional_test COMMAND MorphDelay_conventional_test)
+add_test(NAME MorphDelay_diffuser_test COMMAND MorphDelay_diffuser_test)
+add_test(NAME MorphDelay_granular_test COMMAND MorphDelay_granular_test)
+add_test(NAME MorphDelay_robustness_test COMMAND MorphDelay_robustness_test)
