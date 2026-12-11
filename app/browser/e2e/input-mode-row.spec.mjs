@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { SIDEBAR_BUTTON_SELECTORS, waitForSurfaceReady } from "./helpers.mjs";
 
-// openspec/changes/archive/2026-12-11-app-external-pass-through task S3 (R14; Sheaf sru-70): the
+// openspec/specs/froggers-external-pass-through/spec.md task S3 (R14; Sheaf sru-70): the
 // browser's Audio I/O page shows the "Use input as" selector beneath the
 // device rows, starting at Mod, and it still shows after the browser host
 // rebuilds the page's state on refresh.

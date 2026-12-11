@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { BOOT_ERROR_DETAIL_SELECTOR, waitForSurfaceReady } from "./helpers.mjs";
 
-// openspec/changes/archive/2026-12-11-app-external-pass-through, task 0.3 (R12): an installed
+// openspec/specs/froggers-web-host/spec.md, task 0.3 (R12): an installed
 // app must start with no connection once it has loaded online once. Runs
 // under the "pages" project, whose server sends no isolation headers, as
 // GitHub Pages does, so coi-serviceworker.js is the only thing serving the

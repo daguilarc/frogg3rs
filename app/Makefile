@@ -405,7 +405,7 @@ $(CONTROLLERS_PAGE_BIN): $(CONTROLLERS_PAGE_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 #   kViewportWidth   -- the browser shell's reported viewport width, not a control.
 #   kViewportMobileWeb -- browser phone identity, not a MIDI control.
 #   kInputMode       -- the Audio page's input-mode selector, host input state
-#                       like kInputSelect (openspec/changes/archive/2026-12-11-app-external-pass-through).
+#                       like kInputSelect (openspec/specs/froggers-external-pass-through/spec.md).
 check-catalog-covers-screen-actions:
 	@bash $(APP_DIR)/check_catalog_covers_screen_actions.sh "$(APP_DIR)" \
 	    kSceneBlend kEncoderPress kEncoderDrag kInputSelect kViewportWidth kViewportMobileWeb kInputMode

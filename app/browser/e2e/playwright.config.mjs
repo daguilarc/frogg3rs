@@ -52,7 +52,7 @@ const PAGES_SPECS = [/blank-frame\.spec\.mjs$/, /first-visit-race\.spec\.mjs$/, 
 // still runs under unchanged.
 const AUDIO_DEVICE_SPECS = [/audio-devices\.spec\.mjs$/];
 // A real Android system image driven over adb (playwright-core's `_android`),
-// not an emulated device class: openspec/changes/archive/2026-12-11-app-external-pass-through
+// not an emulated device class: openspec/specs/froggers-android-host/spec.md
 // task 0.4. Skips itself when adb lists no device.
 const ANDROID_DEVICE_SPECS = [/android-device\.spec\.mjs$/];
 

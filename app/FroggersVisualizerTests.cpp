@@ -148,7 +148,7 @@ TEST_CASE(vco_scope_traces_are_flat_when_transport_never_started) {
 }
 
 // -----------------------------------------------------------------------
-// In Pass (openspec/changes/archive/2026-12-11-app-external-pass-through, R22) the scope also draws
+// In Pass (openspec/specs/froggers-external-pass-through/spec.md, R22) the scope also draws
 // the external input, with the transport stopped too, while the VCO traces
 // stay flat. In Mod the input has no trace, and leaving Pass takes it away.
 // -----------------------------------------------------------------------

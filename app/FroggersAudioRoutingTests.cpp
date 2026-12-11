@@ -4516,7 +4516,7 @@ TEST_CASE(every_filter_target_consumes_its_actual_internal_audio_rate_modulation
 
 // -----------------------------------------------------------------------
 // The input stays out of the chain in None and Mod (R15,
-// openspec/changes/archive/2026-12-11-app-external-pass-through). With no route from External
+// openspec/specs/froggers-external-pass-through/spec.md). With no route from External
 // Audio or External Audio EF, a full-scale input and a silent one must
 // render identical output. None is the rig's own state (SynthRig wires no
 // routed-input signal, so both sources read disconnected); Mod is the same
@@ -4585,7 +4585,7 @@ TEST_CASE(input_never_reaches_output_in_none_or_mod_without_external_routes) {
     }
 }
 
-// openspec/changes/archive/2026-12-11-app-external-pass-through, "Pass routes the input through
+// openspec/specs/froggers-external-pass-through/spec.md, "Pass routes the input through
 // the chain" and Q3 (R16): with the transport stopped the VCO envelopes are
 // idle, so the chain input is the conditioned input's dry term alone. In Pass a
 // loud input is heard through the chain; in None and Mod the same render is

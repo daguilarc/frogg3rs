@@ -34,7 +34,7 @@ if (typeof window === "undefined") {
   self.addEventListener("activate", (event) => {
     event.waitUntil(self.clients.claim());
   });
-  // Offline copy (openspec/changes/archive/2026-12-11-app-external-pass-through, R12): every
+  // Offline copy (openspec/specs/froggers-web-host/spec.md, R12): every
   // same-origin GET this worker serves from the network is also written
   // here, and when the network fails the copy is served instead, so an
   // installed app starts with no connection once it has loaded online once.

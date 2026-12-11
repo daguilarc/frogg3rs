@@ -1,7 +1,7 @@
 #pragma once
 
 // The external input's path into the chain in Pass mode
-// (openspec/changes/archive/2026-12-11-app-external-pass-through, D3 and D4).
+// (openspec/specs/froggers-external-pass-through/spec.md, D3 and D4).
 
 #include <algorithm>
 #include <array>

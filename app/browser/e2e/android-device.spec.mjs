@@ -9,7 +9,7 @@ import {
   waitForSurfaceReady,
 } from "./helpers.mjs";
 
-// openspec/changes/archive/2026-12-11-app-external-pass-through, task 0.4 (R4, R12): the
+// openspec/specs/froggers-android-host/spec.md, task 0.4 (R4, R12): the
 // browser build in Chrome on a real Android system image, driven over adb by
 // Playwright's `_android`. Needs a booted emulator or device (frogg3rs-api35
 // in this change's runs); skipped when adb lists none. The site comes from
