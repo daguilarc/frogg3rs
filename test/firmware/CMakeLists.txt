@@ -44,6 +44,10 @@ target_compile_definitions(MorphDelay_granular_test PRIVATE
 add_firmware_test(DelayPage_test DelayPage_test.cpp)
 target_compile_definitions(DelayPage_test PRIVATE FROGGERS_VARIANT_GUITAR=1)
 
+# The external input's level and gate, on Guitar because that is the variant carrying it dry.
+add_firmware_test(ExternalInputLevel_test ExternalInputLevel_test.cpp)
+target_compile_definitions(ExternalInputLevel_test PRIVATE FROGGERS_VARIANT_GUITAR=1)
+
 # One binary, both variants: each variant's engine is a separate translation
 # unit because the variant is a build-time define, and asserting them together
 # is what stops an edit to one silently moving the other.
@@ -59,6 +63,7 @@ add_test(NAME ModMgr_test COMMAND ModMgr_test)
 add_test(NAME RefreshGate_test COMMAND RefreshGate_test)
 add_test(NAME VariantMix_test COMMAND VariantMix_test)
 add_test(NAME DelayPage_test COMMAND DelayPage_test)
+add_test(NAME ExternalInputLevel_test COMMAND ExternalInputLevel_test)
 add_test(NAME Parameter_fuego_test COMMAND Parameter_fuego_test)
 add_test(NAME DspModules_test COMMAND DspModules_test)
 add_test(NAME Page_test COMMAND Page_test)

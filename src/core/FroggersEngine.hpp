@@ -12,7 +12,6 @@
 #include "RGen.hpp"
 #include "SchmidtTrigger.hpp"
 #include "SDDSine.hpp"
-#include "TanhSaturator.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -113,8 +112,6 @@ struct FroggersEngine
 
     OPLowPassFilter m_extEnvFilter;
     SchmidtTrigger m_extGate;
-    TanhSaturator<true> m_extInputLimiter;
-    static constexpr float x_extInputLimiterDrive = 5.0f;
 
     float m_sampleRate = 44100.0f;
     float m_envelopeLevel = 0.0f;
@@ -170,7 +167,6 @@ struct FroggersEngine
     {
         m_sampleRate = sampleRate;
         m_extEnvFilter.SetAlphaFromNatFreq(5.0f / m_sampleRate);
-        m_extInputLimiter.SetInputGain(x_extInputLimiterDrive);
         m_marbles.SetSampleRate(m_sampleRate);
         ApplySmoothingRates();
     }
@@ -441,7 +437,7 @@ struct FroggersEngine
         , m_rvPreLine{0.0f}
         , m_rvDampFilter()
 #endif
-        , m_extGate(0.01f, 0.005f)
+        , m_extGate(0.002f, 0.001f)
     {
     }
 
@@ -666,7 +662,6 @@ struct FroggersEngine
                 m_modMgr->m_mods[5], m_modMgr->m_mods[6], m_v2ModTapHooks.ctx);
         }
 
-        float extIn = m_extInputLimiter.Process(input);
         float fuegKnob = m_audioGenParams->GetParam(7);
         auto [v1, v2, v3] = StepOscillators(fuegKnob);
         if (m_v2ModTapLayout && m_v2ModTapHooks.processOsc)
@@ -674,10 +669,10 @@ struct FroggersEngine
             m_v2ModTapHooks.processOsc(v1, v2, v3, m_v2ModTapHooks.ctx);
         }
         float olvl = m_oscLvl.Process();
-        m_envelopeLevel = m_extEnvFilter.Process(std::fabs(extIn));
+        m_envelopeLevel = m_extEnvFilter.Process(std::fabs(input));
         m_extGate.Process(m_envelopeLevel);
         bool hasExternal = m_extGate.m_state;
-        float chainIn = MixExternalAndOsc(extIn, v1, v2, v3, olvl, hasExternal);
+        float chainIn = MixExternalAndOsc(input, v1, v2, v3, olvl, hasExternal);
         float output = m_frogBlock.Process(chainIn);
         return ApplyOutputFx(output);
     }

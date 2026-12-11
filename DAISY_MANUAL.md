@@ -52,7 +52,7 @@ alone go to the left jack:
   chain output → Delay page → left jack (echoes only)
 ```
 
-**External input** (when audio is detected above ~−40 dBFS): each VCO
+**External input** (when audio is detected above ~−54 dBFS): each VCO
 ring-modulates the external signal and the firmware averages those three
 products — parallel ring mod.
 
