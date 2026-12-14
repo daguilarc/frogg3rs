@@ -451,9 +451,10 @@ public:
         vco2AudioSource_ = NormalizeBipolarToUnit(vco2Raw);
         vco3AudioSource_ = NormalizeBipolarToUnit(vco3Raw);
 
-        // VCO envelope followers (slots 9-11); already [0,1].
+        // VCO envelope followers (slots 9-11); already [0,1]. They follow each VCO as it is heard,
+        // after its amplitude envelope (SetVcoFollowerInput), not the free-running copies above.
         float efOut[dsp::VcoEnvelopeFollowers::kNumTaps];
-        vcoEnvelopeFollowers_.Process(vco1Raw, vco2Raw, vco3Raw, efOut);
+        vcoEnvelopeFollowers_.Process(vcoFollowerInput_[0], vcoFollowerInput_[1], vcoFollowerInput_[2], efOut);
         vco1EfSource_ = efOut[0];
         vco2EfSource_ = efOut[1];
         vco3EfSource_ = efOut[2];
@@ -538,6 +539,10 @@ public:
     // real current value, not last connected snapshot.
     float ExternalAudioSourceForTest() const { return externalAudioSource_; }
     float ExternalAudioEfSourceForTest() const { return externalAudioEfSource_; }
+
+    // Each VCO's signal after its amplitude envelope, as the audio path last produced it. The VCO
+    // envelope followers read it on the next Step().
+    void SetVcoFollowerInput(float v1, float v2, float v3) { vcoFollowerInput_ = {v1, v2, v3}; }
     // Reflects randomShLanes_[laneIx]'s current index/bag as of the
     // last PublishUiState() call -- lets a test observe lane advance without
     // reaching into this class's private DSP state.
@@ -800,6 +805,7 @@ private:
     float vco1AudioSource_ = 0.5f;
     float vco2AudioSource_ = 0.5f;
     float vco3AudioSource_ = 0.5f;
+    std::array<float, 3> vcoFollowerInput_{};
     float vco1EfSource_ = 0.0f;
     float vco2EfSource_ = 0.0f;
     float vco3EfSource_ = 0.0f;

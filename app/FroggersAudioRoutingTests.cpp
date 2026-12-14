@@ -3124,6 +3124,48 @@ TEST_CASE(encoder_edit_while_frozen_changes_the_output_measurably) {
 // (the SAME rig, SAME source, proven to move while running) in the SAME
 // test, or the held-value read is meaningless. Both numbers are printed,
 // not just asserted.
+// The VCO envelope followers follow what each VCO plays, after its amplitude envelope: with a short
+// envelope (no attack, short decay, no sustain, no release) each quarter-note pulse is a short blip,
+// so VCO1 EF rises on every pulse and falls back near zero between them. A follower fed the
+// oscillator before its envelope would sit at one level the whole time.
+TEST_CASE(vco_envelope_followers_rise_and_fall_with_each_note) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("vco_ef_follows_gated_voice"));
+    auto& model = rig.Application().Parameters();
+    using synth_froggers::FroggersBankId;
+    model.PageParameter(FroggersBankId::Envelope, 0).SceneCenter(0) = 0.0f;  // VCO1 Attack
+    model.PageParameter(FroggersBankId::Envelope, 1).SceneCenter(0) = 0.1f;  // VCO1 Decay
+    model.PageParameter(FroggersBankId::Envelope, 2).SceneCenter(0) = 0.0f;  // VCO1 Sustain
+    model.PageParameter(FroggersBankId::Envelope, 3).SceneCenter(0) = 0.0f;  // VCO1 Release
+    model.PageParameter(FroggersBankId::Envelope, 13).SceneCenter(0) = 0.0f; // Grace
+    ApplyPatchNow(rig);
+    rig.StartAt(0);
+    float lowest = std::numeric_limits<float>::infinity();
+    float highest = -std::numeric_limits<float>::infinity();
+    for (int block = 0; block < 2000; ++block) {
+        rig.RunBlocks(1);
+        if (block < 200) continue;
+        const float ef = rig.Application().Modulation().SourceValue(synth_froggers::kModSlotVco1Ef);
+        lowest = std::min(lowest, ef);
+        highest = std::max(highest, ef);
+    }
+    std::cout << "VCO1 EF over the run: lowest " << lowest << ", highest " << highest << "\n";
+    REQUIRE_TRUE(lowest < 0.05f);
+    REQUIRE_TRUE(highest > 0.2f);
+
+    // Stopped, it holds the level it had when the transport stopped, as the manual says, while the
+    // voices fade out under it.
+    rig.StopAt(2000);
+    rig.RunBlocks(1);
+    const float held = rig.Application().Modulation().SourceValue(synth_froggers::kModSlotVco1Ef);
+    int moved = 0;
+    for (int block = 0; block < 200; ++block) {
+        rig.RunBlocks(1);
+        moved += rig.Application().Modulation().SourceValue(synth_froggers::kModSlotVco1Ef) != held;
+    }
+    std::cout << "VCO1 EF stopped: held at " << held << ", moved on " << moved << " of 200 blocks\n";
+    REQUIRE_TRUE(moved == 0);
+}
+
 TEST_CASE(free_running_modulation_source_holds_while_stopped_with_positive_control) {
     Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("s1a2_source_holds_while_stopped"));
     const auto noiseValue = [&] {

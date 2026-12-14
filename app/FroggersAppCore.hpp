@@ -1947,6 +1947,8 @@ private:
         vco1ScopeHolder_.Write(gatedVoices.v1);
         vco2ScopeHolder_.Write(gatedVoices.v2);
         vco3ScopeHolder_.Write(gatedVoices.v3);
+        // The VCO envelope followers follow the same gated voices, one engine sample later.
+        modulation_.SetVcoFollowerInput(gatedVoices.v1, gatedVoices.v2, gatedVoices.v3);
 
         return chainIn;
     }

@@ -183,8 +183,10 @@ often than the one before it:
   still for two thirds of that time and gliding for the rest.
 
 Randomize All redraws the held values of the five stepped sources, and every launch starts them from a
-different set. The VCO Audio sources are each oscillator's raw signal at audio rate. The EF sources are each oscillator's slow envelope
-follower. Noise is broadband.
+different set. The VCO Audio sources are each oscillator's raw signal at audio rate. The VCO EF sources follow each oscillator's level after
+its Envelope-page envelope, before Balance, Drive and Filter, so they rise on each beat's envelope gate
+and fall back between beats. While the transport is stopped, Freeze included, they hold the level they
+had when it stopped. Noise is broadband.
 
 External Audio and External Audio EF carry signal once an external input is connected — see Audio configuration and
 MIDI controllers, below, for how each host connects one. Until then External Audio holds at 0.5 and
