@@ -311,6 +311,32 @@ TEST_CASE(vco_audio_and_ef_sources_are_wired_to_the_correct_identity_not_just_pr
     REQUIRE_TRUE(base8 >= 0.0f && base8 <= 1.0f);
 }
 
+// The VCO audio sources play each VCO in its own pitch range (froggers-vco-topology): at full knob
+// travel, VCO1 at 1760 Hz, VCO2 at 880 Hz and VCO3 at 440 Hz, the same as the VCOs you hear. Counted
+// as rising crossings of the source's 0.5 centre over one second of a sine.
+TEST_CASE(vco_audio_sources_play_each_vco_in_its_own_range) {
+    Fixture fx;
+    const FroggersModulationSlate::VcoDrive top{1.0f, 0.0f, 0.0f};
+    int crossings[3] = {0, 0, 0};
+    float previous[3] = {0.5f, 0.5f, 0.5f};
+    const std::size_t slots[3] = {kModSlotVco1Audio, kModSlotVco2Audio, kModSlotVco3Audio};
+    for (int i = 0; i < 48000; ++i) {
+        fx.slate.Step(top, top, top, std::nullopt);
+        fx.model.Group().UpdateModValues();
+        for (int v = 0; v < 3; ++v) {
+            const float now = fx.slate.SourceValue(slots[v]);
+            crossings[v] += previous[v] < 0.5f && now >= 0.5f;
+            previous[v] = now;
+        }
+    }
+    std::printf("  VCO audio sources at full travel: %d / %d / %d crossings per second\n",
+                crossings[0], crossings[1], crossings[2]);
+    // Within 1 %: the count picks up a few extra crossings from the decimator's ripple.
+    REQUIRE_TRUE(std::abs(crossings[0] - 1760) <= 18);
+    REQUIRE_TRUE(std::abs(crossings[1] - 880) <= 9);
+    REQUIRE_TRUE(std::abs(crossings[2] - 440) <= 5);
+}
+
 // ============================================================================
 // attenuverter rest-point registration: the four envelope-follower sources
 // (S1.1's `restsAtZero` field, read by the Sheaf `kAttenuverter` law) rest at

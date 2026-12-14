@@ -742,9 +742,10 @@ private:
     double sampleRate_ = 48000.0;
     bool engineOversampled_ = false;
 
-    dsp::Vco vco1_;
-    dsp::Vco vco2_;
-    dsp::Vco vco3_;
+    // The same three pitch ranges as the VCOs you hear (dsp::Vco::kPitchMaxHz).
+    dsp::Vco vco1_ = dsp::Vco::ForVoice(0);
+    dsp::Vco vco2_ = dsp::Vco::ForVoice(1);
+    dsp::Vco vco3_ = dsp::Vco::ForVoice(2);
     dsp::VcoEnvelopeFollowers vcoEnvelopeFollowers_;
     // Follows the external-audio input while connected (Step(), above);
     // SetSampleRate() in Prepare() below gives it the same sample-rate-

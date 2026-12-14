@@ -652,8 +652,9 @@ internal carrier, so nothing in this page reads another VCO's phase or output di
 three-way balance. Cross-oscillator routing lives in the modulation view, where each VCO's audio-rate
 output is a source (Modulation assignment, above).
 
-**VCO1 / VCO2 / VCO3** (slots 0–2) — each VCO's pitch, mapped exponentially from
-27.5 Hz (A0) to 1.76 kHz (A6), continuously across six octaves. Default values land on 110 Hz, 220 Hz, and 330 Hz respectively, so a freshly launched app
+**VCO1 / VCO2 / VCO3** (slots 0–2) — each VCO's pitch, mapped exponentially from 27.5 Hz (A0) at the
+bottom of the knob to, at full travel, 1.76 kHz (A6) for VCO1, 880 Hz (A5) for VCO2 and 440 Hz (A4) for
+VCO3. Default values land on 110 Hz, 220 Hz, and 330 Hz respectively, so a freshly launched app
 already makes an audible chord. Each VCO's pitch also launches with a small
 modulation depth from each of the other two VCOs' audio-rate output — six depths in all, each ±0.01 —
 adding a light cross-VCO drift from the start.

@@ -147,9 +147,9 @@ struct FroggersBankLayout {
 inline const std::array<FroggersBankLayout, kFroggersPageCount>& FroggersBankLayouts() {
     static const std::array<FroggersBankLayout, kFroggersPageCount> layouts{{
         {FroggersBankId::Audio, "Audio", synth::Color::Red, {{
-            // The six-octave A0-A6 exponential pitch map places these
-            // normalized defaults at 110, 220 and 330 Hz respectively.
-            {"VCO1", "VCO1", 1.0f / 3.0f}, {"VCO2", "VCO2", 0.5f}, {"VCO3", "VCO3", 0.5974937501f},
+            // Each VCO's exponential pitch map (A0 to A6, A5, A4; dsp::Vco::kPitchMaxHz)
+            // places these normalized defaults at 110, 220 and 330 Hz respectively.
+            {"VCO1", "VCO1", 1.0f / 3.0f}, {"VCO2", "VCO2", 0.6f}, {"VCO3", "VCO3", 0.8962406252f},
             {"Shape 1", "Shp1"}, {"Shape 2", "Shp2"}, {"Shape 3", "Shp3"},
             // Named "Ph.mod N", not "Phase mod N": three whitespace-separated
             // tokens don't compress

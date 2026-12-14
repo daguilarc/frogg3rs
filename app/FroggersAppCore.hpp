@@ -2471,7 +2471,7 @@ private:
     // respectively, everywhere this class uses them (constructor scope
     // wiring, PopulateUIState, TestAudioVco, RouteAudioSample,
     // ForEachStatefulUnit).
-    std::array<dsp::Vco, 3> audioVcos_;
+    std::array<dsp::Vco, 3> audioVcos_{dsp::Vco::ForVoice(0), dsp::Vco::ForVoice(1), dsp::Vco::ForVoice(2)};
     dsp::VcoAdsrState audioAdsr_;
     dsp::FrogBlock drive_;
     dsp::DriveBlendPhase driveBlendPhase_;

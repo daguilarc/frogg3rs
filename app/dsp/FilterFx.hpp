@@ -380,7 +380,7 @@ struct FilterKeyTracking
         float key = 0.0f;
         for (std::size_t i = 0; i < pitchKnobs.size(); ++i)
         {
-            const float hz = Vco::PitchToPhaseIncrement(pitchKnobs[i], sampleRate) * sampleRate;
+            const float hz = Vco::PitchToPhaseIncrement(pitchKnobs[i], sampleRate, i) * sampleRate;
             key += weights[i] * (69.0f + 12.0f * std::log2(hz / 440.0f));
         }
         semitoneOffset = key - 60.0f;

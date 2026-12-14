@@ -2587,7 +2587,7 @@ void SetSelfSustainingRingPatch(synth_froggers::FroggersParameterModel& model) {
     // Excites the ring at ~632 Hz regardless of where the pitch ceiling sits.
     const float kRingExcitePitchKnob =
         std::log(632.0f / dsp::Vco::kPitchMinHz) /
-        std::log(dsp::Vco::kPitchMaxHz / dsp::Vco::kPitchMinHz);
+        std::log(dsp::Vco::kPitchMaxHz[0] / dsp::Vco::kPitchMinHz);
     model.PageParameter(FroggersBankId::Audio, 0).SceneCenter(0) = kRingExcitePitchKnob;
     model.PageParameter(FroggersBankId::Drive, 1).SceneCenter(0) = 0.8f;
     model.PageParameter(FroggersBankId::Delay, 1).SceneCenter(0) = 1.0f;  // Send.
@@ -4384,12 +4384,16 @@ TEST_CASE(filter_tracking_follows_actual_current_vco_and_balance_caches) {
         float expected=0;
         for(std::size_t i=0;i<3;++i){
             const float k=model.PageParameter(FroggersBankId::Audio,i).CachedKnobValue(0);
-            const float hz=dsp::Vco::PitchToPhaseIncrement(k,192000)*192000;
+            // Each VCO's own range, written out: A0 up to A6, A5, A4.
+            const float top[3]={1760.f,880.f,440.f};
+            const float hz=27.5f*std::pow(top[i]/27.5f,k);
             expected+=w[i]*(69+12*std::log2(hz/440));
         }
         const auto& chain=app.TestFilterChain();
         worstKeyError=std::max(worstKeyError,std::fabs(chain.keyTracking.semitoneOffset-(expected-60)));
-        const float offset=expected-60;
+        // The offset itself is checked against the written-out ranges just above; the cutoff and
+        // tune follow from the offset the chain holds.
+        const float offset=chain.keyTracking.semitoneOffset;
         const float cutoff=dsp::ExpMapCompute(20.f,20000.f,model.PageParameter(FroggersBankId::Filter,0).CachedKnobValue(0))*std::exp2(offset/12);
         worstCutoffError=std::max(worstCutoffError,std::fabs(chain.mainInput.cutoff*192000-cutoff));
         const float tune=dsp::ExpMapCompute(100.f,10000.f,model.PageParameter(FroggersBankId::Filter,6).CachedKnobValue(0))*std::exp2(offset/12);

@@ -129,30 +129,37 @@ TEST_CASE(vco_construction_prepares_one_shared_bank) {
     }
 }
 
-// Independent physical-frequency fixtures protect the requested six-octave range.
+// Independent physical-frequency fixtures: every VCO starts at A0, and each one's top is an octave
+// below the one before (A6, A5, A4), so the middle of travel is the geometric middle of its range.
 TEST_CASE(vco_pitch_exp_map_matches_named_range) {
-    const float expectedHz[] = {27.5f, 55.0f, 110.0f, 220.0f, 440.0f, 880.0f, 1760.0f};
-    for (const float sr : {44100.0f, 48000.0f, 96000.0f}) {
-        for (int octave = 0; octave < 7; ++octave) {
-            const float knob = static_cast<float>(octave) / 6.0f;
-            const float mappedHz = dsp::Vco::PitchToPhaseIncrement(knob, sr) * sr;
-            REQUIRE_TRUE(std::isfinite(mappedHz));
-            REQUIRE_NEAR(mappedHz, expectedHz[octave], 0.001);
-            dsp::Vco vco;
-            double travel = 0.0;
-            double energy = 0.0;
-            for (int sample = 0; sample < static_cast<int>(sr); ++sample) {
-                const float before = vco.carrierPhase;
-                const float output = vco.Process(knob, 0.0f, 0.0f, 0.0f, sr);
-                REQUIRE_TRUE(std::isfinite(output));
-                double advance = static_cast<double>(vco.carrierPhase) - before;
-                if (advance < 0.0) advance += 1.0;
-                travel += advance;
-                energy += static_cast<double>(output) * output;
+    const float expectedHz[3][3] = {{27.5f, 220.0f, 1760.0f},
+                                    {27.5f, 155.5634919f, 880.0f},
+                                    {27.5f, 110.0f, 440.0f}};
+    for (std::size_t voice = 0; voice < 3; ++voice) {
+        for (const float sr : {44100.0f, 48000.0f, 96000.0f}) {
+            for (int point = 0; point < 3; ++point) {
+                const float knob = 0.5f * static_cast<float>(point);
+                const float wantHz = expectedHz[voice][point];
+                const float mappedHz = dsp::Vco::PitchToPhaseIncrement(knob, sr, voice) * sr;
+                REQUIRE_TRUE(std::isfinite(mappedHz));
+                REQUIRE_NEAR(mappedHz, wantHz, 0.001 * wantHz);
+                dsp::Vco vco;
+                vco.voice = voice;
+                double travel = 0.0;
+                double energy = 0.0;
+                for (int sample = 0; sample < static_cast<int>(sr); ++sample) {
+                    const float before = vco.carrierPhase;
+                    const float output = vco.Process(knob, 0.0f, 0.0f, 0.0f, sr);
+                    REQUIRE_TRUE(std::isfinite(output));
+                    double advance = static_cast<double>(vco.carrierPhase) - before;
+                    if (advance < 0.0) advance += 1.0;
+                    travel += advance;
+                    energy += static_cast<double>(output) * output;
+                }
+                const double rms = std::sqrt(energy / sr);
+                REQUIRE_TRUE(rms > 0.01);
+                REQUIRE_NEAR(travel, wantHz, 0.02);
             }
-            const double rms = std::sqrt(energy / sr);
-            REQUIRE_TRUE(rms > 0.01);
-            REQUIRE_NEAR(travel, expectedHz[octave], 0.02);
         }
     }
 }
@@ -220,7 +227,7 @@ std::vector<double> ReferenceOversampled(float pitch, float morph, float sr, int
     };
     const auto& bank = dsp::PreparedVcoWaveforms();
     const float internalRate = sr * 4;
-    const float increment = dsp::Vco::PitchToPhaseIncrement(pitch, internalRate);
+    const float increment = dsp::Vco::PitchToPhaseIncrement(pitch, internalRate, 0);
     const float pmHz = dsp::Vco::kPmLfoMinHz;
     float phase=0, pmPhase=0, ringPhase=0;
     std::vector<double> result;

@@ -162,10 +162,11 @@ struct Vco
     static constexpr float kPmLfoFloor = 0.02f;
     static constexpr float kPmLfoRampWidth = 0.08f;
 
-    // Pitch spans six octaves continuously from A0 (27.5 Hz) to A6 (1760 Hz),
-    // with equal knob movements producing equal frequency ratios.
+    // Each VCO's pitch runs continuously from A0 (27.5 Hz) to its own top, with
+    // equal knob movements producing equal frequency ratios
+    // (openspec/specs/froggers-vco-topology/spec.md).
     static constexpr float kPitchMinHz = 27.5f;
-    static constexpr float kPitchMaxHz = 1760.0f;
+    static constexpr std::array<float, 3> kPitchMaxHz{1760.0f, 880.0f, 440.0f};  // A6, A5, A4
 
     // The internal ring-mod carrier's own frequency range (Ring Mod, Audio
     // slots 9-11) -- its own named constants, not a reuse of
@@ -211,9 +212,19 @@ struct Vco
     // exponentially across kPitchMinHz-kPitchMaxHz, expressed as a phase
     // increment (cycles/sample: freq/sampleRate) so Process() only
     // adds-and-wraps.
-    static float PitchToPhaseIncrement(float pitchKnob01, float sampleRate)
+    static float PitchToPhaseIncrement(float pitchKnob01, float sampleRate, std::size_t voice)
     {
-        return ExpMapCompute(kPitchMinHz / sampleRate, kPitchMaxHz / sampleRate, pitchKnob01);
+        return ExpMapCompute(kPitchMinHz / sampleRate, kPitchMaxHz[voice] / sampleRate, pitchKnob01);
+    }
+
+    // Which of the three VCOs this is, and so which pitch range it plays in.
+    std::size_t voice = 0;
+
+    static Vco ForVoice(std::size_t voiceIndex)
+    {
+        Vco vco;
+        vco.voice = voiceIndex;
+        return vco;
     }
 
     // 08b5fd3:src/core/FroggersEngine.hpp:150-165 (PmDepthScale). Thresholds at :147-148.
@@ -259,7 +270,7 @@ struct Vco
     float ProcessEngineSample(float pitchKnob01, float morphKnob01, float pmKnob01,
                               float ringModKnob01, float sampleRate)
     {
-        const float phaseIncrement = PitchToPhaseIncrement(pitchKnob01, sampleRate);
+        const float phaseIncrement = PitchToPhaseIncrement(pitchKnob01, sampleRate, voice);
         // 08b5fd3:src/core/FroggersEngine.hpp:741-743 -- the depth multiply is at the caller of
         // StepIndependentPmLfo, not inside it; ported the same way.
         const float pmOffset = kPmLfoDepth * PmDepthScale(pmKnob01) * StepPmLfo(sampleRate);

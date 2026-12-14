@@ -117,7 +117,7 @@ TEST_CASE(vco_registered_pitch_defaults_preserve_110_220_330_hz) {
             auto& pitch = model.PageParameter(synth_froggers::FroggersBankId::Audio, voice);
             for (std::size_t scene = 0; scene < pitch.Group().Config().numScenes; ++scene) {
                 for (const float sr : {44100.0f, 48000.0f, 96000.0f}) {
-                    const float hz = synth_froggers::dsp::Vco::PitchToPhaseIncrement(pitch.SceneCenter(scene), sr) * sr;
+                    const float hz = synth_froggers::dsp::Vco::PitchToPhaseIncrement(pitch.SceneCenter(scene), sr, voice) * sr;
                     REQUIRE_TRUE(std::isfinite(hz));
                     REQUIRE_NEAR(hz, expectedHz[voice], 0.001f);
                 }
