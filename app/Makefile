@@ -276,11 +276,11 @@ check-artifact-symbols-resolve:
 	@python3 $(APP_DIR)/check_artifact_symbols_resolve.py "$(APP_DIR)"
 
 # StereoDelay::Process's width-spread capacity bound (dsp/Delay.hpp) depends
-# on five reachable knobs: sample rate, Delay time, Stereo width, Width
-# balance and Mod depth. Three adversarial passes each found one of those
+# on four reachable knobs: sample rate, Delay time, Stereo width and Width
+# balance. Adversarial passes each found one of those
 # pinned to a single value across every check that could exercise the bound,
 # one instance at a time. This fails when that happens again to any of the
-# five, found and checked mechanically rather than off a fixed test-name
+# four, found and checked mechanically rather than off a fixed test-name
 # list -- see the script's own header.
 check-delay-capacity-parameters-are-swept:
 	@python3 $(APP_DIR)/check_delay_capacity_parameters_are_swept.py "$(APP_DIR)"
@@ -289,8 +289,7 @@ check-delay-capacity-parameters-are-swept:
 # (compiled under FROGGERS_DSP_CHECKS) ran; it says nothing about whether
 # they still reject a broken capacity mechanism. This mutates the header one
 # known break at a time, in an isolated copy, and requires the real suite to
-# abort against each mutation -- see the script's own header for the table
-# and for why the base-term bound is deliberately not one of the entries.
+# abort against each mutation -- see the script's own header for the table.
 check-delay-capacity-break-proofs:
 	@python3 $(APP_DIR)/check_delay_capacity_break_proofs.py "$(APP_DIR)" "$(CXX)" "-I$(APP_DIR) $(CPPFLAGS) $(CXXFLAGS)" "$(DSP_TEST_SOURCES)"
 

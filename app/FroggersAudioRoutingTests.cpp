@@ -1624,6 +1624,35 @@ TEST_CASE(watched_buffer_counts_follow_what_it_holds) {
     REQUIRE_TRUE(!buffer.AnyOverCeiling());
 }
 
+// Delay slots 6 and 11 reach the shifter through the real knob path, and the
+// Freeze button, pressed and released, fades it out and back.
+TEST_CASE(delay_shift_and_harmony_knobs_reach_the_shifter_and_freeze_fades_it_out) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("delay_shift_and_harmony_knobs"));
+    synth_froggers::FroggersParameterModel& model = rig.Application().Parameters();
+    dsp::StereoDelay& delay = rig.Application().TestDelay();
+    model.PageParameter(synth_froggers::FroggersBankId::Delay, 1).SceneCenter(0) = 1.0f;  // Send.
+    rig.StartAt(0);
+    rig.RunBlocks(60);
+    REQUIRE_TRUE(delay.shifter.blend == 0.0f);
+    REQUIRE_TRUE(std::fabs(delay.harmonyRatio - 1.375f) < 1.0e-4f);
+
+    model.PageParameter(synth_froggers::FroggersBankId::Delay, 6).SceneCenter(0) = 1.0f;
+    rig.RunBlocks(60);
+    REQUIRE_TRUE(std::fabs(delay.shifter.blend - 1.0f) < 1.0e-3f);
+    REQUIRE_TRUE(std::fabs(delay.harmonyRatio - 1.375f) < 1.0e-4f);
+
+    model.PageParameter(synth_froggers::FroggersBankId::Delay, 11).SceneCenter(0) = 1.0f;
+    rig.RunBlocks(60);
+    REQUIRE_TRUE(std::fabs(delay.harmonyRatio - 1.75f) < 1.0e-3f);
+
+    rig.Application().SetFreezeLatched(true);
+    rig.RunBlocks(10);
+    REQUIRE_TRUE(delay.shifter.blend == 0.0f);
+    rig.Application().SetFreezeLatched(false);
+    rig.RunBlocks(60);
+    REQUIRE_TRUE(std::fabs(delay.shifter.blend - 1.0f) < 1.0e-3f);
+}
+
 // Every buffer whose finiteness recovery now reads from counts, poisoned in
 // turn: the owning unit reads non-finite, and one block later
 // RecoverPoisonedUnitState() has reset it.
@@ -1650,6 +1679,10 @@ TEST_CASE(finiteness_recovery_resets_every_watched_buffer) {
          },
          [&] { return delay.StateFinite(); }},
         {"delay diffuserL", [&] { delay.diffuserL.section1.xHistory.Write(kIndex, nan); },
+         [&] { return delay.StateFinite(); }},
+        {"delay shifter bufferL", [&] { delay.shifter.bufferL.Write(kIndex, nan); },
+         [&] { return delay.StateFinite(); }},
+        {"delay shifter bufferR", [&] { delay.shifter.bufferR.Write(kIndex, nan); },
          [&] { return delay.StateFinite(); }},
         {"reverb lineA", [&] { reverb.lineA.Write(kIndex, nan); }, [&] { return reverb.StateFinite(); }},
         {"reverb preLine", [&] { reverb.preLine.Write(kIndex, nan); }, [&] { return reverb.StateFinite(); }},

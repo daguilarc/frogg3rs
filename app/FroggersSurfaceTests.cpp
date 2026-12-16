@@ -1943,8 +1943,8 @@ TEST_CASE(every_rendered_label_matches_the_approved_list_verbatim) {
             {{"Cutoff 1", "Res 1", "Morph 1", "Keytrk 1", "Mix 1", "Comb delay", "Comb tune", "Comb FB", "Comb LP", "Comb drive", "Cutoff 2", "Res 2", "Morph 2", "Mix 2"}},
             {{"Wet/Dry", "Gain", "Shape", "SRR 1", "SRR 2", "XOR", "Bit depth", "Fuzz", "Phase", "Anti-alias",
               "Feedback", "Fold", "Tone", "Symmetry"}},
-            {{"Wet/dry", "Send", "Delay time", "Feedback", "Stereo width", "Freeze", "Mod depth", "Reverse",
-              "Diffusion", "FB drive", "FB tone", "Mod rate", "Width bal", "Crush"}},
+            {{"Wet/dry", "Send", "Delay time", "Feedback", "Stereo width", "Freeze", "Shift", "Reverse",
+              "Diffusion", "FB drive", "FB tone", "Harmony", "Width bal", "Crush"}},
             {{"Wet/dry", "Send", "Room size", "Decay", "Pre-delay", "Damping", "Stereo width",
               "Density", "Mod", "Hold", "Tank drive", "Grit", "Tilt", "Tuned"}},
         }};
@@ -3087,7 +3087,7 @@ float ApplyFreezeEndToEndPatchAndPrime(synth_rig::SynthRig<synth_froggers::Frogg
     model.PageParameter(synth_froggers::FroggersBankId::Drive, 1).SceneCenter(0) = 0.8f;  // Gain.
 
     // Delay bank slots: 2=Time, 1=Send, 3=Feedback, 4=Width, 5=Freeze,
-    // 6=Mod, 9=Feedback Drive. Feedback Drive stays at its own neutral
+    // 6=Shift, 9=Feedback Drive. Feedback Drive stays at its own neutral
     // (knob 0.5 -> fbDrive==1.0, dsp::StereoDelay::SetFeedbackDrive's own
     // comment) during priming -- only raised to "above centre" at the
     // moment of divergence, alongside the Freeze encoder, matching this
@@ -3096,7 +3096,7 @@ float ApplyFreezeEndToEndPatchAndPrime(synth_rig::SynthRig<synth_froggers::Frogg
     model.PageParameter(synth_froggers::FroggersBankId::Delay, 1).SceneCenter(0) = 1.0f;  // Send.
     model.PageParameter(synth_froggers::FroggersBankId::Delay, 3).SceneCenter(0) = 0.6f;  // Feedback.
     model.PageParameter(synth_froggers::FroggersBankId::Delay, 4).SceneCenter(0) = 0.0f;  // Width -> no cross-feed smear.
-    model.PageParameter(synth_froggers::FroggersBankId::Delay, 6).SceneCenter(0) = 0.0f;  // Mod -> no LFO smear.
+    model.PageParameter(synth_froggers::FroggersBankId::Delay, 6).SceneCenter(0) = 0.0f;  // Shift -> no shifted copy.
     model.PageParameter(synth_froggers::FroggersBankId::Delay, 9).SceneCenter(0) = 0.5f;  // Feedback Drive, neutral for now.
 
     rig.StartAt(0);

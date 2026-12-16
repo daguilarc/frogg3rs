@@ -91,8 +91,8 @@ Release artifacts: a macOS disk image, a Windows zip, VST3 for macOS and Windows
   Curve is at the bottom and Grace at 0. Comb FB and Comb drive are centred. The Filter page is open: Cutoff 1 and Cutoff 2 at the top,
   Res 1 and Res 2 at the bottom, Morph 1 at the bottom (low-pass), Keytrk 1 centred (0%), Morph 2 at the
   top (notch), Mix 1 and Mix 2 at the top. Balance X and Balance Y are at their centres (equal thirds). Drive Phase is at 0.86, Anti-alias at the top, Feedback at 0, Fold centred, Tone at the top
-  and Symmetry centred. Delay Send is at 0, FB drive centred, FB tone at the top, Mod rate centred
-  (0.25 Hz), Width bal at the top and Crush at 0. Reverb Send is at 0 with Tank drive, Tilt and Tuned
+  and Symmetry centred. Delay Send is at 0, FB drive centred, FB tone at the top, Shift at 0, Harmony centred
+  (11/8), Width bal at the top and Crush at 0. Reverb Send is at 0 with Tank drive, Tilt and Tuned
   centred. Every Crispy and Crunchy is at 0. **CODE:** neither draft gave the scene-2 mirror or the
   Drive Gain overlay. Evidence: `ApplyAudioBankOverlay` and `ApplyDriveBankOverlay`
   (`app/FroggersModulation.hpp`). INV lists Shape 2 and 3 at 0.0 and Gain at 0.0; those are the
@@ -388,16 +388,20 @@ Unless a step says otherwise, **Start** is the default patch, running, with the 
   of Delay time the spread shrinks.
 - **DLY-05** `[SWEEP]` (A:DLY-05; B:DE-05) Freeze (slot 5). **Result:** ordinary feedback at 0; at the
   top the loop is lossless and takes in nothing new.
-- **DLY-06** `[UX]` (A:DLY-06; B:DE-06) Mod depth. **Result:** a chorus or vibrato on the repeats.
-- **DLY-07** `[UX]` (A:DLY-07; B:DE-07) Reverse. **Result:** forward at 0, fully reversed at the top,
-  with no click.
+- **DLY-06** `[UX]` (A:DLY-06; B:DE-06) Shift. **Start:** Feedback raised. **Result:** at 0 the repeats keep
+  their pitch; at the top each one is higher than the last by Harmony's ratio. Freeze stops the climb and holds the
+  pitch.
+- **DLY-07** `[UX]` (A:DLY-07; B:DE-07) Reverse. **Result:** forward at 0. At the top the first
+  repeat is fully reversed, then repeats alternate forward and reversed, with no click.
 - **DLY-08** `[SWEEP]` (A:DLY-08; B:DE-08) Diffusion. **Result:** an exact bypass at 0, then blurred
   attacks.
 - **DLY-09** `[SWEEP]` (A:DLY-09; B:DE-09) FB drive, 0.25× to 4×, unity at the centre. **Result:** the
   ceiling holds.
 - **DLY-10** `[SWEEP]` (A:DLY-10; B:DE-10) FB tone, from open down to about 800 Hz. **Result:** each
   pass is darker than the last.
-- **DLY-11** `[SWEEP]` (A:DLY-11; B:DE-11) Mod rate, 0.05 Hz to 1.25 Hz, with 0.25 Hz at the centre.
+- **DLY-11** `[SWEEP]` (A:DLY-11; B:DE-11) Harmony. **Start:** Shift raised. **Result:** the interval between repeats
+  widens from none at the bottom, through 11/8 at the centre, to 7/4 at the top. No effect at Shift 0. Low notes land
+  off the ratio.
 - **DLY-12** `[SWEEP]` (A:DLY-12; B:DE-12) Width bal. **Start:** Stereo width raised. **Result:** full
   spread at the top, none at the bottom. The knob scales only the time-offset spread, and the
   cross-feed is fixed at 0. **CODE** (A's OTR-14 and B's OTR-12): `SetWidthBalance` and `widthSpreadRaw`

@@ -10,11 +10,11 @@
 // the retired simulator's DelayState.hpp + StereoDelay.hpp (absent from src/core/ because
 // the delay is a feature only the retired simulator and desktop app had -- the Daisy firmware never shipped it).
 // All nine params are ported here. Process() below is not fully so: its
-// per-term capacity bounds (the base, modulation and width-spread clamps
-// against the line's capacity) and its fixed-zero cross-feed weight have no
-// counterpart in the frozen source, which had no capacity guard and drove
-// cross-feed from Stereo width and Width balance directly. Both are
-// authored here; everything else on this page is either ported verbatim as
+// per-term capacity bounds (the base and width-spread clamps against the
+// line's capacity), its fixed-zero cross-feed weight and its Shift stage
+// (DelayShifter) have no counterpart in the frozen source, which had no
+// capacity guard and drove cross-feed from Stereo width and Width balance
+// directly. All are authored here; everything else on this page is either ported verbatim as
 // described above or, where noted at its own site, measured and tuned for
 // this app.
 //
@@ -161,7 +161,8 @@ struct DelayParams
                                 // NOT part of the row -> DelayParams mapping below. Inert as a SOURCE for
                                 // now (nothing sets it yet; a future change wires the transport button to it), but
                                 // honoured as a SINK the moment it is true -- see StereoDelay::Process() below.
-    float dmod = 0.0f;
+    float dshf = 0.0f;  // Shift (slot 6). How far StereoDelay's DelayShifter
+                        // replaces the tap with its raised copy -- see StereoDelay::Process() below.
     float dmix = 0.0f;
     float drev = 0.0f;  // Reverse blend (slot 7, was Color). Drives
                         // StereoDelay's per-channel DelayReverser on the wet tap -- see StereoDelay::Process() below.
@@ -250,6 +251,165 @@ struct DelayReverser
     // stereo_delay_diffusion_state_tracks_the_signal_while_ddif_is_zero
     // does for Diffusion).
     float StateMagnitude() const { return std::fabs(elapsed); }
+};
+
+// Shift and Harmony (Delay slots 6 and 11): raises both channels' taps in
+// pitch by a ratio from 1 to 7/4. Each channel's tap is written to a short
+// buffer of its own, and a read head sweeps from one window behind the newest
+// sample toward it, gaining `ratio - 1` samples per sample -- that slope is the
+// pitch. Near the newest sample a second head starts a fresh sweep and the two
+// crossfade.
+//
+// ONE SET OF HEADS SERVES BOTH CHANNELS, so left and right always sweep
+// together and Stereo width at 0 gives two identical channels however it got
+// there.
+//
+// The fade rules keep every read between the newest sample and the oldest the
+// buffer holds, for any ratio and any change of ratio or window at any sample:
+//   - a fade starts while the outgoing head can still afford all of it at the
+//     STEEPEST slope, because the ratio can rise during the fade;
+//   - its length is fixed when it starts, and no second fade starts until it
+//     ends. DelayReverser above recomputes its length every sample, which
+//     would break this, so the two do not share fade code.
+struct DelayShifter
+{
+    static constexpr float kMaxWindowSeconds = 0.05f;
+    static constexpr float kFadeSeconds = 0.005f;
+    static constexpr float kSteepestFall = 0.75f;  // ratio 7/4, Harmony's top.
+
+    DynamicWatchedBuffer bufferL;
+    DynamicWatchedBuffer bufferR;
+    float sampleRate = 48000.0f;
+    float maxWindow = 0.0f;
+    std::size_t writePos = 0;
+    // Ages in samples behind the newest one. `age` is the sounding head;
+    // `fadeAge` is the head fading in, meaningful only while `fading`.
+    float age = 0.0f;
+    float fadeAge = 0.0f;
+    bool fading = false;
+    int fadeLength = 0;
+    int fadeLeft = 0;
+    // Where the blend sits, following the target at no more than its full
+    // travel in kFadeSeconds. The Freeze latch is an unsmoothed switch, and an
+    // unlimited blend would write that step into a loop that is amplifying.
+    float blend = 0.0f;
+
+    void Configure(float hz)
+    {
+        sampleRate = hz;
+        maxWindow = kMaxWindowSeconds * hz;
+        // The oldest read interpolates between floor(age) and floor(age) + 1
+        // samples back.
+        const std::size_t size = static_cast<std::size_t>(std::floor(maxWindow)) + 2;
+        bufferL.Resize(size);
+        bufferR.Resize(size);
+        Reset();
+    }
+
+    void Reset()
+    {
+        bufferL.Clear();
+        bufferR.Clear();
+        writePos = 0;
+        age = maxWindow;
+        fadeAge = 0.0f;
+        fading = false;
+        fadeLength = 0;
+        fadeLeft = 0;
+        blend = 0.0f;
+    }
+
+    bool StateFinite() const
+    {
+        return std::isfinite(age) && std::isfinite(fadeAge) && std::isfinite(blend) && bufferL.AllFinite() &&
+               bufferR.AllFinite();
+    }
+
+    float StateMagnitude() const { return std::max(bufferL.Magnitude(), bufferR.Magnitude()); }
+
+    // Replaces `tapL`/`tapR` with the blend of each tap and its raised copy.
+    // The heads advance on every call, at blend 0 too, so raising Shift never
+    // plays stale audio. The ends return the tap itself and the raised copy
+    // itself: exact by the branch, not by trusting cos and sin to land on 0.
+    // `delaySamples` is the left channel's; the right's is never shorter, so
+    // a window of half of it fits both.
+    void Process(float& tapL, float& tapR, float delaySamples, float ratio, float blendTarget)
+    {
+        bufferL.Write(writePos, tapL);
+        bufferR.Write(writePos, tapR);
+
+        StereoSample raised{Read(bufferL, age), Read(bufferR, age)};
+        if (fading)
+        {
+            const float gain =
+                fadeLength > 0 ? static_cast<float>(fadeLength - fadeLeft) / static_cast<float>(fadeLength) : 1.0f;
+            raised.l = raised.l * (1.0f - gain) + Read(bufferL, fadeAge) * gain;
+            raised.r = raised.r * (1.0f - gain) + Read(bufferR, fadeAge) * gain;
+        }
+        Advance(ratio - 1.0f, std::min(delaySamples * 0.5f, maxWindow));
+        writePos = writePos + 1 < bufferL.size() ? writePos + 1 : 0;
+
+        const float maxStep = 1.0f / (kFadeSeconds * sampleRate);
+        blend += std::min(maxStep, std::max(-maxStep, blendTarget - blend));
+        if (blend <= 0.0f)
+        {
+            return;
+        }
+        if (blend >= 1.0f)
+        {
+            tapL = raised.l;
+            tapR = raised.r;
+            return;
+        }
+        const WetDryGains gains = EqualPowerWetDry(blend, /*minDryLevel=*/0.0f);
+        tapL = tapL * gains.dry + raised.l * gains.wet;
+        tapR = tapR * gains.dry + raised.r * gains.wet;
+    }
+
+private:
+    float Read(const DynamicWatchedBuffer& buffer, float readAge) const
+    {
+        const float whole = std::floor(readAge);
+        const float frac = readAge - whole;
+#if defined(FROGGERS_DSP_CHECKS)
+        assert(readAge >= 0.0f);
+        assert(whole + 2.0f <= static_cast<float>(buffer.size()));
+#endif
+        const std::size_t back = static_cast<std::size_t>(whole);
+        const std::size_t newer = writePos >= back ? writePos - back : writePos + buffer.size() - back;
+        const std::size_t older = newer > 0 ? newer - 1 : buffer.size() - 1;
+        return buffer[newer] * (1.0f - frac) + buffer[older] * frac;
+    }
+
+    // Moves the heads on by one sample. `fall` is the current slope.
+    void Advance(float fall, float window)
+    {
+        if (fading && fadeLeft == 0)
+        {
+            age = fadeAge;
+            fading = false;
+        }
+        if (!fading)
+        {
+            const float nominal = std::floor(std::min(kFadeSeconds * sampleRate, window / (2.0f * kSteepestFall)));
+            // Outside the window only when the delay time has just shortened.
+            if (age <= window && age > kSteepestFall * (nominal + 1.0f))
+            {
+                age -= fall;
+                return;
+            }
+            fadeLength = static_cast<int>(std::min(nominal, std::floor(age / kSteepestFall)));
+            fadeLeft = fadeLength;
+            fadeAge = window;
+            fading = true;
+        }
+        if (fadeLeft > 0)
+        {
+            age -= fall;
+            fadeAge -= fall;
+            --fadeLeft;
+        }
+    }
 };
 
 // the retired simulator's f236915^:sim/StereoDelay.hpp:27-157 (StereoDelay), verbatim.
@@ -349,6 +509,12 @@ struct StereoDelay
     DelayReverser reverserL;
     DelayReverser reverserR;
 
+    // (Delay slots 6 and 11, "Shift" / "Harmony"): applied to the taps after
+    // Reverse blend and before the feedback write, so each repeat is raised
+    // again. `harmonyRatio` defaults to the registered knob's centre.
+    DelayShifter shifter;
+    float harmonyRatio = 1.375f;
+
     // The wrap-declick crossfade
     // duration. "A few ms, sample-rate scaled" -- 5ms sits in that range and
     // is clamped to at
@@ -395,7 +561,6 @@ struct StereoDelay
         lineL.Clear();
         lineR.Clear();
         writePos = 0;
-        lfoPhase = 0.0f;
         lastWet = {};
         // Cleared with the line it measures: a recovered unit whose follower
         // still held the level of the audio that faulted would grant Wet/dry
@@ -411,7 +576,7 @@ struct StereoDelay
         // load-bearing for post-Stop silence (a reduced-gain envelope only
         // ever multiplies toward zero, never away from it, and the lines
         // are already zeroed), but keeps this unit in a single deterministic
-        // state after a clear, matching `lfoPhase`'s own reset rationale.
+        // state after a clear.
         wetLimiterL.Reset();
         wetLimiterR.Reset();
         // Same "must reset them too" rationale as the wet limiters
@@ -435,6 +600,8 @@ struct StereoDelay
         // on the wet tap this clear is meant to silence.
         reverserL.Reset();
         reverserR.Reset();
+        // Same rule -- the shifter's buffers hold audio from inside the loop.
+        shifter.Reset();
     }
 
     // (Tier 1 recovery, app/FroggersAppCore.hpp): a thin name
@@ -451,7 +618,7 @@ struct StereoDelay
     // finiteness guard of their own), so it gets the same Tier 1 coverage.
     bool StateFinite() const
     {
-        if (!std::isfinite(lfoPhase) || !std::isfinite(lastWet.l) || !std::isfinite(lastWet.r) ||
+        if (!std::isfinite(lastWet.l) || !std::isfinite(lastWet.r) ||
             !wetAuthority.StateFinite())
         {
             return false;
@@ -477,6 +644,11 @@ struct StereoDelay
         // above already follows -- the reverse pointer's own position/
         // elapsed/crossfade state must be visible here too.
         if (!reverserL.StateFinite() || !reverserR.StateFinite())
+        {
+            return false;
+        }
+        // Same rule -- the shifter's heads, and its buffers' own counts.
+        if (!shifter.StateFinite())
         {
             return false;
         }
@@ -509,6 +681,8 @@ struct StereoDelay
         // Fold the diffuser's own history into this unit's
         // aggregate magnitude, same idiom as lineL/lineR just above.
         magnitude = std::max(magnitude, std::max(diffuserL.StateMagnitude(), diffuserR.StateMagnitude()));
+        // The shifter's buffers hold audio at the line's own scale too.
+        magnitude = std::max(magnitude, shifter.StateMagnitude());
         // reverserL/R's own StateMagnitude() is DELIBERATELY NOT
         // folded in here, unlike the diffuser just above -- the diffuser's
         // StateMagnitude() scans retained AUDIO SAMPLES (same scale as
@@ -546,8 +720,6 @@ struct StereoDelay
         lineL.Resize(capacity);
         lineR.Resize(capacity);
         writePos = 0;
-        lfoPhase = 0.0f;
-        lfoInc = 2.0f * 3.14159265f * 0.25f / sampleRate;
         // The wet limiters' attack/release coefficients are sample-
         // rate-dependent (dsp::OutputLimiter::Configure), so they are
         // (re)configured here, the one place a real sample rate is known --
@@ -568,6 +740,8 @@ struct StereoDelay
         // same rationale as the wetLimiter Configure calls just above.
         diffuserL.SetSampleRate(sampleRate);
         diffuserR.SetSampleRate(sampleRate);
+        // Sizes the shifter's buffers for this rate and clears them.
+        shifter.Configure(sampleRate);
         // DelayReverser carries no sample-rate-dependent
         // configuration of its own (its window length is derived fresh
         // from timeL/timeR every Process() call, the same way the forward
@@ -602,21 +776,10 @@ struct StereoDelay
         fbToneR.alpha = alpha;
     }
 
-    // (Delay slot 11, "Mod rate" / "MdRt"): replaces the hardcoded
-    // 0.25Hz baked into SetSampleRate's own lfoInc formula above. Range
-    // [0.05, 1.25] Hz chosen so the geometric mean lands exactly on today's
-    // 0.25Hz (0.05*1.25 == 0.0625 == 0.25^2), giving an exact default at
-    // knob 0.5f: ExpMapCompute(0.05,1.25,0.5) == sqrt(0.0625) == 0.25.
-    // Recomputes lfoInc with the SAME formula SetSampleRate uses (2*pi*hz/
-    // sampleRate); only has effect once SetSampleRate has already run
-    // (every production/test caller already does, see SetSampleRate's own
-    // comment above) -- until then, SetSampleRate's own fixed-0.25Hz
-    // fallback (unchanged above) still applies.
-    void SetModRate(float knob01)
-    {
-        const float hz = ExpMapCompute(0.05f, 1.25f, knob01);
-        lfoInc = 2.0f * 3.14159265f * hz / sampleRate;
-    }
+    // (Delay slot 11, "Harmony" / "Harm"): the ratio Shift raises a repeat by,
+    // linear in the knob. 1 at the floor, exactly 11/8 at the centre, 7/4 at
+    // the top, so harmonics 8 to 14 fall at equal distances along the travel.
+    void SetHarmony(float knob01) { harmonyRatio = 1.0f + DelayShifter::kSteepestFall * knob01; }
 
     // Identity map -- widthBalance == knob01 directly, on the SAME [0,1]
     // knob-range invariant `p.dwid` itself already relies on. widthBalance
@@ -666,36 +829,27 @@ struct StereoDelay
         }
 
         const float baseSecondsRaw = ExpMapCompute(0.001f, kMaxDelaySeconds, p.dtim);
-        lfoPhase += lfoInc;
-        if (lfoPhase > 6.2831853f)
-        {
-            lfoPhase -= 6.2831853f;
-        }
         const float capacitySeconds = static_cast<float>(capacity) / sampleRate;
-        // Three terms feed the read time, bounded against capacity in this
-        // order, each against what the terms before it leave remaining. The
-        // base term is bounded first, at its own computation site, so every
-        // bound after it works against a non-negative remainder by
-        // construction. Reading exactly capacitySeconds is correct and
+        // Two terms feed the read time, bounded against capacity in this
+        // order. The base term is bounded first, at its own computation site,
+        // so the width bound after it works against a non-negative remainder
+        // by construction. Reading exactly capacitySeconds is correct and
         // needs no headroom: the write for the current sample happens after
         // the read within this same call, so the sample from exactly one
         // full lap ago is still present when the read for that lap runs.
         const float baseSeconds = std::min(baseSecondsRaw, capacitySeconds);
-        const float modSecondsRaw = std::sin(lfoPhase) * p.dmod * baseSeconds * 0.08f;
-        const float maxModSeconds = capacitySeconds - baseSeconds;
-        const float modSeconds = std::min(modSecondsRaw, maxModSeconds);
         // 0.35f scaled by widthBalance (SetWidthBalance, an identity map on
         // the [0,1] knob and never exceeding 1.0f) sets how much of
         // baseSeconds this term asks for; the min() below is what actually
         // keeps it in bounds, against whatever of the line's capacity the
-        // base and modulation terms above have not already spent.
+        // base term above has not already spent.
         const float widthSpreadRaw = p.dwid * baseSeconds * 0.35f * widthBalance;
-        const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds - modSeconds);
+        const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds);
         const float widthSpread = std::min(widthSpreadRaw, maxSpreadSeconds);
-        float timeL = std::max(0.001f, baseSeconds + modSeconds);
-        float timeR = std::max(0.001f, baseSeconds + modSeconds + widthSpread);
+        float timeL = std::max(0.001f, baseSeconds);
+        float timeR = std::max(0.001f, baseSeconds + widthSpread);
         // ReadAt wraps an over-capacity request modulo the line and returns
-        // a short, wrong lag rather than failing, so the three bounds above
+        // a short, wrong lag rather than failing, so the two bounds above
         // are the only thing keeping these two reads inside what the line
         // holds. The parity suite samples the reachable knob grid; this
         // holds for every caller and every knob combination. It proves the
@@ -740,6 +894,16 @@ struct StereoDelay
         const float revBlendedR = dR * (1.0f - p.drev) + reverseTapR * p.drev;
         dL = (p.drev == 0.0f) ? dL : revBlendedL;
         dR = (p.drev == 0.0f) ? dR : revBlendedR;
+
+        // (Shift, Delay slot 6, and Harmony, slot 11): raises the blended taps,
+        // reversed or not, so the feedback path and the wet output both carry
+        // the raised repeat and the next pass raises it again. Ahead of the
+        // in-loop saturator, whose bound on the write below therefore still
+        // holds. Freeze fades the stage out (`freezeEff`, explained at the
+        // write), so a held loop keeps its pitch instead of climbing.
+        const float freeze = std::min(std::max(p.dfrz, 0.0f), 1.0f);
+        const float freezeEff = p.dfrzLatched ? 1.0f : freeze;
+        shifter.Process(dL, dR, timeL * sampleRate, harmonyRatio, p.dshf * (1.0f - freezeEff));
 
         // Fixed at 0.0f, decoupled from both p.dwid and widthBalance: Stereo
         // width no longer drives any weight into the feedback path. The
@@ -791,9 +955,9 @@ struct StereoDelay
         //
         // (Freeze, Delay slot 5): a
         // crossfade, not a write-enable toggle. Two quantities change at
-        // the write below -- inSignal's own attenuation and fbk's own
-        // effective value -- computed here because both are consumed ONLY
-        // at this write.
+        // the write below: inSignal's own attenuation, by `freezeEff` (computed
+        // above, where the shifter also needs it), and fbk's own effective
+        // value.
         //
         // freezeEff attenuates new input (`inSignal * (1 - freezeEff)`):
         // at freeze==0 that is a multiply by an exact 1.0f, so the write
@@ -830,8 +994,6 @@ struct StereoDelay
         // value, so the loop amplifies and the latch reaches a state the
         // encoder cannot -- the override is reachable only through
         // dfrzLatched, never through dfrz.
-        const float freeze = std::min(std::max(p.dfrz, 0.0f), 1.0f);
-        const float freezeEff = p.dfrzLatched ? 1.0f : freeze;
         const float fbEff = FreezeFeedback(fbk, freeze, p.dfrzLatched);
         WriteSample(inSignal * (1.0f - freezeEff) + fbEff * PadeSaturator::Saturate(fbDrive * fbL), lineL);
         WriteSample(inSignal * (1.0f - freezeEff) + fbEff * PadeSaturator::Saturate(fbDrive * fbR), lineR);
@@ -1130,8 +1292,6 @@ private:
     DynamicWatchedBuffer lineL;
     DynamicWatchedBuffer lineR;
     DelayWetPair lastWet{};
-    float lfoPhase = 0.0f;
-    float lfoInc = 0.0f;
 };
 
 // the retired simulator's f236915^:sim/DelayState.hpp:165-198 (processInsert): originally the row ->
@@ -1151,7 +1311,7 @@ inline DelayParams MapRowsToDelayParams(float timeKnob01,
                                         float feedbackKnob01,
                                         float widthKnob01,
                                         float freezeKnob01,
-                                        float modKnob01,
+                                        float shiftKnob01,
                                         float mixKnob01,
                                         float reverseKnob01,
                                         float diffusionKnob01)
@@ -1162,7 +1322,7 @@ inline DelayParams MapRowsToDelayParams(float timeKnob01,
     params.dfbk = feedbackKnob01;  // row 2
     params.dwid = widthKnob01;  // row 3
     params.dfrz = freezeKnob01;  // row 4, was Detune/ddet -- Delay page slot 5 is now Freeze; see DelayParams::dfrz.
-    params.dmod = modKnob01;    // row 5
+    params.dshf = shiftKnob01;  // Delay page slot 6 is Shift (was Mod depth, row 5).
     params.dmix = mixKnob01;    // row 6
     params.drev = reverseKnob01;    // Delay page slot 7 is Reverse blend (was Color, previously folded into ddet).
     params.ddif = diffusionKnob01;  // Delay page slot 8 is Diffusion (was Halo, previously folded into dmod).

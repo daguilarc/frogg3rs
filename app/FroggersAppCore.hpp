@@ -2081,7 +2081,7 @@ private:
         // while stopped, same idiom as the Filter comb drive above.
         delay_.SetFeedbackDrive(StoppedKnob(FroggersBankId::Delay, 9, kStopUnityDriveKnob));
         delay_.SetFeedbackTone(RoutedKnob(FroggersBankId::Delay, 10));
-        delay_.SetModRate(RoutedKnob(FroggersBankId::Delay, 11));
+        delay_.SetHarmony(RoutedKnob(FroggersBankId::Delay, 11));
         delay_.SetWidthBalance(RoutedKnob(FroggersBankId::Delay, 12));
         delay_.SetCrush(RoutedKnob(FroggersBankId::Delay, 13));
         const dsp::DelayWetPair delayWet = delay_.Process(filterOut, delayParams);

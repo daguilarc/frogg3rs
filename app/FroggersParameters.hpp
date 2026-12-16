@@ -229,18 +229,17 @@ inline const std::array<FroggersBankLayout, kFroggersPageCount>& FroggersBankLay
         {FroggersBankId::Delay, "Delay", synth::Color::Rgb(255, 105, 180), {{
             {"Wet/dry", "Wet"}, {"Send", "Send"}, {"Delay time", "DlyTm"},
             {"Feedback", "Fb"}, {"Stereo width", "Width"}, {"Freeze", "Frze"},
-            {"Mod depth", "ModDp"}, {"Reverse blend", "Rev"}, {"Diffusion", "Diff"},
+            {"Shift", "Shft"}, {"Reverse blend", "Rev"}, {"Diffusion", "Diff"},
             // Default knob 0.5f -- FbDr's
             // ExpMapCompute(0.25,4,·) reproduces unity (1.0f) exactly at
-            // 0.5f, MdRt's ExpMapCompute(0.05,1.25,·) reproduces 0.25Hz
-            // exactly at 0.5f -- see each setter's own comment
-            // (dsp/Delay.hpp).
+            // 0.5f, and Harm's linear map gives a ratio of exactly 11/8
+            // there -- see each setter's own comment (dsp/Delay.hpp).
             {"Feedback drive", "FbDr", 0.5f},
             // Default knob 1.0f -- FbTn's alpha reaches an exact
             // bypass (1.0f) at knob 1.0f (same idiom as Drive's Tone
             // above); WBal's identity map reproduces widthBalance == 1.0f,
             // i.e. fixed 0.35f/0.5f literals, exactly at knob 1.0f.
-            {"Feedback tone", "FbTn", 1.0f}, {"Mod rate", "MdRt", 0.5f},
+            {"Feedback tone", "FbTn", 1.0f}, {"Harmony", "Harm", 0.5f},
             {"Width balance", "WBal", 1.0f},
             // Default knob 0.0f -- SetCrush's own mapping gives
             // freq==1.01 (>= 1.0f) at knob 0.0f, SampleRateReducer's exact

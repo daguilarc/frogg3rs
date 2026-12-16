@@ -78,12 +78,12 @@ mean of the three VCO pitch controls in semitones, relative to middle C (261.6 H
 - **Feedback** (slot 3) — Repeat feedback, capped below 98%.
 - **Stereo width** (slot 4) — Offsets the right tap's read time behind the left; the offset is the whole of the widening. Near the top of Delay time the spread is reduced automatically so the read stays inside the line.
 - **Freeze** (slot 5) — Crossfades the feedback loop from the ordinary Feedback level toward full, lossless recirculation; at 0 the loop runs at the Feedback level.
-- **Mod depth** (slot 6) — LFO wobble depth on delay time.
-- **Reverse blend** (`Reverse`, slot 7) — Blends in a backward-travelling read of the delay line against the forward tap; 0 = off, 1 = fully reversed.
+- **Shift** (slot 6) — How much of each repeat is raised in pitch by Harmony's ratio; with Feedback up, repeats climb. 0 = off (default). No effect at full Freeze.
+- **Reverse blend** (`Reverse`, slot 7) — Blends in a backward-travelling read of the delay line against the forward tap; 0 = off, 1 = fully reversed, so repeats alternate reversed and forward.
 - **Diffusion** (slot 8) — Smears each repeat through a short allpass cascade, after the feedback write; exact bypass at 0. Same cascade as Reverb's Density (slot 7), applied to the repeats instead of the tank's own feed.
 - **Feedback drive** (`FB drive`, slot 9) — Pre-gain into the feedback saturator, 0.25×–4×, unity at default.
 - **Feedback tone** (`FB tone`, slot 10) — Low-pass inside the feedback loop, ~800 Hz to bypass; bypass at default.
-- **Mod rate** (slot 11) — Delay-time LFO rate, 0.05–1.25 Hz.
+- **Harmony** (slot 11) — Ratio Shift raises each repeat by: 1 at the bottom, 5/4 at a third, 11/8 at the centre (default), 3/2 at two thirds, 7/4 at the top. No effect at Shift 0 or full Freeze. Low notes drift from the ratio.
 - **Width balance** (`Width bal`, slot 12) — Scales the time offset Stereo width produces; full at the top of travel (the default), none at the bottom.
 - **Crush** (slot 13) — Sample-rate reduction on the feedback tap only; off at default.
 

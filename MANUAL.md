@@ -953,14 +953,21 @@ inside the buffered line.
 **Freeze** (slot 5) — crossfades the delay's feedback loop from its ordinary level toward full,
 lossless recirculation. Raising it both lets more of each repeat feed back, up to unity gain, and
 reduces how much new input enters the loop, so at maximum the loop holds whatever was already inside
-it and takes in nothing new. At 0 the loop runs at the ordinary Feedback (slot 3) level.
+it and takes in nothing new. At 0 the loop runs at the ordinary Feedback (slot 3) level. The held
+sound keeps its pitch: at full Freeze, and while the Freeze button is down, Shift (slot 6) and
+Harmony (slot 11) do nothing.
 
-**Mod depth** (slot 6) — amount of a slow LFO wobble on the delay time itself — chorus/vibrato
-motion on the repeats.
+**Shift** (slot 6) — how much of each repeat is raised in pitch. At 0, the default, the repeats keep
+their pitch. At the top every repeat is raised by the ratio Harmony (slot 11) sets, and because the
+raised repeat feeds back, the next one is raised again: with Feedback up, the repeats climb. In
+between you hear both, at a steady level. Raised repeats arrive up to 50 ms late. High notes pick up
+an inharmonic grit, stronger in the web app and on Android than in the Mac app and plugin.
 
 **Reverse blend** (`Reverse`, slot 7) — blends in a second, backward-travelling read of the same delay
 line against the ordinary forward-reading tap, per channel. At 0 only the forward tap is heard;
-raising it mixes in increasing amounts of reversed playback, up to fully reversed repeats at maximum. The backward read sweeps continuously across roughly one delay-time of buffered
+raising it mixes in increasing amounts of reversed playback. At maximum the first repeat is fully
+reversed, and because every pass reverses again, the repeats then alternate: reversed, forward,
+reversed. The backward read sweeps continuously across roughly one delay-time of buffered
 history and loops with a short crossfade to avoid an audible click at the wrap point.
 
 **Diffusion** (slot 8) — smears each repeat through a cascade of three short allpass sections applied
@@ -979,8 +986,18 @@ repeats get progressively darker as this is turned down. Fully open at the top o
 to roughly an 800 Hz cutoff at the bottom — the same range as the Drive page's Tone. Because it sits in
 the loop, the darkening compounds: each repeat passes the filter again.
 
-**Mod rate** (slot 11) — rate of the delay-time LFO whose depth Mod depth (slot 6) sets
-(0.05 Hz–1.25 Hz). 0.25 Hz at the center default.
+**Harmony** (slot 11) — the interval Shift (slot 6) raises each repeat by. It does nothing while Shift
+is at 0. The knob is continuous, and these ratios sit at equal steps along it:
+
+| Knob | 0 | 1/6 | 1/3 | centre | 2/3 | 5/6 | top |
+|---|---|---|---|---|---|---|---|
+| Ratio | 1 | 9/8 | 5/4 | 11/8 | 3/2 | 13/8 | 7/4 |
+| Roughly | no change | whole tone | major third | between a fourth and a tritone | fifth | between a minor and a major sixth | flat minor seventh |
+
+The default is the centre, 11/8, the eleventh harmonic. At the bottom nothing climbs, but Shift still
+adds a copy up to 50 ms late, heard as a close double or a comb. High and middle notes land close to
+the ratio. Low notes drift from it at any Delay time: a bass note can miss by most of a semitone at
+the centre, and by more than one at the top. Below about 100 ms of Delay time every note is pulled.
 
 **Width balance** (`Width bal`, slot 12) — scales the time offset Stereo width (slot 4) produces.
 Full strength at the top of travel (the default); turning it down narrows the spread Stereo width

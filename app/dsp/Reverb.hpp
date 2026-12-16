@@ -186,11 +186,7 @@ struct Reverb
 
     // Range [0.07, 1.75] Hz for the LFO underneath Mod depth's wow: the
     // geometric mean lands exactly on 0.35 Hz (0.07*1.75 == 0.1225 ==
-    // 0.35^2), the SAME "geometric-mean range" idiom Delay's own Mod rate
-    // knob already established (dsp::StereoDelay::SetModRate, dsp/
-    // Delay.hpp: range [0.05, 1.25], 25x ratio, geometric mean 0.25 Hz) --
-    // reused directly, including the 25x lo/hi ratio (0.07*25 == 1.75),
-    // not invented fresh. Mod depth and Mod rate collapsed to one control
+    // 0.35^2), over a 25x lo/hi ratio. Mod depth and Mod rate collapsed to one control
     // (see modLfoHz's own comment in Process(), below) -- this range is
     // now read at a fixed knob of 0.5f, ExpMapCompute(0.07,1.75,0.5) ==
     // sqrt(0.07*1.75) == sqrt(0.1225) == 0.35 Hz, rather than swept live.

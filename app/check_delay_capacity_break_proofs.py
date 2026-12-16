@@ -16,16 +16,9 @@ with reason "stayed green", not as a passing build.
 Two breaks compile at a time -- this machine's cap -- and the printed lines
 are always in the table's order below, not the order breaks finish in.
 
-The base-term bound (`baseSeconds = std::min(baseSecondsRaw, capacitySeconds)`)
-is deliberately absent from the table below: removing it does not, on its
-own, produce an unrejected break to test for. `maxModSeconds` and
-`maxSpreadSeconds` are both derived from `capacitySeconds - baseSeconds`
-(directly or via `- modSeconds` on top of it), so an unbounded baseSeconds
-telescopes into an unbounded modSeconds/widthSpread bound as well -- the
-modulation-bound and width-bound breaks already below in this table cover
-the same failure surface a base-bound break would exercise, and a fourth
-entry for it is known to stay green for that reason, not from having gone
-unchecked.
+`base-bound-removed` is caught where the line is shorter than the longest
+Delay time: at 384 kHz it holds one second, not two, and the suite's random
+walk through the shifter runs there.
 
 `capacity-headroom-shortens-reads` keeps every read inside capacity and
 shortens reads near it by 10 ms, so it passes the compile-gated compares and
@@ -159,7 +152,7 @@ PINNED_REGIONS = [
         "brace",
         "DelayWetPair Process(float bumpIn, const DelayParams& p)",
         None,
-        "ffe638c3598f8f7fed28cf3160b10cb55459220782b8220fcb62925b3fc9a666",
+        "4074a8f435dfbe7edc10b3b448aa300d9b79dba9c1c38b52423389270b890b05",
     ),
     (
         "read-at-function",
@@ -173,7 +166,7 @@ PINNED_REGIONS = [
         "brace",
         "void SetSampleRate(",
         None,
-        "f4e0e335932c827a92cefcecfc998a9c4238a559755f03e00b8fcaea95b7f166",
+        "d53bb5bdbc0e031d26e36648a49be8e36d05e943242a033dae38ae8c0fee165d",
     ),
     (
         "set-width-balance",
@@ -276,19 +269,14 @@ def check_pinned_regions(app_dir):
 # nothing at all.
 BREAKS = [
     (
-        "modulation-bound-removed",
-        "const float modSeconds = std::min(modSecondsRaw, maxModSeconds);",
-        "const float modSeconds = modSecondsRaw;",
+        "base-bound-removed",
+        "const float baseSeconds = std::min(baseSecondsRaw, capacitySeconds);",
+        "const float baseSeconds = baseSecondsRaw;",
     ),
     (
         "width-bound-removed",
         "const float widthSpread = std::min(widthSpreadRaw, maxSpreadSeconds);",
         "const float widthSpread = widthSpreadRaw;",
-    ),
-    (
-        "modulation-dropped-from-width-budget",
-        "capacitySeconds - baseSeconds - modSeconds);",
-        "capacitySeconds - baseSeconds);",
     ),
     (
         "wrap-admits-capacity",
@@ -302,8 +290,8 @@ BREAKS = [
     ),
     (
         "off-grid-width-balance-headroom",
-        "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds - modSeconds);",
-        "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds - modSeconds "
+        "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds);",
+        "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds "
         "+ (-2.0f) * widthBalance * (widthBalance - 0.5f) * (widthBalance - 1.0f));",
     ),
     (

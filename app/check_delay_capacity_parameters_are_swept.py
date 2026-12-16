@@ -3,9 +3,9 @@
 capacity-surface checks all pin some shipping parameter to one value.
 
 `StereoDelay::Process`'s width-spread bound (dsp/Delay.hpp) is a function of
-exactly five reachable knobs: sample rate, Delay time, Stereo width, Width
-balance and Mod depth. Three adversarial passes each found the same shape of
-defect one instance at a time -- Mod depth pinned at 0, Width balance pinned
+exactly four reachable knobs: sample rate, Delay time, Stereo width and Width
+balance. Adversarial passes each found the same shape of
+defect one instance at a time -- Width balance pinned
 at 1.0, sample rate pinned at 48000 -- and each cost a full audit round,
 because an enumeration written down once protects only the pass that wrote
 it: the next parameter someone pins goes unnoticed the same way.
@@ -15,7 +15,7 @@ in the DSP parity suite whose body mentions "capacity" (case-insensitive),
 the operand none of those checks can avoid sharing -- rather than by a
 hardcoded list of test names, so a renamed or newly added capacity check is
 picked up automatically and a deleted one silently drops out. For each of
-the five parameters, it collects every literal value that check family
+the four parameters, it collects every literal value that check family
 assigns to it -- a direct `p.dtim = 0.3f`, an argument to `SetSampleRate(...)`
 or `SetWidthBalance(...)`, or the contents of an array literal named for the
 parameter (`dtims[] = {0.0f, 0.5f, ...}`) that a loop later assigns from --
@@ -55,7 +55,6 @@ TRACKED_PARAMETERS = [
     ("Delay time (p.dtim)", ["p\\.dtim", r"\bdtim\b", r"\bdtims\b"]),
     ("Stereo width (p.dwid)", ["p\\.dwid", r"\bdwid\b", r"\bdwids\b"]),
     ("Width balance", ["SetWidthBalance", r"\bwidthBalance\b", r"\bwb\b", r"\bwbs\b"]),
-    ("Mod depth (p.dmod)", ["p\\.dmod", r"\bdmod\b", r"\bdmods\b"]),
 ]
 
 FLOAT_LITERAL = r"[0-9]+(?:\.[0-9]+)?"
