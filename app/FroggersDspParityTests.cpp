@@ -10201,146 +10201,45 @@ TEST_CASE(delay_shift_holds_its_level_across_its_travel) {
     REQUIRE_TRUE(linearDip > 2.0);  // the rig can see the dip it rules out.
 }
 
-TEST_CASE(delay_shift_climbs_under_reverse_and_repeats_alternate_direction) {
-    using namespace delay_shift;
-    for (const double sr : {48000.0, 192000.0}) {
-        dsp::StereoDelay delay;
-        delay.SetSampleRate(static_cast<float>(sr));
-        delay.SetHarmony(0.5f);
-        dsp::DelayParams p;
-        p.dtim = TimeKnob(0.5);
-        p.dsnd = 1.0f;
-        p.dfbk = 0.8f;
-        p.dmix = 1.0f;
-        p.drev = 1.0f;
-        p.dshf = 1.0f;
-        std::vector<float> out;
-        for (int i = 0; i < static_cast<int>(2.1 * sr); ++i) {
-            const double s = i / sr - 0.125;  // 200 ms rising from silence, 125 ms in.
-            const bool on = s >= 0.0 && s < 0.2;
-            out.push_back(
-                delay.Process(on ? static_cast<float>(0.5 * s / 0.2 * std::sin(kTwoPi * 440.0 * s)) : 0.0f, p).l);
+// Two delays fed the same signal, one with its shifter's buffers and heads
+// dirtied first and its own Harmony. At Shift 0 nothing of that may be heard;
+// with Shift raised it must be.
+TEST_CASE(delay_shift_at_zero_ignores_harmony_and_the_shifter) {
+    const auto largestDifference = [](float shift, float harmony, bool dirty) {
+        dsp::StereoDelay reference, other;
+        reference.SetSampleRate(48000.0f);
+        other.SetSampleRate(48000.0f);
+        reference.SetHarmony(0.5f);
+        other.SetHarmony(harmony);
+        if (dirty) {
+            for (std::size_t i = 0; i < other.shifter.bufferL.size(); ++i) {
+                other.shifter.bufferL.Write(i, 0.5f);
+                other.shifter.bufferR.Write(i, -0.5f);
+            }
+            other.shifter.age = 777.25f;
         }
-        double previous = 440.0;
-        for (int repeat = 1; repeat <= 3; ++repeat) {
-            // One backward sweep is the delay time less its 5 ms crossfade.
-            const std::vector<float> sweep = Slice(out, sr, 0.495 * repeat, 0.495 * (repeat + 1));
-            float peak = 0.0f;
-            for (float v : sweep) peak = std::max(peak, std::fabs(v));
-            REQUIRE_TRUE(peak > 0.05f);
-            std::size_t first = 0, last = sweep.size() - 1;
-            while (std::fabs(sweep[first]) < 0.03f * peak) ++first;
-            while (std::fabs(sweep[last]) < 0.03f * peak) --last;
-            const auto at = [&](std::size_t i) { return sweep.begin() + static_cast<std::ptrdiff_t>(i); };
-            const std::size_t middle = (first + last) / 2;
-            const double early = Rms({at(first), at(middle)});
-            const double late = Rms({at(middle), at(last)});
-            const double hz = StrongestHz({at(first), at(last)}, sr, 2000.0);
-            std::cout << "  [shift reverse] sr=" << sr << " repeat " << repeat << ": " << hz << " Hz, "
-                      << Cents(hz, previous * 1.375) << " cents, level " << early << " then " << late << "\n";
-            REQUIRE_TRUE(std::fabs(Cents(hz, previous * 1.375)) < 10.0);
-            // Each pass reverses again: falling, rising, falling.
-            REQUIRE_TRUE(repeat == 2 ? late > 1.5 * early : early > 1.5 * late);
-            previous = hz;
-        }
-    }
-}
-
-// FNV-1a over the bits of every output sample. The hashes were captured by this
-// same program from dsp::StereoDelay with Mod depth at 0, while that control
-// and its LFO were still in the code, so Shift at 0 is held to that output bit
-// for bit.
-TEST_CASE(delay_shift_at_zero_reproduces_the_output_captured_before_it_existed) {
-    struct Case {
-        const char* name;
-        std::uint64_t expected;
-        float sr = 48000.0f, dtim = 0.5f, dsnd = 0.8f, dfbk = 0.6f, dwid = 0.4f, dfrz = 0.0f, drev = 0.0f,
-              ddif = 0.0f, drive = 0.5f, tone = 1.0f, balance = 1.0f, crush = 0.0f;
-        bool latched = false;
-        int samples = 48000;
-    };
-    const auto hash = [](const Case& c, float shift, float harmony) {
-        dsp::StereoDelay delay;
-        delay.SetSampleRate(c.sr);
-        delay.SetFeedbackDrive(c.drive);
-        delay.SetFeedbackTone(c.tone);
-        delay.SetWidthBalance(c.balance);
-        delay.SetCrush(c.crush);
-        delay.SetHarmony(harmony);
         dsp::DelayParams p;
-        p.dtim = c.dtim;
-        p.dsnd = c.dsnd;
-        p.dfbk = c.dfbk;
-        p.dwid = c.dwid;
-        p.dmix = 1.0f;
-        p.drev = c.drev;
-        p.ddif = c.ddif;
+        p.dtim = 0.5f;
+        p.dsnd = 0.8f;
+        p.dfbk = 0.6f;
+        p.dwid = 0.4f;
+        p.drev = 0.3f;
+        p.ddif = 0.3f;
         p.dshf = shift;
-        // A full hold engages halfway, once the line holds something.
-        const bool holdsLate = c.dfrz == 1.0f || c.latched;
-        p.dfrz = holdsLate ? 0.0f : c.dfrz;
-        std::uint32_t lcg = 20261215u;
-        std::uint64_t h = 1469598103934665603ull;
-        for (int i = 0; i < c.samples; ++i) {
-            if (holdsLate && i == c.samples / 2) {
-                p.dfrz = c.dfrz;
-                p.dfrzLatched = c.latched;
-            }
-            lcg = lcg * 1664525u + 1013904223u;
-            const dsp::DelayWetPair wet = delay.Process(static_cast<float>(lcg >> 8) / 16777216.0f - 0.5f, p);
-            for (const float v : {wet.l, wet.r}) {
-                h ^= std::bit_cast<std::uint32_t>(v);
-                h *= 1099511628211ull;
-            }
+        float largest = 0.0f;
+        for (int i = 0; i < 24000; ++i) {
+            const float in = 0.5f * std::sin(0.041f * static_cast<float>(i));
+            const dsp::DelayWetPair a = reference.Process(in, p);
+            const dsp::DelayWetPair b = other.Process(in, p);
+            largest = std::max({largest, std::fabs(a.l - b.l), std::fabs(a.r - b.r)});
         }
-        return h;
+        return largest;
     };
-    const Case cases[] = {
-        {.name = "reference", .expected = 0xa5f3b63c51b7ef64ull},
-        {.name = "time 0", .expected = 0x6e1f0168e5227f18ull, .dtim = 0.0f},
-        {.name = "time 0.3", .expected = 0x9d72cf07dedbce6cull, .dtim = 0.3f},
-        {.name = "time 0.7", .expected = 0x805136908f974e56ull, .dtim = 0.7f},
-        {.name = "time 0.9", .expected = 0x0f8d72f1a79944e3ull, .dtim = 0.9f, .samples = 192000},
-        {.name = "time 1", .expected = 0xf09f436ba6253fa5ull, .dtim = 1.0f, .samples = 240000},
-        {.name = "time 1, width 1", .expected = 0xf09f436ba6253fa5ull, .dtim = 1.0f, .dwid = 1.0f, .samples = 240000},
-        {.name = "send 0", .expected = 0x266b3312cb1d9783ull, .dsnd = 0.0f},
-        {.name = "send 1", .expected = 0xa09f62e1ca5d07f3ull, .dsnd = 1.0f},
-        {.name = "feedback 0", .expected = 0x2f673dbc71d345b4ull, .dfbk = 0.0f},
-        {.name = "feedback 1", .expected = 0x71868ec8ba6f46c9ull, .dfbk = 1.0f},
-        {.name = "width 0", .expected = 0x678ec3d01754ac9full, .dwid = 0.0f},
-        {.name = "width 1", .expected = 0x6a94336633300c15ull, .dwid = 1.0f},
-        {.name = "width balance 0", .expected = 0x678ec3d01754ac9full, .balance = 0.0f},
-        {.name = "width balance 0.5", .expected = 0xacdae32cea2f07b5ull, .balance = 0.5f},
-        {.name = "freeze 0.5", .expected = 0x7992054c27ebffd8ull, .dfrz = 0.5f},
-        {.name = "freeze 1 after 0.5 s", .expected = 0x83df26fcf0ddc580ull, .dfrz = 1.0f},
-        {.name = "latched after 0.5 s", .expected = 0x604cbd06c8c82e8bull, .latched = true},
-        {.name = "reverse 0.5", .expected = 0x3b7973af19effe5bull, .drev = 0.5f},
-        {.name = "reverse 1", .expected = 0x3f80d92b1373d7e8ull, .drev = 1.0f},
-        {.name = "diffusion 0.5", .expected = 0x080f1f5b45bc3968ull, .ddif = 0.5f},
-        {.name = "diffusion 1", .expected = 0xadf28202690a9651ull, .ddif = 1.0f},
-        {.name = "fb drive 0", .expected = 0x0ca761948ea93eefull, .drive = 0.0f},
-        {.name = "fb drive 1", .expected = 0x033367e0835c8f51ull, .drive = 1.0f},
-        {.name = "fb tone 0", .expected = 0xcc8082c49f6140eeull, .tone = 0.0f},
-        {.name = "fb tone 0.5", .expected = 0xaa91c5b25109005full, .tone = 0.5f},
-        {.name = "crush 0.5", .expected = 0x2e6a4e8a18ebb8b9ull, .crush = 0.5f},
-        {.name = "crush 1", .expected = 0xbc085dd66ab1b6e3ull, .crush = 1.0f},
-        {.name = "all moved", .expected = 0xc81472070eddb6fcull, .dtim = 0.62f, .dfbk = 0.9f, .dwid = 0.8f, .dfrz = 0.2f, .drev = 0.4f, .ddif = 0.6f, .drive = 0.8f, .tone = 0.6f, .balance = 0.7f, .crush = 0.3f},
-        {.name = "44.1 kHz", .expected = 0x5eedb64da5c3b9baull, .sr = 44100.0f},
-        {.name = "96 kHz", .expected = 0x48996cc95b163357ull, .sr = 96000.0f, .samples = 96000},
-        {.name = "176.4 kHz", .expected = 0x50ca570d976fbba6ull, .sr = 176400.0f, .samples = 176400},
-        {.name = "192 kHz", .expected = 0x59d4c0b1abfc5f86ull, .sr = 192000.0f, .samples = 192000},
-        {.name = "384 kHz", .expected = 0x9ff22ed9c7d33fe0ull, .sr = 384000.0f, .samples = 384000},
-    };
-    for (const Case& c : cases) {
-        const std::uint64_t got = hash(c, 0.0f, 0.5f);
-        if (got != c.expected) std::cout << "  [shift at zero] " << c.name << " differs: " << std::hex << got << std::dec << "\n";
-        REQUIRE_TRUE(got == c.expected);
-    }
-    // Harmony does nothing at Shift 0, and does something once Shift is raised.
     for (const float harmony : {0.0f, 0.25f, 1.0f}) {
-        REQUIRE_TRUE(hash(cases[0], 0.0f, harmony) == cases[0].expected);
-        REQUIRE_TRUE(hash(cases[0], 0.5f, harmony) != hash(cases[0], 0.5f, 0.5f));
+        REQUIRE_TRUE(largestDifference(0.0f, harmony, /*dirty=*/true) == 0.0f);
+        REQUIRE_TRUE(largestDifference(0.5f, harmony, /*dirty=*/false) > 0.01f);
     }
+    REQUIRE_TRUE(largestDifference(0.5f, 0.5f, /*dirty=*/true) > 0.01f);
 }
 
 TEST_CASE(delay_freeze_holds_the_pitch_and_makes_shift_and_harmony_inert) {

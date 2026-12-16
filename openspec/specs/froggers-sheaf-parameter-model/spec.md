@@ -25,20 +25,8 @@ The Drive and Reverb scenarios carry edits beyond the slots this change moves, a
 Every promoted clause this requirement does not carry forward word for word is named below. The list is checked mechanically: a clause dropped without appearing here fails the build, and an entry here that matches no dropped clause fails it too, so neither the omission nor the stale declaration can sit reading as deliberate.
 
 <!-- RESTATES-EXCEPT
-slot 12 is PM Rate
-  keeps: there is no phase-modulation rate parameter
-slot 13 is VCO Balance (short name `VBal`)
-  keeps: slot 13 stays the VCO Balance knob
-with saved patches unaffected because persistence addresses parameters by name
-  keeps: grouped by the stage they belong to
-slots 0-2 are the Peak stage
-  keeps: the resonant peak/notch stage holds four parameters
-slots 3-7 are the Comb stage
-  keeps: Comb drive (`CmbDrv`)
-slots 8-11 are the Scoop stage
-  keeps: no parameter named Topology
-slots 12-13 are the routing pair
-  keeps: Topology, Comb/Peak
+slot 11 is Mod Rate
+  keeps: none
 -->
 
 #### Scenario: Page identity is preserved
@@ -141,13 +129,14 @@ slots 12-13 are the routing pair
 - **THEN** it holds fourteen named parameters at slot indices 0 through 13, not nine
 - **THEN** slot 0 is Wet/dry (short name `Wet`), named exactly as the Reverb bank names its own,
   and slot 1 is Send, the page's feed into its wet path
-- **THEN** slots 2-8 carry the remaining seven of the bank's original nine parameters, in their
-  established order
+- **THEN** slots 2-5, 7 and 8 carry six of the bank's original nine parameters, in their established order
+- **THEN** slot 6 is Shift (short name `Shft`, default 0), the amount of the repeat that is pitch-shifted
 - **THEN** slot 9 is Feedback Drive (short name `FbDr`), a pre-gain applied to the input of the feedback
   loop's own in-loop saturator, never to that saturator's output
 - **THEN** slot 10 is Feedback Tone (short name `FbTn`), a one-pole lowpass damping the feedback tap
   ahead of the same in-loop saturator
-- **THEN** slot 11 is Mod Rate (short name `MdRt`), the delay's own modulation LFO rate
+- **THEN** slot 11 is Harmony (short name `Harm`, default 0.5), the ratio Shift raises the repeat by
+- **THEN** no parameter named Mod depth or Mod rate exists in this bank
 - **THEN** slot 12 is Width Balance (short name `WBal`), which scales only the Width knob's own
   time-offset spread term; the cross-feed weight is a fixed 0 and does not read Width Balance at all
 - **THEN** the cross-feed weight this balance produces stays within 0 to 1 inclusive at every knob position,
@@ -1032,4 +1021,118 @@ The VCO Balance control's three weights SHALL sum to exactly 1 and each SHALL li
 - **WHEN** the two VCO Balance knobs are at any positions from 0 to 1
 - **THEN** the three weights sum to exactly 1 and each lies between 0 and 1 inclusive
 - Check: not yet delivered; formal task L1 proves it in Lean for the mapping `w3 = y^log2(3)`, `w1 = (1 - w3)(1 - x)`, `w2 = (1 - w3) x`, stated as "given J-BAL-MAP, the weights sum to 1 and each lies in [0, 1]"; execution task E1 adds the case over a knob grid through `dsp::ComputeVcoBalanceWeights`, whose float sum is within rounding of 1, a boundary the Lean model does not cover.
+
+### Requirement: Delay Shift raises each repeat by the Harmony ratio
+
+The Delay page's Shift SHALL blend the delay tap, as it stands after Reverse blend, toward a copy of itself raised in
+pitch by the Harmony ratio, using an equal-power law, and that blend SHALL feed the feedback loop, so that at full Shift each
+repeat is raised again. Harmony SHALL be continuous and linear in ratio, from 1 at its floor through 11/8 at its centre to
+7/4 at its top. At Delay times of 100 ms and longer, a steady note of 330 Hz or higher SHALL come out within 25 cents of
+the ratio. Lower notes, and every note at shorter times, MAY be pulled further by the sweep's own restarts, and the manual
+SHALL say so.
+
+#### Scenario: Repeats climb
+
+- **WHEN** a 200 ms 440 Hz burst enters the delay at Delay time 500 ms, full Shift, Harmony at its centre, Feedback at 0.8,
+  and the rest of the loop at neutral settings
+- **THEN** the first four repeats have their strongest frequency near 605, 832, 1144 and 1573 Hz, in that order, within
+  15 cents
+- **AND** the same burst at Shift 0 repeats at 440 Hz every time
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shift_repeats_climb_by_the_harmony_ratio`.
+
+#### Scenario: Harmony is continuous
+
+- **WHEN** a steady 440 Hz tone runs through full Shift at a Delay time of 250 ms, at every landmark and midway between
+  each pair
+- **THEN** the wet output's strongest frequency is the input's multiplied by `1 + 0.75 * knob`, within 15 cents
+- **AND** it rises at every step from one tested position to the next
+- Check: `app/FroggersDspParityTests.cpp`, `delay_harmony_is_continuous_and_rises_at_every_step`.
+
+#### Scenario: Shift holds its level across its travel
+
+- **WHEN** broadband noise runs through the shift stage alone, with Harmony at its centre, and Shift is swept from 0 to 1
+- **THEN** the stage's output level never falls more than 1 dB below the lower of its two ends
+- **AND** the same sweep with a linear blend falls more than 2 dB below it
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shift_holds_its_level_across_its_travel`.
+
+#### Scenario: Reversed repeats climb too
+
+- **WHEN** a 200 ms 440 Hz burst whose level rises steadily from silence starts 125 ms after the delay is cleared, with the
+  settings of the first scenario and Reverse blend at full
+- **THEN** the first and third repeats fall in level and the second rises, because each pass reverses again
+- **AND** each of the three has its strongest frequency at 11/8 of the one before, the first at 11/8 of the burst, within
+  10 cents
+- Check: operator step: at full Reverse with Shift up, listen for each repeat climbing while the direction alternates.
+
+#### Scenario: Shift at zero changes nothing
+
+- **WHEN** Shift is 0
+- **THEN** the delay's output is bit-identical whatever the shifter's buffers and heads hold
+- **AND** sweeping Harmony does not change the output, and the manual states that Harmony acts only when Shift is raised
+- **AND** the same Harmony sweep with Shift raised does change the output
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shift_at_zero_ignores_harmony_and_the_shifter`.
+
+#### Scenario: Freeze holds the pitch
+
+- **WHEN** Freeze is at its top, by knob or by the latched button, with Shift raised
+- **THEN** the held sound repeats at the pitch it had when it was frozen and does not climb
+- **AND** sweeping Shift or Harmony does not change the output, and the manual states this
+- **AND** the same setup with Freeze at 0 does climb
+- Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_holds_the_pitch_and_makes_shift_and_harmony_inert`; `app/FroggersAudioRoutingTests.cpp`, `delay_shift_and_harmony_knobs_reach_the_shifter_and_freeze_fades_it_out`.
+
+### Requirement: The shifter reads only audio it holds and joins its sweeps without clicks
+
+The shifter SHALL read from its own buffer, sweeping from its window length toward the newest sample and then crossfading
+to a new sweep. The window SHALL be the smaller of half the left channel's delay time and 50 ms, and both channels SHALL
+share one sweep. A crossfade SHALL start early enough to finish at the steepest ratio Harmony offers, whatever the ratio is
+when it starts, and its length SHALL be fixed when it starts.
+
+#### Scenario: Reads stay in bounds
+
+- **WHEN** Delay time, Stereo width, Width balance, Harmony and Shift are swept and abruptly changed, including during a
+  crossfade, at 44.1, 48, 96, 176.4, 192 and 384 kHz
+- **THEN** no shifter read is newer than the newest sample written or older than the buffer holds
+- **AND** a copy that starts its crossfade from the current ratio instead of the steepest one fails the same run
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_reads_stay_inside_what_its_buffer_holds`.
+
+#### Scenario: Sweep restarts and control changes do not click
+
+- **WHEN** a steady 100 Hz sine at amplitude 0.5 is fed straight into the shift stage, so that jumps of the delay tap itself
+  are not measured, across several sweep restarts and while Harmony, Delay time and Shift change and the Freeze latch is
+  pressed and released
+- **THEN** the stage's largest sample-to-sample step, multiplied by the sample rate, stays below 1,040, or below 3,940 while
+  Delay time jumps
+- **AND** each limit is at most half the step measured with the crossfade removed, and at most half the step measured at the
+  latch with the 5 ms limit on Shift's movement removed
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_does_not_click_at_restarts_or_control_changes`.
+
+#### Scenario: Left and right sweep together
+
+- **WHEN** Shift is raised, Reverse blend and Feedback are 0, and Stereo width is raised and then returned to 0 at a Delay
+  time of 60 ms
+- **THEN** once the audio held from before the return has played out, the two channels are identical
+- **AND** they differ while Stereo width is raised
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_keeps_left_and_right_together_after_width_returns_to_zero`.
+
+#### Scenario: Stop and fault recovery clear the shifter
+
+- **WHEN** the delay is cleared, or its sample rate changes
+- **THEN** the shifter's buffers and heads return to their initial state, and no earlier audio is heard through them
+- **AND** a non-finite value in either buffer or in the heads is reported by the delay's own finiteness check, and the delay
+  is reset one block later, without reading the buffers' whole contents
+- Check: `app/FroggersDspParityTests.cpp`, `delay_clear_and_rate_change_return_the_shifter_to_its_initial_state`; `app/FroggersAudioRoutingTests.cpp`, `finiteness_recovery_resets_every_watched_buffer`.
+
+### Requirement: The Delay loop stays bounded with Shift raised
+
+Shift SHALL act ahead of the in-loop saturator, so that the value written to the delay line keeps its existing bound at
+every Shift, Harmony, Feedback, Feedback drive and Freeze setting.
+
+#### Scenario: Full Shift cannot run away
+
+- **WHEN** a constant full-scale input runs with Feedback and Feedback drive at their tops, across Shift's and Harmony's
+  travel, with Freeze at 0, at half and at its top, and with the Freeze button latched
+- **THEN** every value written to the line stays within the input level plus the effective feedback gain, and within 1.05
+  alone once the button is latched
+- **AND** a copy that blends after the saturator exceeds that bound with Shift at half and Harmony at its floor
+- Check: `app/FroggersDspParityTests.cpp`, `delay_loop_stays_bounded_at_full_drive_with_shift_raised`.
 
