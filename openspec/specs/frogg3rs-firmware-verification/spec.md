@@ -24,3 +24,14 @@ Each parameter path in the firmware core that a flag or knob gates SHALL have a 
 - **THEN** it asserts the scrambled value at a mask other than zero equals the documented formula
 - **AND** it asserts that value differs from the unscrambled input for at least one row
 
+### Requirement: The vendored Daisy library holds only what the firmware needs
+`External/libDaisy` SHALL hold libDaisy's own `src/` and `core/` directories, its Makefile, the driver and middleware files that the firmware builds read, and the licence of every component it keeps. The repository SHALL NOT carry a Daisy library that no app under `src/` links.
+
+#### Scenario: A fresh checkout builds the firmware
+- **WHEN** an operator with Arm GNU Toolchain 14.3.rel1 runs `make vendor-libs` from the root of a fresh checkout, then `make` in `src/FroggersSolo` or `src/FroggersGuitar`
+- **THEN** the build completes without fetching any file
+
+#### Scenario: The library copy is trimmed
+- **WHEN** files are removed from `External/libDaisy`
+- **THEN** each app's firmware binary is byte-for-byte the same as one built by the same toolchain before the removal
+

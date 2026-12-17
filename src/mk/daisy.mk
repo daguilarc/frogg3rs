@@ -9,9 +9,6 @@ CPU_FLAGS := \
 
 FATFS_DIR := $(LIBDAISY_DIR)/Middlewares/Third_Party/FatFs/src
 LIBDAISY_LIB := $(LIBDAISY_DIR)/build/libdaisy.a
-DAISYSP_LIB := $(DAISYSP_DIR)/build/libdaisysp.a
-DAISYSP_LGPL_LIB := $(DAISYSP_DIR)/DaisySP-LGPL/build/libdaisysp-lgpl.a
-USE_DAISYSP_ANY := $(if $(filter 1,$(USE_DAISYSP) $(USE_DAISYSP_LGPL)),1,0)
 ifeq ($(USE_LTO),1)
 LTO_FLAGS := -flto
 else
@@ -43,7 +40,6 @@ INCLUDES_COMMON := \
 	-I$(LIBDAISY_DIR)/src/usbd \
 	-I$(LIBDAISY_DIR)/src/usbh \
 	-I$(LIBDAISY_DIR)/Drivers/CMSIS_5/CMSIS/Core/Include \
-	-I$(LIBDAISY_DIR)/Drivers/CMSIS-DSP/Include \
 	-I$(LIBDAISY_DIR)/Drivers/CMSIS-Device/ST/STM32H7xx/Include \
 	-I$(LIBDAISY_DIR)/Drivers/STM32H7xx_HAL_Driver/Inc \
 	-I$(LIBDAISY_DIR)/Middlewares/ST/STM32_USB_Device_Library/Core/Inc \
@@ -80,18 +76,6 @@ DFU_ADDR := $(QSPI_ADDRESS)
 BOOT_DEFS += -DBOOT_APP
 else
 $(error Unknown APP_TYPE "$(APP_TYPE)")
-endif
-
-ifeq ($(USE_DAISYSP_ANY),1)
-INCLUDES_COMMON += -I$(DAISYSP_DIR)/Source
-LIBDIR += -L$(DAISYSP_DIR)/build
-LIBS += -ldaisysp
-endif
-
-ifeq ($(USE_DAISYSP_LGPL),1)
-INCLUDES_COMMON += -I$(DAISYSP_DIR)/DaisySP-LGPL/Source
-LIBDIR += -L$(DAISYSP_DIR)/DaisySP-LGPL/build
-LIBS += -ldaisysp-lgpl
 endif
 
 # Allow apps to add DEFS += ... and INCLUDES += ...
@@ -137,14 +121,6 @@ OBJS := $(SRCS:%.cpp=$(BUILD_DIR)/%.o)
 DEPS := $(OBJS:.o=.d)
 VENDORED_LIBS := $(LIBDAISY_LIB)
 
-ifeq ($(USE_DAISYSP_ANY),1)
-VENDORED_LIBS += $(DAISYSP_LIB)
-endif
-
-ifeq ($(USE_DAISYSP_LGPL),1)
-VENDORED_LIBS += $(DAISYSP_LGPL_LIB)
-endif
-
 all: bin
 
 $(BUILD_DIR):
@@ -155,12 +131,6 @@ $(BUILD_DIR)/%.o: %.cpp | $(BUILD_DIR)
 
 $(LIBDAISY_LIB):
 	$(MAKE) -C $(LIBDAISY_DIR) GCC_PATH="$(GCC_PATH)" OPT="$(VENDOR_OPT)" AR="$(AR)"
-
-$(DAISYSP_LIB):
-	$(MAKE) -C $(DAISYSP_DIR) GCC_PATH="$(GCC_PATH)" OPT="$(VENDOR_OPT)" AR="$(AR)"
-
-$(DAISYSP_LGPL_LIB):
-	$(MAKE) -C $(DAISYSP_DIR)/DaisySP-LGPL GCC_PATH="$(GCC_PATH)" OPT="$(VENDOR_OPT)" AR="$(AR)"
 
 vendor-libs: $(VENDORED_LIBS)
 

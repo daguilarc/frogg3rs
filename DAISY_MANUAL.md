@@ -718,6 +718,8 @@ The build requires **Arm GNU Toolchain 14.3.rel1** installed under `/Application
 
 `make` looks for `arm-none-eabi-g++` in `14.3.rel1/bin` or `14.3.rel1/arm-none-eabi/bin`. It does not use Homebrew or any other version on `PATH`.
 
+`External/libDaisy` holds the parts of libDaisy that these builds use. Its upstream examples, tests and docs are in the [libDaisy repository](https://github.com/electro-smith/libDaisy).
+
 **First time (or after libDaisy changes), from repo root:**
 
 ```sh

@@ -3,7 +3,6 @@ REPO_ROOT := $(abspath $(MK_DIR)/../..)
 DAISY_DIR := $(REPO_ROOT)/External
 
 LIBDAISY_DIR ?= $(DAISY_DIR)/libDaisy
-DAISYSP_DIR ?= $(DAISY_DIR)/DaisySP
 SYSTEM_FILES_DIR ?= $(LIBDAISY_DIR)/core
 
 # Output folder *within each app dir*
@@ -30,12 +29,6 @@ SIZE := $(GCC_PATH)/$(TOOLCHAIN_PREFIX)size
 # Build tuning
 OPT_LEVEL ?= -Os
 USE_LTO ?= 1
-
-# Optional DaisySP base library
-USE_DAISYSP ?= 0
-
-# Optional DaisySP LGPL modules
-USE_DAISYSP_LGPL ?= 0
 
 # DFU / bootloader
 DFU_UTIL ?= dfu-util
