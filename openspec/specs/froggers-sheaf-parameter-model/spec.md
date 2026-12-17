@@ -25,8 +25,8 @@ The Drive and Reverb scenarios carry edits beyond the slots this change moves, a
 Every promoted clause this requirement does not carry forward word for word is named below. The list is checked mechanically: a clause dropped without appearing here fails the build, and an entry here that matches no dropped clause fails it too, so neither the omission nor the stale declaration can sit reading as deliberate.
 
 <!-- RESTATES-EXCEPT
-slot 11 is Mod Rate
-  keeps: none
+slot 9 is Feedback Drive
+  keeps: never to that saturator's output
 -->
 
 #### Scenario: Page identity is preserved
@@ -131,8 +131,11 @@ slot 11 is Mod Rate
   and slot 1 is Send, the page's feed into its wet path
 - **THEN** slots 2-5, 7 and 8 carry six of the bank's original nine parameters, in their established order
 - **THEN** slot 6 is Shift (short name `Shft`, default 0), the amount of the repeat that is pitch-shifted
-- **THEN** slot 9 is Feedback Drive (short name `FbDr`), a pre-gain applied to the input of the feedback
-  loop's own in-loop saturator, never to that saturator's output
+- **THEN** slot 9 is Feedback Drive (short name `FbDr`). At and below its centre default it is a pre-gain applied to the
+  input of the feedback loop's own in-loop saturator, never to that saturator's output. Above the centre it raises that
+  pre-gain only while Feedback times the pre-gain stays at or below 0.98, the cap Feedback itself carries; any travel left
+  past that point moves the saturator's curve toward a hard clip, at most halfway there, so with Freeze at 0 the loop cannot
+  sustain itself without input
 - **THEN** slot 10 is Feedback Tone (short name `FbTn`), a one-pole lowpass damping the feedback tap
   ahead of the same in-loop saturator
 - **THEN** slot 11 is Harmony (short name `Harm`, default 0.5), the ratio Shift raises the repeat by
@@ -1135,4 +1138,35 @@ every Shift, Harmony, Feedback, Feedback drive and Freeze setting.
   alone once the button is latched
 - **AND** a copy that blends after the saturator exceeds that bound with Shift at half and Harmony at its floor
 - Check: `app/FroggersDspParityTests.cpp`, `delay_loop_stays_bounded_at_full_drive_with_shift_raised`.
+
+### Requirement: Feedback drive cannot make the Delay loop sustain itself
+
+With Freeze at 0, no Feedback and Feedback drive setting SHALL let the Delay's feedback loop return more than 0.98 times
+what entered it on any pass, so a repeat always dies away once the input stops. Feedback drive at and below its centre
+SHALL leave the loop exactly as it was before this requirement. Above the centre it SHALL still lengthen the repeats
+wherever Feedback leaves room under that bound, and where it does not, it SHALL shape loud repeats without lowering
+their level.
+
+#### Scenario: The loop dies away at every drive
+
+- **WHEN** a full-scale burst feeds the delay at its shortest time, with Feedback at 0.7, 0.9 and its top and Feedback
+  drive at 0.55, 0.75 and its top, and the input then stops for one second
+- **THEN** the wet output's peak over the last 0.1 s is below 0.001
+- Check: `app/FroggersDspParityTests.cpp`, `delay_feedback_drive_never_lets_the_loop_sustain_itself`.
+
+#### Scenario: Drive still lengthens the repeats where Feedback leaves room
+
+- **WHEN** a quiet burst feeds the delay at its shortest time with Feedback at 0.5, once with Feedback drive at its
+  centre and once at 0.75
+- **THEN** the tenth repeat is more than 100 times louder at 0.75 than at the centre
+- Check: `app/FroggersDspParityTests.cpp`, `delay_feedback_drive_still_lengthens_repeats_below_the_cap`.
+
+#### Scenario: Past the cap, drive shapes loud repeats at full level
+
+- **WHEN** a full-scale tone feeds the delay with Feedback at its top, once with Feedback drive at its centre and once
+  at its top
+- **THEN** once the tone has stopped and its own first echo has passed, the loudest repeat at the top is at least 0.9
+  times the loudest repeat at the centre
+- **AND** the two outputs differ by more than 0.001 somewhere
+- Check: `app/FroggersDspParityTests.cpp`, `delay_feedback_drive_past_the_cap_shapes_loud_repeats_at_full_level`.
 
