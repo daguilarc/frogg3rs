@@ -6608,6 +6608,92 @@ TEST_CASE(stereo_delay_feedback_drive_at_maximum_does_not_raise_the_per_sample_b
     }
 }
 
+// openspec/specs/froggers-sheaf-parameter-model/spec.md, "Feedback drive cannot make the Delay
+// loop sustain itself". Past the centre, Feedback drive used to multiply the loop's gain, so
+// Feedback 0.9 with the knob at 0.55 already fed itself and held near full level with no input.
+namespace feedback_drive {
+
+struct Run {
+    std::vector<float> wet;  // max(|l|, |r|) per sample
+};
+
+// Shortest delay (one round trip is 48 samples at 48 kHz), Freeze 0, no width.
+Run Render(float feedbackKnob, float driveKnob, const std::vector<float>& input, std::size_t totalSamples) {
+    dsp::StereoDelay delay;
+    delay.SetSampleRate(48000.0f);
+    delay.SetFeedbackDrive(driveKnob);
+    dsp::DelayParams p;
+    p.dtim = 0.0f;
+    p.dsnd = 1.0f;
+    p.dfbk = feedbackKnob;
+    p.dwid = 0.0f;
+    p.dfrz = 0.0f;
+    Run run;
+    run.wet.reserve(totalSamples);
+    for (std::size_t i = 0; i < totalSamples; ++i) {
+        const dsp::DelayWetPair wet = delay.Process(i < input.size() ? input[i] : 0.0f, p);
+        REQUIRE_TRUE(std::isfinite(wet.l) && std::isfinite(wet.r));
+        run.wet.push_back(std::max(std::fabs(wet.l), std::fabs(wet.r)));
+    }
+    return run;
+}
+
+std::vector<float> Tone(float amplitude, std::size_t samples) {
+    std::vector<float> out(samples);
+    for (std::size_t i = 0; i < samples; ++i) out[i] = amplitude * std::sin(2.0f * 3.14159265f * 200.0f * i / 48000.0f);
+    return out;
+}
+
+float Peak(const Run& run, std::size_t from, std::size_t to) {
+    return *std::max_element(run.wet.begin() + from, run.wet.begin() + to);
+}
+
+}  // namespace feedback_drive
+
+TEST_CASE(delay_feedback_drive_never_lets_the_loop_sustain_itself) {
+    const std::vector<float> burst = feedback_drive::Tone(1.0f, 4800);  // 0.1 s, full scale
+    const std::size_t total = 4800 + 48000;                             // then one second of silence
+    for (const float feedback : {0.7f, 0.9f, 1.0f}) {
+        for (const float drive : {0.55f, 0.75f, 1.0f}) {
+            const auto run = feedback_drive::Render(feedback, drive, burst, total);
+            const float tail = feedback_drive::Peak(run, total - 4800, total);
+            std::cout << "  feedback " << feedback << ", drive " << drive << ": peak over the last 0.1 s " << tail << "\n";
+            REQUIRE_TRUE(tail < 1.0e-3f);
+        }
+    }
+}
+
+TEST_CASE(delay_feedback_drive_still_lengthens_repeats_below_the_cap) {
+    const std::vector<float> burst(48, 1.0e-3f);  // one round trip, quiet enough to stay linear
+    constexpr std::size_t kTenthRepeat = 10 * 48;
+    const auto centre = feedback_drive::Render(0.5f, 0.5f, burst, kTenthRepeat + 48);
+    const auto raised = feedback_drive::Render(0.5f, 0.75f, burst, kTenthRepeat + 48);
+    const float atCentre = feedback_drive::Peak(centre, kTenthRepeat, kTenthRepeat + 48);
+    const float atRaised = feedback_drive::Peak(raised, kTenthRepeat, kTenthRepeat + 48);
+    std::cout << "  tenth repeat: drive centre " << atCentre << ", drive 0.75 " << atRaised << "\n";
+    REQUIRE_TRUE(atCentre > 0.0f);
+    REQUIRE_TRUE(atRaised > 100.0f * atCentre);
+}
+
+TEST_CASE(delay_feedback_drive_past_the_cap_shapes_loud_repeats_at_full_level) {
+    const std::vector<float> tone = feedback_drive::Tone(1.0f, 9600);  // 0.2 s, full scale
+    const std::size_t total = 9600 + 14400;                            // then 0.3 s of repeats alone
+    const auto centre = feedback_drive::Render(1.0f, 0.5f, tone, total);
+    const auto top = feedback_drive::Render(1.0f, 1.0f, tone, total);
+    // From the second round trip after the tone stops: the first carries the
+    // tone's own echo, which Feedback drive never touches.
+    constexpr std::size_t kAfterFirstEcho = 9600 + 2 * 48;
+    const float loudCentre = feedback_drive::Peak(centre, kAfterFirstEcho, total);
+    const float loudTop = feedback_drive::Peak(top, kAfterFirstEcho, total);
+    float difference = 0.0f;
+    for (std::size_t i = 0; i < total; ++i) difference = std::max(difference, std::fabs(centre.wet[i] - top.wet[i]));
+    std::cout << "  loudest repeat: drive centre " << loudCentre << ", drive top " << loudTop
+              << "; largest difference " << difference << "\n";
+    REQUIRE_TRUE(loudCentre > 0.1f);
+    REQUIRE_TRUE(loudTop >= 0.9f * loudCentre);
+    REQUIRE_TRUE(difference > 1.0e-3f);
+}
+
 // The five Delay mappings together, same shape as the FrogBlock version
 // above: at the exact default knob values recorded in FroggersParameters.hpp
 // (0.5f/1.0f/0.5f/1.0f/0.0f for FbDr/FbTn/Harm/WBal/Crsh), a StereoDelay
@@ -7379,45 +7465,6 @@ TEST_CASE(stereo_delay_freeze_at_default_reproduces_pinned_original_output_throu
     REQUIRE_NEAR(lastWet.r, -0.0586274676f, 0.0);
 }
 
-TEST_CASE(stereo_delay_freeze_clamp_does_not_reach_zero_loop_gain_matches_original_at_max_feedback_drive) {
-    // Binding invariant: at freeze==0, the loop-gain product is
-    // `fbk*fbDrive` exactly as it was before this fix -- including past
-    // 1.0 (an "accidental Stop-sustain" that must survive untouched), NOT
-    // clamped toward the freeze==1 hold. Measured here at
-    // Feedback Drive's own maximum (knob 1.0 -> fbDrive==4.0,
-    // ExpMapCompute(0.25,4,1.0)), the extreme where freeze==1's own hold
-    // (1/fbDrive==0.25) sits FARTHEST from fbk -- the most sensitive point
-    // to detect any leakage of the clamp into freeze==0.
-    const float sr = 48000.0f;
-    dsp::StereoDelay delay;
-    delay.SetSampleRate(sr);
-    delay.SetFeedbackDrive(1.0f);  // -> fbDrive == 4.0 (maximum).
-
-    dsp::DelayParams p;
-    p.dtim = 0.0f;  // shortest reachable round trip -- this file's own established worst-case probe.
-    p.dsnd = 1.0f;
-    p.dfbk = 1.0f;  // -> fbk clamps to 0.98 (this file's own established "max feedback" convention).
-    p.dwid = 0.0f;  // no cross-feed -- keeps the round trip a single, clean, un-smeared echo train.
-    p.dfrz = 0.0f;  // the value under test.
-    p.dfrzLatched = false;
-
-    constexpr int kRoundTripSamples = 48;      // dtim==0's own 0.001s floor * 48kHz.
-    constexpr float kBurstAmplitude = 1.0e-4f;  // tiny -- keeps every round trip in Saturate's linear region.
-    const std::vector<float> peaks = MeasureFreezeRoundTripPeaks(delay, p, kBurstAmplitude, kRoundTripSamples, 2);
-
-    REQUIRE_TRUE(peaks[0] > 0.0f);
-    const float measuredGain = peaks[1] / peaks[0];
-    const float fbk = 0.98f;
-    const float fbDrive = 4.0f;
-    const float theoreticalGain = fbk * fbDrive;  // 3.92.
-
-    std::cout << "  [clamp-does-not-reach-zero] fbDrive=max(4.0) fbk=0.98 measured loop gain="
-              << measuredGain << " theoretical fbk*fbDrive=" << theoreticalGain << "\n";
-
-    REQUIRE_NEAR(measuredGain, theoreticalGain, theoreticalGain * 0.02);  // within 2%.
-    REQUIRE_TRUE(measuredGain > 1.0f);  // still exceeds unity -- NOT clamped toward the freeze==1 hold.
-}
-
 TEST_CASE(stereo_delay_freeze_feedback_is_monotonically_non_decreasing_across_its_whole_range) {
     // This test is the guard whose ABSENCE let the defect ship.
     // Operator, 2026-08-14: "obviously an encoder turning left to right
@@ -7505,15 +7552,14 @@ TEST_CASE(stereo_delay_freeze_latch_exceeds_every_value_the_encoder_can_reach) {
 }
 TEST_CASE(stereo_delay_freeze_latched_grows_the_loop_measurably_beyond_unlatched_full_freeze) {
     // Distinguishes the override from the hold. dfrzLatched bypasses the
-    // clamp outright (fbEff := 1.0f, so the loop-gain product becomes
-    // fbDrive itself) rather than driving dfrz past its own clamp, which by
-    // construction could never exceed the freeze==1 hold measured just
-    // above -- so this test's own claim can ONLY be true if dfrzLatched is
-    // honoured as its own branch, not folded into dfrz (a trap two earlier
-    // attempts fell into). Feedback Drive above centre (knob 1.0 -> fbDrive==4.0, "above
-    // centre" since knob 0.5 -> fbDrive==1.0 is SetFeedbackDrive's own
-    // documented centre) so the override's own gain (==fbDrive==4.0)
-    // clearly exceeds the hold's gain (==1.0) measured above.
+    // clamp outright (fbEff := kFreezeLatchOverdrive, 1.05) rather than
+    // driving dfrz past its own clamp, which by construction could never
+    // exceed the freeze==1 hold measured just above -- so this test's own
+    // claim can ONLY be true if dfrzLatched is honoured as its own branch,
+    // not folded into dfrz (a trap two earlier attempts fell into). Feedback
+    // Drive is above centre (knob 1.0 -> fbDrive==4.0); there
+    // StereoDelay::FeedbackLoopTerm adds no gain to an fbEff at or above 1,
+    // so the override's gain (1.05) is compared with the hold's (1.0) alone.
     const float sr = 48000.0f;
     constexpr int kRoundTripSamples = 48;
     constexpr float kBurstAmplitude = 1.0e-4f;
@@ -7547,16 +7593,16 @@ TEST_CASE(stereo_delay_freeze_latched_grows_the_loop_measurably_beyond_unlatched
     // Retuned here. Under the retired product-clamp mapping these were
     // ~4.0 (latched) vs ~1.0 (the hold), so a `> 2x` threshold read as
     // "measurably greater". That ratio was an artifact of fbDrive living
-    // inside Freeze's mapping. It no longer does: both branches are now
-    // multiplied by the SAME fbDrive afterward, so the ratio between them is
+    // inside Freeze's mapping. It no longer does: Feedback drive treats both
+    // branches alike (FeedbackLoopTerm), so the ratio between them is
     // exactly kFreezeLatchOverdrive / 1.0 == 1.05 at every Drive setting.
     // Asserting `> 2x` here would be asserting the old coupling back into
     // existence. The relation -- latched strictly and repeatably greater --
     // is what matters, and the 1.05 itself is a BY-EAR constant the operator
     // may retune, so this pins the relation and reports the ratio rather
     // than pinning a number that is not derived from anything.
-    const float gainLatched = peaksLatched[1] / peaksLatched[0];      // per-round-trip, ~1.05 * fbDrive.
-    const float gainUnlatched = peaksUnlatched[1] / peaksUnlatched[0];  // per-round-trip, ~1.00 * fbDrive.
+    const float gainLatched = peaksLatched[1] / peaksLatched[0];      // per-round-trip, ~1.05 (the latch).
+    const float gainUnlatched = peaksUnlatched[1] / peaksUnlatched[0];  // per-round-trip, ~1.00 (full Freeze).
 
     std::cout << "  [latched-grows] fbDrive=4.0 (max) latched per-round-trip gain=" << gainLatched
               << "  unlatched (freeze==1) per-round-trip gain=" << gainUnlatched
@@ -7569,13 +7615,11 @@ TEST_CASE(stereo_delay_freeze_latched_grows_the_loop_measurably_beyond_unlatched
 
 TEST_CASE(stereo_delay_freeze_latched_below_centre_feedback_drive_does_not_grow) {
     // "Expected behaviour, not a defect" -- pinned here so nobody "fixes"
-    // it later. dfrzLatched's own gain is ==fbDrive regardless of dfbk
-    // (fbEff := 1.0f unconditionally), so BELOW centre (fbDrive < 1, knob
-    // < 0.5) the override's own gain is <1 -- it decays, exactly like an
-    // ordinary sub-unity feedback loop, because there is nothing in the
-    // formula that floors fbDrive at 1; latching only ever multiplies the
-    // SAME fbDrive already chosen
-    // by the Feedback Drive knob.
+    // it later. dfrzLatched sets fbEff to kFreezeLatchOverdrive (1.05)
+    // regardless of dfbk, and BELOW centre (fbDrive < 1, knob < 0.5)
+    // StereoDelay::FeedbackLoopTerm multiplies the loop by that fbDrive, so
+    // the override's own gain is 1.05 * fbDrive < 1 -- it decays, exactly
+    // like an ordinary sub-unity feedback loop; nothing floors fbDrive at 1.
     const float sr = 48000.0f;
     dsp::StereoDelay delay;
     delay.SetSampleRate(sr);
@@ -7608,15 +7652,11 @@ TEST_CASE(stereo_delay_freeze_releasing_the_latch_after_running_hot_decays_towar
     // latched-grows test above) for enough round trips to get "hot" (a
     // clearly-grown, non-trivial recirculating level -- Saturate's own
     // hard +-1 clamp bounds it once latching zeroes freezeEff's new-input
-    // term and pushes fbEff to 1.0, so "hot" here means "against that
+    // term and pushes fbEff above 1.0, so "hot" here means "against that
     // ceiling", not unbounded), then release the latch AND return dfrz to
-    // its own default (0.0f) -- at a dfbk chosen so the released
-    // fbk*fbDrive product sits BELOW unity (0.15*4.0==0.6), so the released
-    // loop decays rather than continuing to grow on its own (the untouched
-    // "accidental Stop-sustain" behaviour is a SEPARATE, deliberately-
-    // unrelated claim about dfbk/fbDrive combinations that exceed unity;
-    // this test picks a combination that does not, so release's own decay
-    // is the only effect in view).
+    // its own default (0.0f), at a dfbk whose released loop gain sits below
+    // unity: fbk*fbDrive == 0.15*4.0 == 0.6, under kMaxFeedback, so
+    // StereoDelay::FeedbackLoopTerm applies the whole drive as gain.
     const float sr = 48000.0f;
     dsp::StereoDelay delay;
     delay.SetSampleRate(sr);
@@ -7631,7 +7671,9 @@ TEST_CASE(stereo_delay_freeze_releasing_the_latch_after_running_hot_decays_towar
     p.dfrzLatched = true;
 
     constexpr int kRoundTripSamples = 48;
-    constexpr int kHotRoundTrips = 8;  // latched gain==4.0/round-trip -- plenty to reach Saturate's ceiling.
+    // The latch's own gain, 1.05 per round trip (FeedbackLoopTerm leaves the
+    // drive no room above it), takes a 0.01 burst past 0.5 in about 80.
+    constexpr int kHotRoundTrips = 100;
 
     // Reuses MeasureFreezeRoundTripPeaks for its own seed phase too -- p
     // already carries dfrzLatched==true/dfrz==1.0f here, so injecting the

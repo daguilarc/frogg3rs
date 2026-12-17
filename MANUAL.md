@@ -856,8 +856,9 @@ loop on each pass:
 - **Drive page, Feedback** — sets how much of the wavefolder's output returns to the wavefolder's
   own input, one sample later.
 - **Delay page, Feedback** — sets how much of each repeat returns to the delay line's own input.
-- **Delay page, Feedback drive** — sets the pre-gain into the saturator that sits in Delay's
-  feedback loop, and with it how hard each pass is driven.
+- **Delay page, Feedback drive** — sets how hard each pass through Delay's feedback loop is driven:
+  the gain into the loop's saturator, up to the point where Feedback times that gain reaches 0.98,
+  and past that, how sharply the saturator bends.
 - **Delay page, Feedback tone** — sets the cutoff of the low-pass inside Delay's feedback loop, and
   with it how much treble each pass keeps.
 
@@ -977,9 +978,14 @@ to its maximum setting. Reverb's Density (slot 7) runs the same three-section al
 ahead of its tank rather than on an already-repeating signal: Diffusion smooths what this page's own
 repeats have already produced, Density smooths what reaches the tank in the first place.
 
-**Feedback drive** (`FB drive`, slot 9) — pre-gain (0.25×–4×, unity at the center default) into the
-feedback path's saturator. Raising it drives the repeats into more obvious saturation. The saturator's
-own ceiling holds regardless.
+**Feedback drive** (`FB drive`, slot 9) — how hard each repeat is driven back into the delay line.
+Below the center default it is a gain under 1 (down to 0.25× at the bottom) into the feedback loop's
+saturator, so repeats fade sooner and stay cleaner. Above the center the gain rises (up to 4×), making
+repeats louder and longer, until Feedback times that gain reaches 0.98, the most Feedback alone allows.
+If the knob is turned past that point, which happens only with Feedback above about 0.25, the rest of
+its travel makes loud repeats grittier instead, bending the saturator's curve toward a hard clip, at
+most halfway there, without making them quieter. With Freeze at 0, the repeats always die away once you
+stop playing.
 
 **Feedback tone** (`FB tone`, slot 10) — a low-pass filter inside the feedback loop, so successive
 repeats get progressively darker as this is turned down. Fully open at the top of travel (the default),

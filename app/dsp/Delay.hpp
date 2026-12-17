@@ -456,10 +456,10 @@ struct StereoDelay
     // (Limiter.hpp) is the same unit `dsp::Reverb::wetAuthority` owns.
     WetAuthorityFollower wetAuthority;
 
-    // (Delay slot 9, "Feedback drive" / "FbDr"):
-    // pre-gain on the ARGUMENT of Saturate only, see Process() below.
-    // Default 1.0f (unity) -- matches today's un-driven feedback exactly
-    // for any instance that never calls SetFeedbackDrive.
+    // (Delay slot 9, "Feedback drive" / "FbDr"): the knob's gain, 0.25 to 4.
+    // FeedbackLoopTerm() below says what the loop does with it. Default 1.0f
+    // (unity) -- the un-driven loop, for any instance that never calls
+    // SetFeedbackDrive.
     float fbDrive = 1.0f;
 
     // (Delay slot 10, "Feedback tone" / "FbTn"): per-channel damping
@@ -534,6 +534,37 @@ struct StereoDelay
     // no later reader mistakes it for a computed bound the way this file's
     // own history warns about. Its only hard requirement is `> 1.0f`.
     static constexpr float kFreezeLatchOverdrive = 1.05f;
+
+    // Feedback's cap, and the most a pass may return once Feedback drive is
+    // past its centre (FeedbackLoopTerm). One value for both, so turning
+    // Feedback drive up can never sustain the loop where Feedback alone could not.
+    static constexpr float kMaxFeedback = 0.98f;
+
+    // The loop's fed-back term for one channel: `k` the effective feedback
+    // after Freeze, `g` Feedback drive's gain, `x` the delayed signal.
+    // openspec/specs/froggers-sheaf-parameter-model/spec.md, "Feedback drive
+    // cannot make the Delay loop sustain itself".
+    //   - g <= 1: k * Saturate(g * x), the loop as it always was, bit for bit.
+    //   - g > 1: the gain into Saturate rises only while k * gain stays at or
+    //     below kMaxFeedback; the rest of g (the ratio g / gain, 1 to 4) blends
+    //     a hard clip into the curve, at most halfway (owner, 2026-12-16), at
+    //     the same level. Saturate and the clamp both return no more than
+    //     their input in size, so a pass returns at most k * gain times what
+    //     went in: never more than kMaxFeedback while Feedback alone sets k.
+    //     Freeze taking k to 1, or the latch above it, leaves gain at 1, so
+    //     Freeze's own gain is untouched and the knob only shapes the curve.
+    // Saturate's +-1 ceiling bounds the term by k at every setting, so the
+    // line still never takes more than `|inSignal| + k`.
+    static float FeedbackLoopTerm(float k, float g, float x)
+    {
+        if (g <= 1.0f) {
+            return k * PadeSaturator::Saturate(g * x);
+        }
+        const float gain = k > 0.0f ? std::max(1.0f, std::min(g, kMaxFeedback / k)) : g;
+        const float bend = 0.5f * std::min((g / gain - 1.0f) / 3.0f, 1.0f);
+        const float y = gain * x;
+        return k * ((1.0f - bend) * PadeSaturator::Saturate(y) + bend * std::max(-1.0f, std::min(1.0f, y)));
+    }
 
     // Freeze's whole mapping, in one place, so Process() below and
     // the regression tests exercise the SAME arithmetic rather than a test
@@ -918,7 +949,7 @@ struct StereoDelay
         const CrossedPair fed = CrossFeedPair(dL, dR, cross);
         float fbL = fed.a;
         float fbR = fed.b;
-        const float fbk = std::min(std::max(p.dfbk, 0.0f), 0.98f);
+        const float fbk = std::min(std::max(p.dfbk, 0.0f), kMaxFeedback);
         const float send = std::min(std::max(p.dsnd, 0.0f), 1.0f);
         const float inSignal = bumpIn * send;
 
@@ -947,11 +978,9 @@ struct StereoDelay
         // `|inSignal| + fbk` regardless of how many round trips have
         // already run -- a per-sample bound, not just a steady-state one.
         //
-        // (Feedback drive): fbDrive multiplies the ARGUMENT of Saturate
-        // ONLY -- Saturate's
-        // own +-1 clamp still bounds this line to `|inSignal| + fbk`
-        // regardless of fbDrive (writing `fbDrive * fbk * Saturate(...)`
-        // instead would raise that bound; deliberately not done).
+        // (Feedback drive): FeedbackLoopTerm, above. It never scales
+        // Saturate's output, so the line stays within `|inSignal| + fbEff`
+        // at every Feedback drive setting.
         //
         // (Freeze, Delay slot 5): a
         // crossfade, not a write-enable toggle. Two quantities change at
@@ -985,18 +1014,16 @@ struct StereoDelay
         // other value in this loop.
         //
         // At freeze==0, `fbk + (1.0f - fbk) * 0.0f` is bit-exact `fbk` (the
-        // zero multiply is what makes it exact), so today's fbk*fbDrive
-        // product -- up to ~3.92 at max Feedback Drive -- is left completely
-        // untouched, and the accidental Stop-sustain behaviour survives
-        // unchanged.
+        // zero multiply is what makes it exact), so Freeze at 0 hands the
+        // loop exactly the Feedback knob's value.
         //
         // dfrzLatched overrides the ceiling outright with an above-unity
         // value, so the loop amplifies and the latch reaches a state the
         // encoder cannot -- the override is reachable only through
         // dfrzLatched, never through dfrz.
         const float fbEff = FreezeFeedback(fbk, freeze, p.dfrzLatched);
-        WriteSample(inSignal * (1.0f - freezeEff) + fbEff * PadeSaturator::Saturate(fbDrive * fbL), lineL);
-        WriteSample(inSignal * (1.0f - freezeEff) + fbEff * PadeSaturator::Saturate(fbDrive * fbR), lineR);
+        WriteSample(inSignal * (1.0f - freezeEff) + FeedbackLoopTerm(fbEff, fbDrive, fbL), lineL);
+        WriteSample(inSignal * (1.0f - freezeEff) + FeedbackLoopTerm(fbEff, fbDrive, fbR), lineR);
         AdvanceWrite();
 
         // The loop write above already committed using the
