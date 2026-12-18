@@ -11,7 +11,7 @@
 // the delay is a feature only the retired simulator and desktop app had -- the Daisy firmware never shipped it).
 // All nine params are ported here. Process() below is not fully so: its
 // per-term capacity bounds (the base and width-spread clamps against the
-// line's capacity), its fixed-zero cross-feed weight and its Shift stage
+// forward reach, `capacity`), its fixed-zero cross-feed weight and its Shift stage
 // (DelayShifter) have no counterpart in the frozen source, which had no
 // capacity guard and drove cross-feed from Stereo width and Width balance
 // directly. All are authored here; everything else on this page is either ported verbatim as
@@ -165,7 +165,8 @@ struct DelayParams
                         // replaces the tap with its raised copy -- see StereoDelay::Process() below.
     float dmix = 0.0f;
     float drev = 0.0f;  // Reverse blend (slot 7, was Color). Drives
-                        // StereoDelay's per-channel DelayReverser on the wet tap -- see StereoDelay::Process() below.
+                        // StereoDelay's one DelayReverser, shared by both channels, on the wet tap -- see
+                        // StereoDelay::Process() below.
     float ddif = 0.0f;  // Diffusion (slot 8, was Halo). Drives StereoDelay's
                         // per-channel DelayDiffuser on the wet tap -- see StereoDelay::Process() below.
 };
@@ -176,71 +177,56 @@ struct DelayParams
 using DelayWetPair = StereoSample;
 
 // (Reverse Blend, Delay slot 7, this
-// file's DelayParams::drev comment): per-channel backward-travelling read
-// pointer into the SAME delay line the forward tap reads, plus the
-// crossfade state that declicks its wrap. Shape follows
-// dsp::DelayDiffuser (dsp/StereoField.hpp)'s own precedent for a per-channel helper struct --
-// Reset()/StateFinite()/StateMagnitude(), one instance per channel
-// (StereoDelay::reverserL/reverserR below) -- rather than inventing a
-// different shape for the same kind of per-channel unit.
+// file's DelayParams::drev comment): the backward-travelling read into the
+// SAME delay lines the forward taps read, plus the crossfade state that
+// declicks its wrap. ONE instance serves both channels
+// (StereoDelay::reverser, StereoDelay::ApplyReverse). Shape follows
+// dsp::DelayDiffuser (dsp/StereoField.hpp)'s precedent for a helper struct --
+// Reset()/StateFinite()/StateMagnitude().
 //
-// UNLIKE DelayDiffuser, this struct's own state is buffer POSITIONS, not
-// retained audio samples -- there is no separate history array to scan,
-// because the reverse tap reads straight out of StereoDelay's existing
-// lineL/lineR (already covered by StereoDelay::StateFinite()'s/
-// StateMagnitude()'s own lineL/lineR scans). StateMagnitude() below is
-// therefore a liveness signal for this struct's OWN direct use by tests
-// (mirrors how the diffusion test calls diffuserL.StateMagnitude()
-// directly, not through StereoDelay::StateMagnitude()'s aggregate) --
-// see StereoDelay::StateMagnitude()'s own comment for why it is
-// deliberately NOT folded into that aggregate.
+// UNLIKE DelayDiffuser, this struct's own state is read AGES, not retained
+// audio samples -- there is no history array to scan, because the reverse
+// read comes straight out of StereoDelay's lineL/lineR (already covered by
+// StereoDelay::StateFinite()'s/StateMagnitude()'s own scans).
+// StateMagnitude() below is therefore a liveness signal for this struct's
+// OWN direct use by tests -- see StereoDelay::StateMagnitude()'s own comment
+// for why it is deliberately NOT folded into that aggregate.
 struct DelayReverser
 {
-    // Absolute buffer position (SAME coordinate space as StereoDelay's own
-    // `writePos`), decremented by exactly one sample every call
-    // (StereoDelay::ApplyReverse) -- this is what makes the read travel
-    // BACKWARD through the buffer, rather than track `writePos` the way
-    // the forward tap's fixed-seconds ReadAt call does (that tap's read
-    // position also moves forward, but only as a SIDE EFFECT of writePos
-    // itself advancing under a roughly-constant delay time -- nothing
-    // decrements it directly). Fed to ReadAt as a `seconds`-behind-the-
-    // CURRENT-writePos value recomputed fresh every call
-    // (`(writePos - pos) / sampleRate`); the algebra of that
-    // recomputation cancels writePos's own value out exactly, so ReadAt
-    // always ends up reading at buffer position `pos` (mod capacity)
-    // regardless of where writePos currently sits, including across
-    // writePos's own circular wraparound -- see ApplyReverse's own
-    // comment for the full derivation.
-    float pos = 0.0f;
-    // Plain elapsed-sample counter since `pos` was last anchored to "now"
-    // (i.e. since the current backward sweep started), incremented by
-    // exactly one every call. Kept as its OWN counter rather than derived
-    // from `pos` and the current `writePos` so it stays correct across
-    // writePos's circular wraparound without a second modulo -- it exists
-    // purely to time the wrap crossfade below (the sweep covers one
-    // delay-time of history, then wraps).
+    // How many samples behind the write head the primary pointer reads.
+    // Grows by TWO every call (StereoDelay::ApplyReverse): the pointer steps
+    // back one sample while the write head steps forward one, which is what
+    // makes the read travel BACKWARD through history. Kept as an age, not an
+    // absolute buffer position, so a read that would pass the line's oldest
+    // sample is visible as a number rather than hidden by the write head's
+    // own wraparound. Reset() sets -1 so the first call reads at age 1, the
+    // freshest committed sample.
+    float age = -1.0f;
+    // Plain elapsed-sample counter since the current sweep started,
+    // incremented by exactly one every call -- it times the wrap crossfade
+    // (the sweep covers one window of history, then wraps).
     float elapsed = 0.0f;
     // Wrap-declick crossfade state ("not optional garnish... what makes
-    // the control shippable"). `fading` is true only while a freshly-armed sweep
-    // (fadePos) is being blended in against the outgoing one (pos); both
-    // `pos` and `fadePos` advance every call while fading -- same
-    // unconditional-advance rule as `pos`/`elapsed` above.
-    float fadePos = 0.0f;
+    // the control shippable"). `fading` is true only while a freshly-armed
+    // sweep (fadeAge) is being blended in against the outgoing one (age);
+    // both ages advance every call while fading -- same unconditional-advance
+    // rule as `age`/`elapsed` above.
+    float fadeAge = 0.0f;
     float fadeGain = 0.0f;
     bool fading = false;
 
     void Reset()
     {
-        pos = 0.0f;
+        age = -1.0f;
         elapsed = 0.0f;
-        fadePos = 0.0f;
+        fadeAge = 0.0f;
         fadeGain = 0.0f;
         fading = false;
     }
 
     bool StateFinite() const
     {
-        return std::isfinite(pos) && std::isfinite(elapsed) && std::isfinite(fadePos) && std::isfinite(fadeGain);
+        return std::isfinite(age) && std::isfinite(elapsed) && std::isfinite(fadeAge) && std::isfinite(fadeGain);
     }
 
     // Liveness signal for this struct's own direct use by tests (see this
@@ -418,13 +404,25 @@ struct StereoDelay
     static constexpr float kMaxDelaySeconds = 2.0f;
     static constexpr size_t kMaxDelaySamples = 384000;
 
-    // The line length SetSampleRate allocates for a given rate, in samples.
-    // Tests that need to know where the line ends derive it from here rather
-    // than recomputing the formula beside it.
+    // The longest delay a forward read may ask for at a given rate, in
+    // samples. Tests that need to know how far back a forward read reaches
+    // derive it from here rather than recomputing the formula beside it.
     static size_t CapacityForSampleRate(float rate)
     {
         const size_t samples = std::min(kMaxDelaySamples, static_cast<size_t>(std::ceil(kMaxDelaySeconds * rate)));
         return samples < 4 ? size_t{4} : samples;
+    }
+
+    // The line length SetSampleRate allocates for a given rate, in samples:
+    // twice the forward reach, plus a few samples. A reverse sweep one
+    // delay time long reads audio up to two delay times old (ApplyReverse),
+    // so the line holds two of the longest delay; the extra samples cover
+    // the sweep's last few reads past that (kReverseOvershootSamples) and
+    // the interpolating read's own edge (kReverseEdgeSamples).
+    static size_t LineLengthForSampleRate(float rate)
+    {
+        return 2 * CapacityForSampleRate(rate) +
+               static_cast<size_t>(kReverseOvershootSamples + kReverseEdgeSamples);
     }
 
     // Per-channel wet-output limiters (see this file's header comment,
@@ -501,13 +499,15 @@ struct StereoDelay
     // inside the unit circle by construction, not by an unenforced comment.
     static constexpr float kDiffusionCoeffScale = 0.7f;
 
-    // (Delay slot 7, "Reverse blend"):
-    // per-channel backward read pointer applied to the forward taps dL/dR
-    // (see Process() below, applied immediately after the forward reads
-    // and BEFORE the feedback cross-mix/write -- a deliberate placement
-    // choice, see that call site's own comment).
-    DelayReverser reverserL;
-    DelayReverser reverserR;
+    // (Delay slot 7, "Reverse blend"): ONE backward sweep serves both
+    // channels, timed from the left (base) delay time; the right channel
+    // reads the same sweep older by its width offset (ApplyReverse below).
+    // Two sweeps, one per channel, drifted apart whenever Stereo width gave
+    // the right channel a longer time, and stayed apart after width returned
+    // to 0 -- the same reason DelayShifter serves both channels with one set
+    // of heads. Applied to the forward taps dL/dR immediately after the
+    // forward reads and BEFORE the feedback write (see that call site).
+    DelayReverser reverser;
 
     // (Delay slots 6 and 11, "Shift" / "Harmony"): applied to the taps after
     // Reverse blend and before the feedback write, so each repeat is raised
@@ -523,6 +523,18 @@ struct StereoDelay
     // reachable delay time (baseSeconds floors at 0.001s, i.e. 48 samples
     // at 48kHz -- shorter than one un-clamped 5ms fade).
     static constexpr float kReverseWrapCrossfadeSeconds = 0.005f;
+
+    // How many samples short of the line's full length a reverse read may
+    // reach: the interpolating read touches the sample one newer than its
+    // floor, and the slot at writePos still holds the oldest sample until
+    // this call's write replaces it.
+    static constexpr float kReverseEdgeSamples = 8.0f;
+
+    // How far past twice the sweep's window a reverse read's age can get at
+    // steady settings: the crossfade into the next sweep starts on a whole
+    // sample and keeps the outgoing sweep running until its gain, stepped
+    // in floating point, reaches one.
+    static constexpr float kReverseOvershootSamples = 8.0f;
 
     // The feedback the Freeze transport LATCH applies, overriding the
     // Freeze encoder's own unity ceiling so the latch reaches a state the
@@ -629,8 +641,7 @@ struct StereoDelay
         // header comment states -- the reverse pointer's position, elapsed
         // counter and wrap-crossfade state are new recursive state sitting
         // on the wet tap this clear is meant to silence.
-        reverserL.Reset();
-        reverserR.Reset();
+        reverser.Reset();
         // Same rule -- the shifter's buffers hold audio from inside the loop.
         shifter.Reset();
     }
@@ -674,7 +685,7 @@ struct StereoDelay
         // Same "aggregate finiteness" rule the diffuser check just
         // above already follows -- the reverse pointer's own position/
         // elapsed/crossfade state must be visible here too.
-        if (!reverserL.StateFinite() || !reverserR.StateFinite())
+        if (!reverser.StateFinite())
         {
             return false;
         }
@@ -714,13 +725,13 @@ struct StereoDelay
         magnitude = std::max(magnitude, std::max(diffuserL.StateMagnitude(), diffuserR.StateMagnitude()));
         // The shifter's buffers hold audio at the line's own scale too.
         magnitude = std::max(magnitude, shifter.StateMagnitude());
-        // reverserL/R's own StateMagnitude() is DELIBERATELY NOT
+        // reverser's own StateMagnitude() is DELIBERATELY NOT
         // folded in here, unlike the diffuser just above -- the diffuser's
         // StateMagnitude() scans retained AUDIO SAMPLES (same scale as
         // lineL/lineR, so std::max-ing them together is meaningful), while
-        // DelayReverser::StateMagnitude() reports an elapsed BUFFER-POSITION
-        // counter that grows into the hundreds or thousands of samples
-        // during ordinary play and only resets at ClearBuffers() -- folding
+        // DelayReverser::StateMagnitude() reports its `elapsed` sample
+        // counter, which counts up to the sweep's length -- hundreds of
+        // thousands of samples at long Delay times -- folding
         // it into a std::max() with actual sample magnitudes would make
         // this function report a large "magnitude" from a properly-silent
         // unit any time Reverse Blend had run since the last clear, which
@@ -748,8 +759,9 @@ struct StereoDelay
     {
         sampleRate = hz;
         capacity = CapacityForSampleRate(sampleRate);
-        lineL.Resize(capacity);
-        lineR.Resize(capacity);
+        lineLength = LineLengthForSampleRate(sampleRate);
+        lineL.Resize(lineLength);
+        lineR.Resize(lineLength);
         writePos = 0;
         // The wet limiters' attack/release coefficients are sample-
         // rate-dependent (dsp::OutputLimiter::Configure), so they are
@@ -776,14 +788,11 @@ struct StereoDelay
         // DelayReverser carries no sample-rate-dependent
         // configuration of its own (its window length is derived fresh
         // from timeL/timeR every Process() call, the same way the forward
-        // tap's own delay time already is) -- but `writePos` is reset to 0
-        // immediately above, and reverserL/R's `pos`/`elapsed` are only
-        // ever meaningful relative to the CURRENT writePos, so they must
-        // be reset here too or the first read after a rate change would
-        // measure position against a writePos that no longer matches what
-        // they were last anchored to.
-        reverserL.Reset();
-        reverserR.Reset();
+        // tap's own delay time already is) -- but the lines were just
+        // resized and `writePos` reset to 0, so the reverser's ages and sweep
+        // timing describe audio that is no longer there; they restart here
+        // with the lines.
+        reverser.Reset();
     }
 
     // ExpMapCompute range [0.25, 4.0] -- the SAME idiom already
@@ -865,24 +874,24 @@ struct StereoDelay
         // order. The base term is bounded first, at its own computation site,
         // so the width bound after it works against a non-negative remainder
         // by construction. Reading exactly capacitySeconds is correct and
-        // needs no headroom: the write for the current sample happens after
-        // the read within this same call, so the sample from exactly one
-        // full lap ago is still present when the read for that lap runs.
+        // needs no headroom: the line is twice that long and more
+        // (LineLengthForSampleRate), so that sample is still held.
         const float baseSeconds = std::min(baseSecondsRaw, capacitySeconds);
         // 0.35f scaled by widthBalance (SetWidthBalance, an identity map on
         // the [0,1] knob and never exceeding 1.0f) sets how much of
         // baseSeconds this term asks for; the min() below is what actually
-        // keeps it in bounds, against whatever of the line's capacity the
-        // base term above has not already spent.
+        // keeps it in bounds, against whatever of `capacity` the base term
+        // above has not already spent.
         const float widthSpreadRaw = p.dwid * baseSeconds * 0.35f * widthBalance;
         const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds);
         const float widthSpread = std::min(widthSpreadRaw, maxSpreadSeconds);
         float timeL = std::max(0.001f, baseSeconds);
         float timeR = std::max(0.001f, baseSeconds + widthSpread);
-        // ReadAt wraps an over-capacity request modulo the line and returns
-        // a short, wrong lag rather than failing, so the two bounds above
-        // are the only thing keeping these two reads inside what the line
-        // holds. The parity suite samples the reachable knob grid; this
+        // ReadAt wraps a request longer than the line modulo the line and
+        // returns a short, wrong lag rather than failing. The two bounds
+        // above keep these reads within `capacity`, and ApplyReverse's
+        // sizing of the line relies on that: its oldest steady read is
+        // timeL + timeR in samples. The parity suite samples the reachable knob grid; this
         // holds for every caller and every knob combination. It proves the
         // read stays in range, not that the bounds compute the right value.
         // Compiled only where FROGGERS_DSP_CHECKS is defined -- app/Makefile
@@ -899,7 +908,7 @@ struct StereoDelay
         float dR = ReadAt(timeR, lineR);
 
         // (Reverse Blend, Delay slot 7): a second, backward-
-        // travelling read pointer per channel (reverserL/reverserR,
+        // travelling read, one sweep shared by both channels (`reverser`,
         // ApplyReverse below), blended against the forward tap read just
         // above. Placement is deliberate -- immediately after the forward
         // reads and BEFORE the feedback cross-mix/write below, so both the
@@ -919,10 +928,9 @@ struct StereoDelay
         // below, not by relying on `dL*(1-0)+reverse*0` to happen to be
         // exact -- "guaranteed rather than argued," the same rule
         // Diffusion's own call site states for the identical reason.
-        const float reverseTapL = ApplyReverse(reverserL, timeL, lineL);
-        const float reverseTapR = ApplyReverse(reverserR, timeR, lineR);
-        const float revBlendedL = dL * (1.0f - p.drev) + reverseTapL * p.drev;
-        const float revBlendedR = dR * (1.0f - p.drev) + reverseTapR * p.drev;
+        const StereoSample reverseTap = ApplyReverse(timeL, timeR);
+        const float revBlendedL = dL * (1.0f - p.drev) + reverseTap.l * p.drev;
+        const float revBlendedR = dR * (1.0f - p.drev) + reverseTap.r * p.drev;
         dL = (p.drev == 0.0f) ? dL : revBlendedL;
         dR = (p.drev == 0.0f) ? dR : revBlendedR;
 
@@ -1170,19 +1178,19 @@ private:
         const float floorPos = std::floor(readPos);
         const float frac = readPos - floorPos;
 
-        const long long capacityI = static_cast<long long>(capacity);
-        long long idx0I = static_cast<long long>(floorPos) % capacityI;
+        const long long lineLengthI = static_cast<long long>(lineLength);
+        long long idx0I = static_cast<long long>(floorPos) % lineLengthI;
         if (idx0I < 0)
         {
-            idx0I += capacityI;
+            idx0I += lineLengthI;
         }
         const size_t idx0 = WrapIndex(static_cast<size_t>(idx0I));
         const size_t idx1 = WrapIndex(idx0 + 1);
         // Process()'s two compares above bound timeL/timeR in seconds
         // against capacitySeconds; these bound the indices actually
         // computed against the vector actually indexed, so a WrapIndex
-        // that admits `capacity` or a line allocated shorter than
-        // `capacity` fires here rather than reading past the end.
+        // that admits `lineLength` or a line allocated shorter than
+        // `lineLength` fires here rather than reading past the end.
 #if defined(FROGGERS_DSP_CHECKS)
         assert(idx0 < line.size());
         assert(idx1 < line.size());
@@ -1202,9 +1210,9 @@ private:
     // f236915^:sim/StereoDelay.hpp:131-138 (wrapIndex).
     size_t WrapIndex(size_t idx) const
     {
-        while (idx >= capacity)
+        while (idx >= lineLength)
         {
-            idx -= capacity;
+            idx -= lineLength;
         }
         return idx;
     }
@@ -1213,7 +1221,7 @@ private:
     void AdvanceWrite()
     {
         writePos++;
-        if (writePos >= capacity)
+        if (writePos >= lineLength)
         {
             writePos = 0;
         }
@@ -1232,55 +1240,55 @@ private:
         return dry * (1.0f - ddif) + diffused * ddif;
     }
 
-    // Advances one channel's backward read pointer by exactly one
-    // sample and returns its (possibly wrap-crossfaded) output. Called for
+    // Advances the shared backward sweep by exactly one sample and returns
+    // both channels' (possibly wrap-crossfaded) reverse reads. Called for
     // EVERY sample, including drev==0, so the pointer and its crossfade
     // never go stale -- see Process()'s own call site for why skipping the
-    // call at zero was the same defect already fixed for Diffusion, guarded here the same
-    // way. `timeSeconds` is the SAME per-channel forward delay time
-    // (timeL/timeR) Process() already computed for the forward tap just
-    // above -- the reverse window is "one delay-time long", not an
-    // independently-configured length.
+    // call at zero was the same defect already fixed for Diffusion, guarded
+    // here the same way.
     //
-    // Reuses ReadAt/WrapIndex for the actual interpolated read (avoiding a
-    // duplicate implementation of that math) by
-    // expressing the backward pointer's absolute buffer position as a
-    // `seconds`-behind-the-CURRENT-writePos value, recomputed fresh every
-    // call: `seconds = (writePos - rev.pos) / sampleRate`. Substituting
-    // into ReadAt's own `readPos = writePos - seconds*sampleRate` cancels
-    // the current `writePos` out exactly -- `readPos == rev.pos` (mod
-    // capacity) always, regardless of what writePos currently is,
-    // INCLUDING across writePos's own circular wraparound (WrapIndex's
-    // modulo absorbs any multiple of `capacity` in the intermediate
-    // `seconds` value the same way it already does for any other read).
-    // `rev.pos` itself is the only piece of state that free-runs,
-    // decremented by exactly one sample every call -- that decrement, not
-    // the seconds/writePos arithmetic around it, is what makes this read
-    // travel backward through history instead of tracking writePos the way
-    // the forward tap's roughly-constant-seconds ReadAt call does.
-    float ApplyReverse(DelayReverser& rev, float timeSeconds, const DynamicWatchedBuffer& line)
+    // The pointer moves back one sample per call while writePos moves
+    // forward one, so a read's age grows by TWO samples per call: a sweep
+    // of `window` calls, the base delay time, reaches 2 * window samples of
+    // age plus at most kReverseOvershootSamples, and the right channel reads
+    // `spread` older still. Process() keeps timeL and timeR within
+    // `capacity`, so 2 * window + spread = timeL + timeR in samples is at
+    // most twice `capacity`, and the line is that long plus the overshoot
+    // and the edge (LineLengthForSampleRate): at steady settings every read
+    // stays inside it (openspec/specs/froggers-sheaf-parameter-model/spec.md,
+    // "Reverse blend reads only audio the line still holds, with left and
+    // right together"). A quick change of time or width mid-sweep can still
+    // carry a read further, and ReverseReadAt then holds it at `oldestAge`
+    // instead of wrapping to audio a whole line newer.
+    //
+    StereoSample ApplyReverse(float timeSecondsL, float timeSecondsR)
     {
-        const float delaySamplesWindow = timeSeconds * sampleRate;
-        const float fadeSamples = std::min(kReverseWrapCrossfadeSeconds * sampleRate, delaySamplesWindow * 0.5f);
-        const float writePosF = static_cast<float>(writePos);
+        DelayReverser& rev = reverser;
+        const float spread = (timeSecondsR - timeSecondsL) * sampleRate;
+        const float oldestAge = static_cast<float>(lineLength) - kReverseEdgeSamples;
+        const float window = std::max(2.0f, timeSecondsL * sampleRate);
+        const float fadeSamples = std::min(kReverseWrapCrossfadeSeconds * sampleRate, window * 0.5f);
 
-        // Unconditional advance -- both the primary pointer and the plain elapsed-time
-        // counter that times the wrap crossfade move every call,
+        // Unconditional advance -- both the primary pointer and the plain
+        // elapsed-time counter that times the wrap crossfade move every call,
         // regardless of drev.
-        rev.pos -= 1.0f;
+        rev.age += 2.0f;
         rev.elapsed += 1.0f;
 
-        float out = ReadAt((writePosF - rev.pos) / sampleRate, line);
+        float outL = ReverseReadAt(rev.age, oldestAge, lineL);
+        float outR = ReverseReadAt(rev.age + spread, oldestAge, lineR);
 
         if (rev.fading)
         {
             // Second pointer, armed below, sweeping its own fresh lap in
             // parallel with the outgoing one -- also advanced
-            // unconditionally while armed, same rule as `pos` above.
-            rev.fadePos -= 1.0f;
-            const float incoming = ReadAt((writePosF - rev.fadePos) / sampleRate, line);
+            // unconditionally while armed, same rule as `age` above.
+            rev.fadeAge += 2.0f;
+            const float incomingL = ReverseReadAt(rev.fadeAge, oldestAge, lineL);
+            const float incomingR = ReverseReadAt(rev.fadeAge + spread, oldestAge, lineR);
             rev.fadeGain = std::min(1.0f, rev.fadeGain + 1.0f / fadeSamples);
-            out = out * (1.0f - rev.fadeGain) + incoming * rev.fadeGain;
+            outL = outL * (1.0f - rev.fadeGain) + incomingL * rev.fadeGain;
+            outR = outR * (1.0f - rev.fadeGain) + incomingR * rev.fadeGain;
 
             if (rev.fadeGain >= 1.0f)
             {
@@ -1289,32 +1297,40 @@ private:
                 // incoming lap has already been running), not 0, so the
                 // NEXT wrap's own timing is measured correctly rather than
                 // restarting the count from scratch.
-                rev.pos = rev.fadePos;
+                rev.age = rev.fadeAge;
                 rev.elapsed = fadeSamples;
                 rev.fading = false;
                 rev.fadeGain = 0.0f;
             }
         }
-        else if (rev.elapsed >= delaySamplesWindow - fadeSamples)
+        else if (rev.elapsed >= window - fadeSamples)
         {
-            // Enter the wrap crossfade (the sweep covers one
-            // delay-time of history, then wraps, and the wrap must be
-            // declicked): arm a second pointer starting a fresh lap at
-            // "now" -- one sample behind the write head, the freshest
+            // Enter the wrap crossfade: arm a second pointer starting a fresh
+            // lap at "now" -- one sample behind the write head, the freshest
             // already-committed sample (writePos itself still holds THIS
             // call's about-to-be-overwritten slot until WriteSample runs
-            // later in Process(), so age 0 would read stale,
-            // capacity-samples-old content instead of the newest one).
+            // later in Process()). It is first read on the next call, two
+            // samples older again.
             rev.fading = true;
-            rev.fadePos = writePosF - 1.0f;
+            rev.fadeAge = 1.0f;
             rev.fadeGain = 0.0f;
         }
 
-        return out;
+        return {outL, outR};
+    }
+
+    // A reverse read `ageSamples` behind the write head, never older than
+    // `oldestAge` (ApplyReverse's comment says when that limit is reached).
+    float ReverseReadAt(float ageSamples, float oldestAge, const DynamicWatchedBuffer& line) const
+    {
+        return ReadAt(std::min(ageSamples, oldestAge) / sampleRate, line);
     }
 
     float sampleRate = 44100.0f;
+    // The forward reach (CapacityForSampleRate) and the allocated length of
+    // each line (LineLengthForSampleRate), in samples.
     size_t capacity = 0;
+    size_t lineLength = 0;
     size_t writePos = 0;
     DynamicWatchedBuffer lineL;
     DynamicWatchedBuffer lineR;

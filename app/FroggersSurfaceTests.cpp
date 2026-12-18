@@ -3045,10 +3045,10 @@ TEST_CASE(freeze_draw_commands_genuinely_invert_plate_and_glyph_colours) {
 // isolates a distinct transformation stage, prevents repeating the same
 // per-block sampling loop). Deliberately NOT dsp::StereoDelay::StateMagnitude()
 // (used elsewhere in this file): that scans the WHOLE lineL/lineR buffers
-// (96000 samples at 48kHz -- StereoDelay::kMaxDelaySamples, dsp/Delay.hpp),
+// (192016 samples at 48kHz -- StereoDelay::LineLengthForSampleRate, dsp/Delay.hpp),
 // but at dtim==0 the ACTIVE round trip only touches the ~48 samples right
 // behind the write head each cycle, so a measurement window far shorter
-// than the full 96000-sample capacity leaves the rest of the buffer
+// than the full 192016-sample line leaves the rest of the buffer
 // (including loud content from priming, long before divergence) unrevisited
 // and StateMagnitude() keeps reporting that stale max regardless of what
 // the active loop is currently doing -- confirmed empirically: an earlier

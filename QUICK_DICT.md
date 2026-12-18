@@ -79,7 +79,7 @@ mean of the three VCO pitch controls in semitones, relative to middle C (261.6 H
 - **Stereo width** (slot 4) — Offsets the right tap's read time behind the left; the offset is the whole of the widening. Near the top of Delay time the spread is reduced automatically so the read stays inside the line.
 - **Freeze** (slot 5) — Crossfades the feedback loop from the ordinary Feedback level toward full, lossless recirculation; at 0 the loop runs at the Feedback level.
 - **Shift** (slot 6) — How much of each repeat is raised in pitch by Harmony's ratio; with Feedback up, repeats climb. 0 = off (default). No effect at full Freeze.
-- **Reverse blend** (`Reverse`, slot 7) — Blends in a backward-travelling read of the delay line against the forward tap; 0 = off, 1 = fully reversed, so repeats alternate reversed and forward.
+- **Reverse blend** (`Reverse`, slot 7) — Blends in a backward-travelling read of the delay line against the forward tap, in chunks one delay time long; 0 = off, 1 = fully reversed, so repeats alternate reversed and forward.
 - **Diffusion** (slot 8) — Smears each repeat through a short allpass cascade, after the feedback write; exact bypass at 0. Same cascade as Reverb's Density (slot 7), applied to the repeats instead of the tank's own feed.
 - **Feedback drive** (`FB drive`, slot 9) — Gain into the feedback saturator, 0.25×–4×, unity at default. Above default the gain stops rising where Feedback × gain would pass 0.98; any travel left past that point bends the saturator toward a hard clip (at most halfway). With Freeze at 0, repeats always die away.
 - **Feedback tone** (`FB tone`, slot 10) — Low-pass inside the feedback loop, ~800 Hz to bypass; bypass at default.

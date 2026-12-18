@@ -16,9 +16,9 @@ with reason "stayed green", not as a passing build.
 Two breaks compile at a time -- this machine's cap -- and the printed lines
 are always in the table's order below, not the order breaks finish in.
 
-`base-bound-removed` is caught where the line is shorter than the longest
-Delay time: at 384 kHz it holds one second, not two, and the suite's random
-walk through the shifter runs there.
+`base-bound-removed` is caught where the forward reach is shorter than the
+longest Delay time: at 384 kHz it is one second, not two, and the suite's
+random walk through the shifter runs there.
 
 `capacity-headroom-shortens-reads` keeps every read inside capacity and
 shortens reads near it by 10 ms, so it passes the compile-gated compares and
@@ -137,7 +137,7 @@ DELAY_HEADER_RELPATH = os.path.join("dsp", "Delay.hpp")
 #       raise SystemExit('no close found')
 #   texts = [
 #       brace('DelayWetPair Process(float bumpIn, const DelayParams& p)'),
-#       anchor('float ReadAt(float seconds, const std::vector<float>& line) const',
+#       anchor('float ReadAt(float seconds, const DynamicWatchedBuffer& line) const',
 #              'return line[idx0] * (1.0f - frac) + line[idx1] * frac;'),
 #       brace('void SetSampleRate('),
 #       anchor('void SetWidthBalance(float knob01)', 'void SetWidthBalance(float knob01)'),
@@ -152,21 +152,21 @@ PINNED_REGIONS = [
         "brace",
         "DelayWetPair Process(float bumpIn, const DelayParams& p)",
         None,
-        "7d852e762e29311909951c560be786e67d996235f9f88aed909b8f9feeeeedf0",
+        "1c50e808ee72bd366677952ffcfaeee6c9befca683bb38e040be7b778151b74c",
     ),
     (
         "read-at-function",
         "anchor",
         "float ReadAt(float seconds, const DynamicWatchedBuffer& line) const",
         "return line[idx0] * (1.0f - frac) + line[idx1] * frac;",
-        "544c8b0fe3ff2ba587207053fbc061f185d7d05c647ecfe2842910be35f8cdb6",
+        "1598706a3c48d0a0a07dd345d261429f71e8dc4f3c17cda4be59f84beb4919e9",
     ),
     (
         "set-sample-rate",
         "brace",
         "void SetSampleRate(",
         None,
-        "d53bb5bdbc0e031d26e36648a49be8e36d05e943242a033dae38ae8c0fee165d",
+        "d0eeeea96e2da8e5ba6f68b6b0ee4a97dba1fd36a43b7d3fde5973507224cd24",
     ),
     (
         "set-width-balance",
@@ -279,14 +279,14 @@ BREAKS = [
         "const float widthSpread = widthSpreadRaw;",
     ),
     (
-        "wrap-admits-capacity",
-        "while (idx >= capacity)",
-        "while (idx > capacity)",
+        "wrap-admits-line-length",
+        "while (idx >= lineLength)",
+        "while (idx > lineLength)",
     ),
     (
         "lines-allocated-short",
-        "lineL.Resize(capacity);",
-        "lineL.Resize(capacity - 64);",
+        "lineL.Resize(lineLength);",
+        "lineL.Resize(lineLength - 64);",
     ),
     (
         "off-grid-width-balance-headroom",

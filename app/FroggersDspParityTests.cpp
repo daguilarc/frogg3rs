@@ -5405,15 +5405,15 @@ TEST_CASE(delay_wet_output_stays_at_or_below_limiter_ceiling_at_max_feedback) {
 // Fix 1a, there is no correct frozen reference to port instead here -- the
 // frozen source has the identical UB -- so this is a fix, not a
 // reproduction. dtim=1.0 maps (ExpMapCompute(0.001, 2.0, 1.0) == 2.0s) to
-// exactly `kMaxDelaySeconds`, i.e. a full buffer length of delay at this
+// exactly `kMaxDelaySeconds`, the longest forward delay at this
 // sample rate, so every one of the samples below reads the still-zero
 // (never-yet-written) region: the intended "correct silence during
 // warm-up" behavior, now reached through defined floor/mod arithmetic
 // instead of an incidental target-specific truncation.
 TEST_CASE(stereo_delay_read_before_buffer_has_filled_is_defined_and_silent) {
-    const float sr = 48000.0f;  // capacity == 96000 == 2.0s * sr (kMaxDelaySeconds)
+    const float sr = 48000.0f;  // capacity == 96000 == 2.0s * sr (kMaxDelaySeconds); the line is longer
     dsp::DelayParams p;
-    p.dtim = 1.0f;  // -> baseSeconds == kMaxDelaySeconds == 2.0s == full capacity in samples
+    p.dtim = 1.0f;  // -> baseSeconds == kMaxDelaySeconds == 2.0s == capacity in samples
     p.dsnd = 1.0f;
     p.dfbk = 0.0f;
     p.dwid = 0.0f;
@@ -5432,7 +5432,7 @@ TEST_CASE(stereo_delay_read_before_buffer_has_filled_is_defined_and_silent) {
         REQUIRE_TRUE(std::isfinite(wetA.l));
         REQUIRE_TRUE(std::isfinite(wetA.r));
         // Still reading the never-yet-written (zero-filled) region this
-        // early: the read position is a full buffer length behind writePos.
+        // early: the read position is the longest forward delay behind writePos.
         REQUIRE_NEAR(wetA.l, 0.0f, 1e-6);
         REQUIRE_NEAR(wetA.r, 0.0f, 1e-6);
         // Determinism across two independently-constructed, identically-driven
@@ -6983,9 +6983,9 @@ TEST_CASE(stereo_delay_reverse_blend_at_default_zero_is_bit_identical_to_no_reve
     //
     // Proven the same way the equivalent Diffusion test above proves it:
     // one instance's reverse-tap state is poked directly to a
-    // dirty, non-quiescent value (reverserL/reverserR are public members,
-    // same per-channel-instance idiom the diffuser already established)
-    // with NO Process() calls in between -- so neither instance's
+    // dirty, non-quiescent value (`reverser` is a public member, the
+    // shared sweep both channels read) with NO Process() calls in
+    // between -- so neither instance's
     // lineL/lineR/shifter/wetLimiter envelope differs AT ALL going in; the
     // reverse tap's own state is the ONLY difference between the two
     // instances. Both then process identical input, built through the real
@@ -6999,16 +6999,11 @@ TEST_CASE(stereo_delay_reverse_blend_at_default_zero_is_bit_identical_to_no_reve
     dsp::StereoDelay delayClean;
     delayClean.SetSampleRate(sr);
 
-    delayDirty.reverserL.pos = -12345.5f;
-    delayDirty.reverserL.elapsed = 789.0f;
-    delayDirty.reverserL.fadePos = -54.25f;
-    delayDirty.reverserL.fadeGain = 0.37f;
-    delayDirty.reverserL.fading = true;
-    delayDirty.reverserR.pos = -999.75f;
-    delayDirty.reverserR.elapsed = 42.0f;
-    delayDirty.reverserR.fadePos = -1.5f;
-    delayDirty.reverserR.fadeGain = 0.81f;
-    delayDirty.reverserR.fading = true;
+    delayDirty.reverser.age = 12345.5f;
+    delayDirty.reverser.elapsed = 789.0f;
+    delayDirty.reverser.fadeAge = 54.25f;
+    delayDirty.reverser.fadeGain = 0.37f;
+    delayDirty.reverser.fading = true;
 
     const dsp::DelayParams p = dsp::MapRowsToDelayParams(
         /*time=*/0.35f, /*send=*/0.9f, /*feedback=*/0.4f, /*width=*/0.25f,
@@ -7261,17 +7256,16 @@ TEST_CASE(stereo_delay_reverse_state_tracks_the_signal_while_drev_is_zero) {
         maxAbsWet = std::max(maxAbsWet, std::max(std::fabs(wet.l), std::fabs(wet.r)));
     }
 
-    const float stateL = delay.reverserL.StateMagnitude();
-    const float stateR = delay.reverserR.StateMagnitude();
+    const float state = delay.reverser.StateMagnitude();
 
     // Positive control: "the state is non-zero" means nothing
     // unless a signal actually reached the unit. Report the driving
     // quantity's own range beside the result.
-    std::cout << "  [reverse state tracking] drev==0 state tracking: wet max|signal|=" << maxAbsWet << "  reverser elapsed L=" << stateL
-              << " R=" << stateR << "\n";
-    REQUIRE_TRUE(maxAbsWet > 0.05f);   // the delay was audibly live for the whole run...
-    REQUIRE_TRUE(stateL > 1.0e-4f);    // ...so a tracking reverse pointer has moved, and a
-    REQUIRE_TRUE(stateR > 1.0e-4f);    // frozen one would hold exactly Reset()'s 0.0f.
+    std::cout << "  [reverse state tracking] drev==0 state tracking: wet max|signal|=" << maxAbsWet << "  reverser elapsed="
+              << state << "\n";
+    REQUIRE_TRUE(maxAbsWet > 0.05f);  // the delay was audibly live for the whole run...
+    REQUIRE_TRUE(state > 1.0e-4f);    // ...so a tracking reverse pointer has moved, and a
+                                      // frozen one would hold exactly Reset()'s 0.0f.
 }
 
 TEST_CASE(stereo_delay_reverse_blend_does_not_raise_wet_output_beyond_limiter_ceiling) {
@@ -7379,6 +7373,236 @@ std::vector<float> MeasureFreezeRoundTripPeaks(dsp::StereoDelay& delay, const ds
         }
     }
     return peaks;
+}
+
+// openspec/specs/froggers-sheaf-parameter-model/spec.md, "Reverse blend reads only audio the line
+// still holds, with left and right together". The backward read travels away from the write head
+// at two samples per sample, so over one sweep it reaches twice the sweep's length.
+// In the tests below, `line` is the allocated length (StereoDelay::LineLengthForSampleRate); a
+// read that wraps jumps by all of it.
+namespace reverse_read {
+
+float KnobForSeconds(float seconds) { return std::log(seconds / 0.001f) / std::log(2.0f / 0.001f); }
+
+}  // namespace reverse_read
+
+// The input is a slow ramp, so every value read out of the line says how old it is. At full
+// Reverse, Feedback 0, the wet tap's age moves by two samples per sample within a sweep and
+// changes faster only across a sweep's crossfade. A read that runs off the end of the line wraps
+// to audio a whole line newer, and its age jumps by the line's length.
+TEST_CASE(delay_reverse_read_never_runs_off_the_end_of_the_line) {
+    const float sr = 48000.0f;
+    const float line = static_cast<float>(dsp::StereoDelay::LineLengthForSampleRate(sr));
+    constexpr float kStep = 1.0e-6f;  // ramp increment; stays far under the wet limiter's threshold
+    for (const float seconds : {0.5f, 0.99f, 1.01f, 1.5f, 2.0f}) {
+        for (const float width : {0.0f, 1.0f}) {
+            dsp::StereoDelay delay;
+            delay.SetSampleRate(sr);
+            dsp::DelayParams p;
+            p.dtim = reverse_read::KnobForSeconds(seconds);
+            p.dsnd = 1.0f;
+            p.dfbk = 0.0f;
+            p.drev = 1.0f;
+            p.dwid = width;
+            const int total = static_cast<int>(9.0f * sr);
+            float previousAgeL = 0.0f, previousAgeR = 0.0f, largestJump = 0.0f;
+            for (int i = 0; i < total; ++i) {
+                const dsp::DelayWetPair wet = delay.Process(kStep * static_cast<float>(i), p);
+                const float ageL = static_cast<float>(i) - wet.l / kStep;
+                const float ageR = static_cast<float>(i) - wet.r / kStep;
+                if (i > static_cast<int>(4.5f * sr)) {  // past the line's first fill (4 s) and into a sweep
+                    largestJump = std::max({largestJump, std::fabs(ageL - previousAgeL), std::fabs(ageR - previousAgeR)});
+                }
+                previousAgeL = ageL;
+                previousAgeR = ageR;
+            }
+            std::cout << "  reverse, time " << seconds << " s, width " << width << ": largest one-sample change in the age read "
+                      << largestJump << " samples (line " << line << ")\n";
+            REQUIRE_TRUE(largestJump < line / 2.0f);
+        }
+    }
+}
+
+// The same ramp at full Reverse while Delay time and Stereo width wander, with a jump to a random
+// point of each knob's travel every half second. A jump of width moves the right channel's read by
+// its whole offset, up to about an eighth of the line, in one sample; a read that wraps moves by
+// nearly the whole line. First, the jump the random walk rarely lands on: late in a 2 s sweep, the
+// time halves and width goes to its top, so the sweep's last reads plus the right channel's new
+// offset would reach past the line.
+TEST_CASE(delay_reverse_read_stays_inside_the_line_while_time_and_width_move) {
+    const float sr = 48000.0f;
+    const float line = static_cast<float>(dsp::StereoDelay::LineLengthForSampleRate(sr));
+    constexpr float kStep = 1.0e-6f;
+    {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
+        dsp::DelayParams p;
+        p.dtim = reverse_read::KnobForSeconds(2.0f);
+        p.dsnd = 1.0f;
+        p.dfbk = 0.0f;
+        p.drev = 1.0f;
+        p.dwid = 0.0f;
+        bool jumped = false;
+        float previousAgeL = 0.0f, previousAgeR = 0.0f, largestJump = 0.0f;
+        for (int i = 0; i < static_cast<int>(9.0f * sr); ++i) {
+            const dsp::DelayWetPair wet = delay.Process(kStep * static_cast<float>(i), p);
+            const float ageL = static_cast<float>(i) - wet.l / kStep;
+            const float ageR = static_cast<float>(i) - wet.r / kStep;
+            if (i > static_cast<int>(4.5f * sr)) {  // past the line's first fill (4 s)
+                largestJump = std::max({largestJump, std::fabs(ageL - previousAgeL), std::fabs(ageR - previousAgeR)});
+                if (!jumped && ageL > 2.0f * 1.9f * sr) {  // 1.9 s into a 2 s sweep
+                    p.dtim = reverse_read::KnobForSeconds(1.0f);
+                    p.dwid = 1.0f;
+                    jumped = true;
+                }
+            }
+            previousAgeL = ageL;
+            previousAgeR = ageR;
+        }
+        std::cout << "  reverse, 2 s to 1 s with width up late in a sweep: largest one-sample change in the age read "
+                  << largestJump << " samples (line " << line << ")\n";
+        REQUIRE_TRUE(jumped);
+        REQUIRE_TRUE(largestJump < line / 2.0f);
+    }
+    for (unsigned seed = 1; seed <= 6; ++seed) {
+        std::mt19937 rng(seed);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        std::normal_distribution<float> drift(0.0f, 2.0e-4f);
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
+        dsp::DelayParams p;
+        p.dtim = 0.9f;
+        p.dsnd = 1.0f;
+        p.dfbk = 0.0f;
+        p.drev = 1.0f;
+        p.dwid = 0.5f;
+        const int total = static_cast<int>(12.0f * sr);
+        float previousAgeL = 0.0f, previousAgeR = 0.0f, largestJump = 0.0f;
+        for (int i = 0; i < total; ++i) {
+            if (i % static_cast<int>(0.5f * sr) == 0) {
+                p.dtim = 0.6f + 0.4f * unit(rng);  // about 0.1 s to 2 s
+                p.dwid = unit(rng);
+            }
+            p.dtim = std::min(1.0f, std::max(0.6f, p.dtim + drift(rng)));
+            p.dwid = std::min(1.0f, std::max(0.0f, p.dwid + drift(rng)));
+            const dsp::DelayWetPair wet = delay.Process(kStep * static_cast<float>(i), p);
+            const float ageL = static_cast<float>(i) - wet.l / kStep;
+            const float ageR = static_cast<float>(i) - wet.r / kStep;
+            if (i > static_cast<int>(4.5f * sr)) {  // past the line's first fill (4 s)
+                largestJump = std::max({largestJump, std::fabs(ageL - previousAgeL), std::fabs(ageR - previousAgeR)});
+            }
+            previousAgeL = ageL;
+            previousAgeR = ageR;
+        }
+        std::cout << "  reverse, moving time and width, seed " << seed << ": largest one-sample change in the age read "
+                  << largestJump << " samples (line " << line << ")\n";
+        REQUIRE_TRUE(largestJump < line / 2.0f);
+    }
+}
+
+// The same ramp, at steady settings: each reversed chunk is one delay time long, so a sweep's oldest
+// read is twice the delay time old, the longest time included and with width spending the rest of
+// the forward reach. The crossfade into the next sweep starts `fade` samples before the sweep ends
+// and blends the two reads, so the oldest age the ramp shows is twice the delay time less up to
+// two crossfades. The sweep's own last reads, which the crossfade makes nearly silent, run a few
+// samples past twice the delay time; read from the sweep's state, every read, the right channel's
+// offset included, stays short of where ReverseReadAt would have to hold it. The right channel reads
+// the same sweep, older by its width offset at every sample, crossfades included.
+TEST_CASE(delay_reverse_chunk_is_one_full_delay_time_up_to_the_longest) {
+    for (const float sr : {48000.0f, 192000.0f}) {
+        const float kStep = 1.0e-6f * 48000.0f / sr;  // keeps the ramp under 0.5, far below the wet limiter
+        const float fade = dsp::StereoDelay::kReverseWrapCrossfadeSeconds * sr;
+        for (const auto& [seconds, width] : {std::pair{1.0f, 0.0f}, std::pair{1.5f, 1.0f}, std::pair{2.0f, 0.0f}}) {
+            dsp::StereoDelay delay;
+            delay.SetSampleRate(sr);
+            dsp::DelayParams p;
+            p.dtim = reverse_read::KnobForSeconds(seconds);
+            p.dsnd = 1.0f;
+            p.dfbk = 0.0f;
+            p.drev = 1.0f;
+            p.dwid = width;
+            const int window = static_cast<int>(seconds * sr);
+            // Process() caps the right channel's time at the forward reach, 2 s.
+            const float spread = (std::min(2.0f, seconds * (1.0f + 0.35f * width)) - seconds) * sr;
+            const float limit = static_cast<float>(dsp::StereoDelay::LineLengthForSampleRate(sr)) -
+                                dsp::StereoDelay::kReverseEdgeSamples;
+            float oldest = 0.0f, oldestState = 0.0f, offsetError = 0.0f;
+            for (int i = 0; i < 5 * window; ++i) {
+                const dsp::DelayWetPair wet = delay.Process(kStep * static_cast<float>(i), p);
+                if (i > 2 * window) {  // the line holds two delay times of written audio from here on
+                    const float ageL = static_cast<float>(i) - wet.l / kStep;
+                    const float ageR = static_cast<float>(i) - wet.r / kStep;
+                    oldest = std::max(oldest, ageL);
+                    offsetError = std::max(offsetError, std::fabs(ageR - ageL - spread));
+                }
+                oldestState = std::max({oldestState, delay.reverser.age, delay.reverser.fading ? delay.reverser.fadeAge : 0.0f});
+            }
+            std::cout << "  reverse, " << sr << " Hz, time " << seconds << " s, width " << width
+                      << ": oldest age read " << oldest << " samples (twice the time " << 2.0f * seconds * sr
+                      << "); oldest in the sweep's state plus the right offset " << oldestState + spread << " of " << limit
+                      << "; right minus left age off the offset by at most " << offsetError << "\n";
+            REQUIRE_TRUE(oldest > 2.0f * seconds * sr - 4.0f * fade);
+            REQUIRE_TRUE(oldestState + spread <= limit);
+            REQUIRE_TRUE(offsetError < 2.0f);
+        }
+    }
+}
+
+// The sweep's state is an age measured against the current line, so clearing the line or changing
+// the rate (which reallocates it) must restart the sweep: a stale age from a longer line would read
+// past the new one's end until the sweep came round.
+TEST_CASE(delay_reverse_sweep_restarts_when_the_line_is_cleared_or_the_rate_changes) {
+    for (const bool changeRate : {false, true}) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(192000.0f);
+        dsp::DelayParams p;
+        p.dtim = reverse_read::KnobForSeconds(2.0f);
+        p.dsnd = 1.0f;
+        p.drev = 1.0f;
+        for (int i = 0; i < 96000; ++i) {
+            delay.Process(0.0f, p);
+        }
+        REQUIRE_TRUE(delay.reverser.elapsed > 1000.0f);  // the sweep has moved away from its start
+        if (changeRate) {
+            delay.SetSampleRate(48000.0f);
+        } else {
+            delay.ClearBuffers();
+        }
+        const dsp::DelayReverser fresh;
+        const dsp::DelayReverser& got = delay.reverser;
+        REQUIRE_TRUE(got.age == fresh.age && got.elapsed == fresh.elapsed && got.fadeAge == fresh.fadeAge &&
+                     got.fadeGain == fresh.fadeGain && got.fading == fresh.fading);
+    }
+}
+
+// Full Reverse, Feedback 0, a mono input: Stereo width raised for two seconds and returned to 0.
+// Both lines hold the same audio throughout, so once width is back at 0 the two channels must be
+// identical, as they were before width moved.
+TEST_CASE(delay_reverse_keeps_left_and_right_together_after_width_returns_to_zero) {
+    const float sr = 48000.0f;
+    for (const float seconds : {0.1f, 0.4f, 1.5f}) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
+        dsp::DelayParams p;
+        p.dtim = reverse_read::KnobForSeconds(seconds);
+        p.dsnd = 1.0f;
+        p.dfbk = 0.0f;
+        p.drev = 1.0f;
+        float largest = 0.0f, energy = 0.0f;
+        const int total = static_cast<int>(8.0f * sr);
+        for (int i = 0; i < total; ++i) {
+            p.dwid = (i > static_cast<int>(1.0f * sr) && i < static_cast<int>(3.0f * sr)) ? 0.6f : 0.0f;
+            const float x = 0.5f * std::sin(2.0f * 3.14159265f * 200.0f * static_cast<float>(i) / sr);
+            const dsp::DelayWetPair wet = delay.Process(x, p);
+            if (i > static_cast<int>(6.0f * sr)) {
+                largest = std::max(largest, std::fabs(wet.l - wet.r));
+                energy += wet.l * wet.l;
+            }
+        }
+        std::cout << "  reverse, time " << seconds << " s: largest |L - R| after width returns to 0: " << largest << "\n";
+        REQUIRE_TRUE(energy > 1.0f);  // the tap is sounding
+        REQUIRE_TRUE(largest == 0.0f);
+    }
 }
 
 TEST_CASE(stereo_delay_freeze_effective_values_are_bit_exact_at_default_across_full_sweep) {
@@ -9566,11 +9790,10 @@ static double MeasureReadAtLagFractional(dsp::StereoDelay& delay, const dsp::Del
 
 // dsp::StereoDelay::Process's own `widthSpread` term (Delay.hpp) is bounded
 // so that `baseSeconds + modSeconds + widthSpread` never asks ReadAt for
-// more than the delay line actually holds. Reachable from the shipping UI:
-// dtim and dwid both travel to 1.0, and at dtim=0.99, dwid=1.0 the raw
-// request is 120114 samples against a 96000-sample capacity -- without the
-// bound, ReadAt's unguarded `% capacity` wraps that to a ~24114-sample
-// (~0.5s) lag instead of the ~2.5s the knob asked for.
+// more than the forward reach, `capacity`, which the line's length is sized
+// from (StereoDelay::LineLengthForSampleRate). Reachable from the shipping
+// UI: dtim and dwid both travel to 1.0, and at dtim=0.99, dwid=1.0 the raw
+// request is 120114 samples against a 96000-sample capacity.
 TEST_CASE(stereo_delay_width_spread_never_reads_past_the_line_capacity) {
     dsp::StereoDelay delay;
     const float sr = 48000.0f;
@@ -9584,9 +9807,8 @@ TEST_CASE(stereo_delay_width_spread_never_reads_past_the_line_capacity) {
     p.dwid = 1.0f;
     p.dmix = 1.0f;
 
-    // Warm the line fully so writePos has wrapped past capacity and every
-    // read position resolves in the already-well-defined (non-negative)
-    // domain.
+    // Warm the line past capacity so every read position resolves in the
+    // already-well-defined (non-negative) domain.
     for (size_t i = 0; i < capacity + 8; ++i) {
         delay.Process(0.0f, p);
     }
@@ -9599,10 +9821,8 @@ TEST_CASE(stereo_delay_width_spread_never_reads_past_the_line_capacity) {
     // Liveness: the probe must actually have found a peak, or a silently
     // dead measurement would read as "in bounds" for the wrong reason.
     REQUIRE_TRUE(peakAbs > 0.01f);
-    // The fixed law never reads past what the line holds. Reading exactly
-    // capacity is correct -- the write happens after the read in the same
-    // Process() call, so the sample from exactly one full lap ago is still
-    // present -- so this bound is inclusive, not strict.
+    // The fixed law never reads past the forward reach. Reading exactly
+    // capacity is allowed, so this bound is inclusive, not strict.
     REQUIRE_TRUE(lagSamples <= static_cast<long long>(capacity));
     // And it is not a degenerate always-near-zero clamp either: the lag
     // still reflects most of the request, not a collapse to a short tap.
@@ -10020,8 +10240,8 @@ TEST_CASE(stereo_delay_width_spread_bound_holds_across_the_reachable_grid) {
                     std::max(0.001f, std::min(capacitySeconds, baseSeconds + dwid * baseSeconds * 0.35f * wb));
                 const float expectedLagSamples = timeR * sr;
 
-                // Silence for one lap first, so the previous point's impulse
-                // has left the line.
+                // Silence for longer than any forward read first, so the
+                // previous point's impulse has passed every read position.
                 for (size_t i = 0; i < capacity + 8; ++i) {
                     delay.Process(0.0f, p);
                 }
@@ -10499,7 +10719,7 @@ TEST_CASE(delay_clear_and_rate_change_return_the_shifter_to_its_initial_state) {
 // which sit outside the loop and hold the wet tap, are emptied.
 TEST_CASE(delay_loop_stays_bounded_at_full_drive_with_shift_raised) {
     const float sr = 48000.0f;
-    const int lap = static_cast<int>(dsp::StereoDelay::CapacityForSampleRate(sr));
+    const int lap = static_cast<int>(dsp::StereoDelay::LineLengthForSampleRate(sr));
     float largest = 0.0f;
     for (const float shift : {0.0f, 0.5f, 1.0f}) {
         for (const float harmony : {0.0f, 0.5f, 1.0f}) {

@@ -965,11 +965,16 @@ between you hear both, at a steady level. Raised repeats arrive up to 50 ms late
 an inharmonic grit, stronger in the web app and on Android than in the Mac app and plugin.
 
 **Reverse blend** (`Reverse`, slot 7) — blends in a second, backward-travelling read of the same delay
-line against the ordinary forward-reading tap, per channel. At 0 only the forward tap is heard;
-raising it mixes in increasing amounts of reversed playback. At maximum the first repeat is fully
-reversed, and because every pass reverses again, the repeats then alternate: reversed, forward,
-reversed. The backward read sweeps continuously across roughly one delay-time of buffered
-history and loops with a short crossfade to avoid an audible click at the wrap point.
+line against the ordinary forward-reading tap. At 0 only the forward tap is heard; raising it mixes in
+increasing amounts of reversed playback. At maximum the first repeat is fully reversed, and because
+every pass reverses again, the repeats then alternate: reversed, forward, reversed. The backward read
+works in chunks one delay time long, at every Delay time up to the 2 s maximum: each chunk is the most
+recent stretch of audio in the delay line, one delay time long, played backward, and the next chunk
+fades in over the last 5 ms of the one before (over its last half, for chunks under 10 ms), so the join
+does not click. Left and right start each chunk at the same moment; when Stereo width gives the right
+side a longer delay, its chunk is taken from audio that much older, so in the reversed playback a sound
+reaches the right side that much earlier than the left, the opposite of the forward repeats. With width
+at 0 both sides play the same audio, however width was set before.
 
 **Diffusion** (slot 8) — smears each repeat through a cascade of three short allpass sections applied
 once per repeat, after the feedback write and before the output limiter. At 0 this is an exact bypass;
