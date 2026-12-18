@@ -146,7 +146,7 @@ TEST_CASE(bank_layouts_have_nine_named_parameters_plus_fixed_crispy_and_crunchy)
             // Name() is bank-qualified ("<Bank> <label>") to satisfy
             // ParameterManager::RegisterParameter's global name-uniqueness
             // check (External/Sheaf/projects/synth/src/ParameterModulation.cpp) -- some page
-            // labels genuinely repeat across banks (e.g. "Stereo width" on
+            // labels genuinely repeat across banks (e.g. "Wet/dry" on
             // both Reverb and Delay). ShortName() stays the authentic,
             // possibly-repeated, page-local label.
             REQUIRE_TRUE(param->Name() == std::string(layout.name) + " " + layout.params[paramIx].name);

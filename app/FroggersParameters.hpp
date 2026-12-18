@@ -228,7 +228,9 @@ inline const std::array<FroggersBankLayout, kFroggersPageCount>& FroggersBankLay
         }}},
         {FroggersBankId::Delay, "Delay", synth::Color::Rgb(255, 105, 180), {{
             {"Wet/dry", "Wet"}, {"Send", "Send"}, {"Delay time", "DlyTm"},
-            {"Feedback", "Fb"}, {"Stereo width", "Width"}, {"Freeze", "Frze"},
+            // Default knob 0.5f -- Spread is bipolar and reads both channels
+            // at the Delay time at noon (DelayParams::dwid, dsp/Delay.hpp).
+            {"Feedback", "Fb"}, {"Spread", "Sprd", 0.5f}, {"Freeze", "Frze"},
             {"Shift", "Shft"}, {"Reverse blend", "Rev"}, {"Diffusion", "Diff"},
             // Default knob 0.5f -- FbDr's
             // ExpMapCompute(0.25,4,·) reproduces unity (1.0f) exactly at
@@ -237,10 +239,10 @@ inline const std::array<FroggersBankLayout, kFroggersPageCount>& FroggersBankLay
             {"Feedback drive", "FbDr", 0.5f},
             // Default knob 1.0f -- FbTn's alpha reaches an exact
             // bypass (1.0f) at knob 1.0f (same idiom as Drive's Tone
-            // above); WBal's identity map reproduces widthBalance == 1.0f,
-            // i.e. fixed 0.35f/0.5f literals, exactly at knob 1.0f.
+            // above). Ping-pong's default 0.0f crosses nothing and feeds
+            // both lines, an exact identity (StereoDelay::pong).
             {"Feedback tone", "FbTn", 1.0f}, {"Harmony", "Harm", 0.5f},
-            {"Width balance", "WBal", 1.0f},
+            {"Ping-pong", "PONG", 0.0f},
             // Default knob 0.0f -- SetCrush's own mapping gives
             // freq==1.01 (>= 1.0f) at knob 0.0f, SampleRateReducer's exact
             // bypass branch, i.e. no crushing.
@@ -428,15 +430,14 @@ public:
             // a stricter check than Bank::RegisterParameters's
             // own per-call-only duplicate check
             // (also in External/Sheaf/projects/synth/src/ParameterModulation.cpp). The per-page labels are page-LOCAL in the
-            // original product and genuinely repeat across pages ("Stereo
-            // width" is both a Reverb and a Delay row; "Wet/dry" is both a
-            // Reverb and a Delay row) -- confirmed by the independent
-            // re-derivation above, not an invented collision. A verbatim
-            // Parameter::Name() per spec.name would throw "duplicate
-            // parameter name" the second page registers "Stereo width" or
-            // "Wet/dry". Resolution: qualify the internal, global-namespace
-            // Name() with the bank name ("Reverb Stereo width" / "Delay
-            // Stereo width"), while leaving ShortName() -- the field the
+            // original product and genuinely repeat across pages ("Wet/dry"
+            // and "Send" are each both a Reverb and a Delay row) -- confirmed
+            // by the independent re-derivation above, not an invented
+            // collision. A verbatim Parameter::Name() per spec.name would
+            // throw "duplicate parameter name" the second page registers
+            // "Wet/dry" or "Send". Resolution: qualify the internal,
+            // global-namespace Name() with the bank name ("Reverb Wet/dry" /
+            // "Delay Wet/dry"), while leaving ShortName() -- the field the
             // encoder grid actually renders (`EncoderDrawStateFromParameter`,
             // External/Sheaf/projects/synth/include/synth/EncoderDraw.hpp) -- as the
             // authentic, page-local, possibly-repeated label the original

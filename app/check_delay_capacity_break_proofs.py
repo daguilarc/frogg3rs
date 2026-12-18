@@ -25,33 +25,32 @@ shortens reads near it by 10 ms, so it passes the compile-gated compares and
 is rejected only by the suite's expected-versus-measured assertions; it is
 what proves those assertions still reject.
 
-`width-term-removed`'s anchor is the width term's own definition line, so any
+`spread-term-removed`'s anchor is the Spread term's own definition line, so any
 edit to that expression -- a new factor, a gate on another knob -- fails this
 gate until the table is updated to match, which puts the edit in front of a
 reader rather than letting it pass unremarked.
 
-Before any of the mutation breaks above run, this also hashes four fixed
+Before any of the mutation breaks above run, this also hashes three fixed
 regions of the real (unmutated) dsp/Delay.hpp: the whole of
 `StereoDelay::Process` (from its own signature through the function's own
 closing brace, located by brace matching rather than a second text anchor,
 so a body edit that moves where the function ends cannot slip past this
 check by leaving an old end-anchor line untouched), the `ReadAt` function
-itself, `SetSampleRate` (signature through its own closing brace, also
-brace-matched), and the single line of `SetWidthBalance`. The whole of
-`Process`, the read function and the two setters that write the offset's
-inputs are hashed, so any edit inside them fails this gate until the stored
+itself, and `SetSampleRate` (signature through its own closing brace, also
+brace-matched). The whole of `Process`, the read function and the setter
+that writes the offset's input are hashed, so any edit inside them fails this gate until the stored
 hash below is updated after a reader has seen the edit -- the tests decide
 whether the edit is right, the hash decides only that it was seen. Region
 extraction by brace matching fails this gate loudly, as a pinned-region FAIL
 before any break compiles, if its start line occurs other than once in the
-header -- the same guard the `read-at-function` and `set-width-balance`
-regions' text-anchor pairs already apply at both ends. Edits to dsp/Delay.hpp
-outside all four regions are not pinned by this hash check at all; whether
+header -- the same guard the `read-at-function` region's text-anchor pair
+already applies at both ends. Edits to dsp/Delay.hpp
+outside all three regions are not pinned by this hash check at all; whether
 they are still correct is the break-proof loop's and the DSP parity suite's
 job below, not this hash's. A hash mismatch fails this gate until the stored
 constant below is updated to match, which puts that edit in front of a
 reader rather than letting it drift past unremarked, the same role
-`width-term-removed` plays for one specific line. Each region's raw text has
+`spread-term-removed` plays for one specific line. Each region's raw text has
 its whole-line `//` comments dropped and its whitespace runs collapsed to
 one space before hashing, so reflowing or re-commenting the block does not
 itself change the hash -- only a change to what it computes does.
@@ -140,7 +139,6 @@ DELAY_HEADER_RELPATH = os.path.join("dsp", "Delay.hpp")
 #       anchor('float ReadAt(float seconds, const DynamicWatchedBuffer& line) const',
 #              'return line[idx0] * (1.0f - frac) + line[idx1] * frac;'),
 #       brace('void SetSampleRate('),
-#       anchor('void SetWidthBalance(float knob01)', 'void SetWidthBalance(float knob01)'),
 #   ]
 #   for t in texts:
 #       print(hashlib.sha256(t.encode('utf-8')).hexdigest())
@@ -152,7 +150,7 @@ PINNED_REGIONS = [
         "brace",
         "DelayWetPair Process(float bumpIn, const DelayParams& p)",
         None,
-        "1c50e808ee72bd366677952ffcfaeee6c9befca683bb38e040be7b778151b74c",
+        "ae352c7cb9457475e6160cdf82dbb72a22f0bdb2aff1f2ff340c4d8339d56230",
     ),
     (
         "read-at-function",
@@ -167,13 +165,6 @@ PINNED_REGIONS = [
         "void SetSampleRate(",
         None,
         "d0eeeea96e2da8e5ba6f68b6b0ee4a97dba1fd36a43b7d3fde5973507224cd24",
-    ),
-    (
-        "set-width-balance",
-        "anchor",
-        "void SetWidthBalance(float knob01)",
-        "void SetWidthBalance(float knob01)",
-        "abc35b53f9f13759b97c9883520c2337c24d27267624105bd83ea72796d2f9a5",
     ),
 ]
 
@@ -274,9 +265,9 @@ BREAKS = [
         "const float baseSeconds = baseSecondsRaw;",
     ),
     (
-        "width-bound-removed",
-        "const float widthSpread = std::min(widthSpreadRaw, maxSpreadSeconds);",
-        "const float widthSpread = widthSpreadRaw;",
+        "spread-bound-removed",
+        "const float spreadSeconds = std::min(spreadSecondsRaw, maxSpreadSeconds);",
+        "const float spreadSeconds = spreadSecondsRaw;",
     ),
     (
         "wrap-admits-line-length",
@@ -289,10 +280,18 @@ BREAKS = [
         "lineL.Resize(lineLength - 64);",
     ),
     (
-        "off-grid-width-balance-headroom",
+        # Positive only strictly between 0 and 0.5: the right-later half of Spread.
+        "off-grid-spread-headroom-left",
         "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds);",
         "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds "
-        "+ (-2.0f) * widthBalance * (widthBalance - 0.5f) * (widthBalance - 1.0f));",
+        "+ std::max(0.0f, 2.0f * p.dwid * (p.dwid - 0.5f) * (p.dwid - 1.0f)));",
+    ),
+    (
+        # Positive only strictly between 0.5 and 1: the left-later half of Spread.
+        "off-grid-spread-headroom-right",
+        "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds);",
+        "const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds "
+        "+ std::max(0.0f, -2.0f * p.dwid * (p.dwid - 0.5f) * (p.dwid - 1.0f)));",
     ),
     (
         "capacity-headroom-shortens-reads",
@@ -300,9 +299,9 @@ BREAKS = [
         "const float capacitySeconds = static_cast<float>(capacity) / sampleRate - 0.01f;",
     ),
     (
-        "width-term-removed",
-        "const float widthSpreadRaw = p.dwid * baseSeconds * 0.35f * widthBalance;",
-        "const float widthSpreadRaw = 0.0f;",
+        "spread-term-removed",
+        "const float spreadSecondsRaw = std::fabs(spreadSide) * baseSeconds * 0.35f;",
+        "const float spreadSecondsRaw = 0.0f;",
     ),
 ]
 

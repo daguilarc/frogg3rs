@@ -10,10 +10,10 @@
 // the retired simulator's DelayState.hpp + StereoDelay.hpp (absent from src/core/ because
 // the delay is a feature only the retired simulator and desktop app had -- the Daisy firmware never shipped it).
 // All nine params are ported here. Process() below is not fully so: its
-// per-term capacity bounds (the base and width-spread clamps against the
-// forward reach, `capacity`), its fixed-zero cross-feed weight and its Shift stage
-// (DelayShifter) have no counterpart in the frozen source, which had no
-// capacity guard and drove cross-feed from Stereo width and Width balance
+// per-term capacity bounds (the base and Spread clamps against the
+// forward reach, `capacity`), its Ping-pong cross-feed and input steering and its
+// Shift stage (DelayShifter) have no counterpart in the frozen source, which had no
+// capacity guard and drove cross-feed from its width and width-balance knobs
 // directly. All are authored here; everything else on this page is either ported verbatim as
 // described above or, where noted at its own site, measured and tuned for
 // this app.
@@ -80,7 +80,8 @@ namespace synth_froggers::dsp {
 //
 // Chosen BY MEASUREMENT (scratch harness driving this exact struct with
 // dtim swept from 0.0 to 1.0, dfbk pinned to 1.0 -> fbk clamps to 0.98,
-// dsnd=1.0, dwid=0.3, sustained full-scale input, 20000 samples per point --
+// dsnd=1.0, the old Stereo width at 0.3 (the right channel later by 0.3 of the offset's full
+// range, which is Spread at 0.35 now), sustained full-scale input, 20000 samples per point --
 // not by analogy to the master limiter: analogy-picked constants have been
 // measured wrong before in this codebase):
 //
@@ -154,7 +155,12 @@ struct DelayParams
     float dtim = 0.0f;
     float dsnd = 0.0f;
     float dfbk = 0.0f;
-    float dwid = 0.0f;
+    // Spread (slot 4), bipolar: at 0.5, noon, both channels read at the
+    // Delay time. Below noon the right channel reads later, so the image
+    // leans left; above, the left reads later and it leans right. Either
+    // end delays the later channel by 0.35 of the Delay time
+    // (StereoDelay::Process).
+    float dwid = 0.5f;
     float dfrz = 0.0f;  // Freeze (slot 5, was Detune/ddet). Crossfades
                         // new input and feedback loop gain toward a hold -- see StereoDelay::Process() below.
     bool dfrzLatched = false;  // Freeze override, meant to be set by the transport-button latch --
@@ -247,7 +253,7 @@ struct DelayReverser
 // crossfade.
 //
 // ONE SET OF HEADS SERVES BOTH CHANNELS, so left and right always sweep
-// together and Stereo width at 0 gives two identical channels however it got
+// together and Spread at noon gives two identical channels however it got
 // there.
 //
 // The fade rules keep every read between the newest sample and the oldest the
@@ -317,8 +323,8 @@ struct DelayShifter
     // The heads advance on every call, at blend 0 too, so raising Shift never
     // plays stale audio. The ends return the tap itself and the raised copy
     // itself: exact by the branch, not by trusting cos and sin to land on 0.
-    // `delaySamples` is the left channel's; the right's is never shorter, so
-    // a window of half of it fits both.
+    // `delaySamples` is the earlier channel's; the other's is never shorter,
+    // so a window of half of it fits both.
     void Process(float& tapL, float& tapR, float delaySamples, float ratio, float blendTarget)
     {
         bufferL.Write(writePos, tapL);
@@ -432,13 +438,12 @@ struct StereoDelay
     // (mirrors `outputLimiter_`/`filterChain_.outputLimiter` being separate,
     // independently-configured instances rather than a single shared one,
     // dsp/Limiter.hpp's own header comment on why one shared-tuning instance
-    // was wrong for two different jobs). Concretely for THIS stage: the
-    // cross-feed weight (`fbL = dL*(1-cross) + dR*cross`) is fixed at
-    // `0.0f`, so nothing in the feedback path correlates L and R before
-    // these limiters -- the two channels reach them however Reverse Blend,
-    // Diffusion and the read-time width spread above happen to have left
-    // them. A linked (max-driven) limiter would instead force BOTH channels
-    // to duck whenever EITHER one alone crossed threshold, which is exactly
+    // was wrong for two different jobs). Concretely for THIS stage: the two
+    // channels reach these limiters however Spread's read-time offset,
+    // Ping-pong's crossing, Reverse Blend and Diffusion happen to have left
+    // them, and at Ping-pong's top a repeat sits on one channel while the
+    // other is quiet. A linked (max-driven) limiter would instead force BOTH
+    // channels to duck whenever EITHER one alone crossed threshold, which is exactly
     // the whole-mix-ducking failure mode this stage exists to eliminate, just
     // narrowed from "the whole mix" to "the whole delay stage" -- a smaller
     // version of the same mistake. Per-channel keeps each channel's own
@@ -467,11 +472,11 @@ struct StereoDelay
     OnePoleLowPass fbToneL{1.0f};
     OnePoleLowPass fbToneR{1.0f};
 
-    // (Delay slot 12, "Width balance" / "WBal"): scales only the width
-    // spread term's 0.35f weight in Process() below; default 1.0f leaves
-    // that weight at 0.35f exactly (see SetWidthBalance). The cross-feed
-    // weight is a fixed 0.0f and does not read this.
-    float widthBalance = 1.0f;
+    // (Delay slot 12, "Ping-pong" / "PONG"): how far each repeat crosses
+    // to the other channel on its way back into the lines, and how much of
+    // the fresh input the right line is denied (Process). Default 0.0f:
+    // no crossing and both lines fed, an exact identity on both counts.
+    float pong = 0.0f;
 
     // (Delay slot 13, "Crush" / "Crsh"): feedback-tap crush, reused
     // dsp::SampleRateReducer AS-IS (Drive.hpp) rather than a hand-rolled
@@ -500,11 +505,11 @@ struct StereoDelay
     static constexpr float kDiffusionCoeffScale = 0.7f;
 
     // (Delay slot 7, "Reverse blend"): ONE backward sweep serves both
-    // channels, timed from the left (base) delay time; the right channel
-    // reads the same sweep older by its width offset (ApplyReverse below).
-    // Two sweeps, one per channel, drifted apart whenever Stereo width gave
-    // the right channel a longer time, and stayed apart after width returned
-    // to 0 -- the same reason DelayShifter serves both channels with one set
+    // channels, timed from the earlier channel's delay time; the channel
+    // Spread delays reads the same sweep older by its offset (ApplyReverse
+    // below). Two sweeps, one per channel, drifted apart whenever the
+    // channels' times differed, and stayed apart after Spread returned to
+    // noon -- the same reason DelayShifter serves both channels with one set
     // of heads. Applied to the forward taps dL/dR immediately after the
     // forward reads and BEFORE the feedback write (see that call site).
     DelayReverser reverser;
@@ -821,20 +826,10 @@ struct StereoDelay
     // the top, so harmonics 8 to 14 fall at equal distances along the travel.
     void SetHarmony(float knob01) { harmonyRatio = 1.0f + DelayShifter::kSteepestFall * knob01; }
 
-    // Identity map -- widthBalance == knob01 directly, on the SAME [0,1]
-    // knob-range invariant `p.dwid` itself already relies on. widthBalance
-    // scales only the width-spread term computed in Process() below
-    // (`widthSpreadRaw = p.dwid * baseSeconds * 0.35f * widthBalance`); the
-    // cross-feed weight there is a fixed `0.0f`, decoupled from both `dwid`
-    // and widthBalance, so this knob has no effect on it. Because
-    // widthBalance never exceeds 1.0f, it can only shrink or leave
-    // unchanged `widthSpreadRaw` relative to widthBalance == 1.0f -- it
-    // cannot push the requested spread past what Process()'s own
-    // `std::min(widthSpreadRaw, maxSpreadSeconds)` already caps it to,
-    // since that cap is read-capacity-derived and does not depend on
-    // widthBalance's value. Default knob 1.0f reproduces widthBalance ==
-    // 1.0f, i.e. today's shipped 0.35f width-spread weight, exactly.
-    void SetWidthBalance(float knob01) { widthBalance = knob01; }
+    // Identity map, clamped to [0, 1]. Pong touches only the feedback
+    // crossing and the right line's share of the input (Process), never a
+    // read time, so it cannot move a read toward the end of the line.
+    void SetPong(float knob01) { pong = std::min(std::max(knob01, 0.0f), 1.0f); }
 
     // SampleRateReducer, reused AS-IS -- same mapping shape already
     // used for the Drive page's SRR1/SRR2 knobs (FroggersAppCore.hpp Drive
@@ -872,21 +867,26 @@ struct StereoDelay
         const float capacitySeconds = static_cast<float>(capacity) / sampleRate;
         // Two terms feed the read time, bounded against capacity in this
         // order. The base term is bounded first, at its own computation site,
-        // so the width bound after it works against a non-negative remainder
+        // so the Spread bound after it works against a non-negative remainder
         // by construction. Reading exactly capacitySeconds is correct and
         // needs no headroom: the line is twice that long and more
         // (LineLengthForSampleRate), so that sample is still held.
         const float baseSeconds = std::min(baseSecondsRaw, capacitySeconds);
-        // 0.35f scaled by widthBalance (SetWidthBalance, an identity map on
-        // the [0,1] knob and never exceeding 1.0f) sets how much of
-        // baseSeconds this term asks for; the min() below is what actually
-        // keeps it in bounds, against whatever of `capacity` the base term
-        // above has not already spent.
-        const float widthSpreadRaw = p.dwid * baseSeconds * 0.35f * widthBalance;
+        // Spread is bipolar around noon: `spreadSide` runs -1 to 1, its size
+        // times 0.35 of baseSeconds is how much later the later channel
+        // reads, and its sign says which channel that is (below noon the
+        // right, above it the left). The min() is what keeps the later read
+        // in bounds, against whatever of `capacity` the base term above has
+        // not already spent. At noon `spreadSide` is exactly 0, so both
+        // channels read at baseSeconds.
+        const float spreadSide = 2.0f * p.dwid - 1.0f;
+        const float spreadSecondsRaw = std::fabs(spreadSide) * baseSeconds * 0.35f;
         const float maxSpreadSeconds = std::max(0.0f, capacitySeconds - baseSeconds);
-        const float widthSpread = std::min(widthSpreadRaw, maxSpreadSeconds);
-        float timeL = std::max(0.001f, baseSeconds);
-        float timeR = std::max(0.001f, baseSeconds + widthSpread);
+        const float spreadSeconds = std::min(spreadSecondsRaw, maxSpreadSeconds);
+        const float earlierSeconds = std::max(0.001f, baseSeconds);
+        const float laterSeconds = std::max(0.001f, baseSeconds + spreadSeconds);
+        float timeL = spreadSide > 0.0f ? laterSeconds : earlierSeconds;
+        float timeR = spreadSide < 0.0f ? laterSeconds : earlierSeconds;
         // ReadAt wraps a request longer than the line modulo the line and
         // returns a short, wrong lag rather than failing. The two bounds
         // above keep these reads within `capacity`, and ApplyReverse's
@@ -942,19 +942,17 @@ struct StereoDelay
         // write), so a held loop keeps its pitch instead of climbing.
         const float freeze = std::min(std::max(p.dfrz, 0.0f), 1.0f);
         const float freezeEff = p.dfrzLatched ? 1.0f : freeze;
-        shifter.Process(dL, dR, timeL * sampleRate, harmonyRatio, p.dshf * (1.0f - freezeEff));
+        shifter.Process(dL, dR, std::min(timeL, timeR) * sampleRate, harmonyRatio, p.dshf * (1.0f - freezeEff));
 
-        // Fixed at 0.0f, decoupled from both p.dwid and widthBalance: Stereo
-        // width no longer drives any weight into the feedback path. The
-        // read-time offset (widthSpread above) is the only mechanism Stereo
-        // width drives here.
-        const float cross = 0.0f;
-        // dsp::CrossFeedPair (dsp/StereoField.hpp) is identity on its first
-        // argument at cross == 0, which is exactly this call's own zero-cross
-        // behavior (fbL == dL, fbR == dR) -- passed in the same order the
-        // formula already reads them, unlike dsp::Reverb::Process's own call
-        // (that site's own comment says why it passes its reads transposed).
-        const CrossedPair fed = CrossFeedPair(dL, dR, cross);
+        // Ping-pong (slot 12) crosses each repeat to the other channel on
+        // its way back in: at 0 nothing crosses, at 1 the two swap. Spread
+        // drives no weight here; its read-time offset above is the only
+        // mechanism it drives. dsp::CrossFeedPair (dsp/StereoField.hpp) is
+        // an exact identity at cross == 0 (fbL == dL, fbR == dR) -- passed in
+        // the same order the formula reads them, unlike dsp::Reverb::Process's
+        // own call (that site's own comment says why it passes its reads
+        // transposed).
+        const CrossedPair fed = CrossFeedPair(dL, dR, pong);
         float fbL = fed.a;
         float fbR = fed.b;
         const float fbk = std::min(std::max(p.dfbk, 0.0f), kMaxFeedback);
@@ -1030,8 +1028,15 @@ struct StereoDelay
         // encoder cannot -- the override is reachable only through
         // dfrzLatched, never through dfrz.
         const float fbEff = FreezeFeedback(fbk, freeze, p.dfrzLatched);
+        // Ping-pong also denies the right line its share of the fresh input:
+        // the delay's input is mono, so with both lines fed alike, crossing
+        // the repeats would swap two equal signals and do nothing audible.
+        // At the top only the left line is fed and the crossing carries each
+        // repeat across, so the repeats alternate left, right, left. At 0
+        // the extra factor is an exact 1.0f, and each write stays one
+        // expression of the same shape, so the compiler fuses it the same way.
         WriteSample(inSignal * (1.0f - freezeEff) + FeedbackLoopTerm(fbEff, fbDrive, fbL), lineL);
-        WriteSample(inSignal * (1.0f - freezeEff) + FeedbackLoopTerm(fbEff, fbDrive, fbR), lineR);
+        WriteSample(inSignal * ((1.0f - freezeEff) * (1.0f - pong)) + FeedbackLoopTerm(fbEff, fbDrive, fbR), lineR);
         AdvanceWrite();
 
         // The loop write above already committed using the
@@ -1102,7 +1107,7 @@ struct StereoDelay
     // Crossfades the dry signal against the wet PAIR and keeps the pair. This
     // used to fold to mono here, which spent the whole stereo delay -- two
     // lines, a cross-feed, per-channel limiters -- and threw the result away
-    // on the next line, leaving the Stereo width control unable to widen
+    // on the next line, leaving the Spread control unable to widen
     // anything.
     //
     // Scaled by what the wet path actually holds, so the control cannot trade
@@ -1250,23 +1255,26 @@ private:
     // The pointer moves back one sample per call while writePos moves
     // forward one, so a read's age grows by TWO samples per call: a sweep
     // of `window` calls, the base delay time, reaches 2 * window samples of
-    // age plus at most kReverseOvershootSamples, and the right channel reads
-    // `spread` older still. Process() keeps timeL and timeR within
-    // `capacity`, so 2 * window + spread = timeL + timeR in samples is at
+    // age plus at most kReverseOvershootSamples, and the later channel (the
+    // one Spread delays) reads `offset` older still. The window is timed
+    // from the earlier channel's time. Process() keeps timeL and timeR within
+    // `capacity`, so 2 * window + offset = timeL + timeR in samples is at
     // most twice `capacity`, and the line is that long plus the overshoot
     // and the edge (LineLengthForSampleRate): at steady settings every read
     // stays inside it (openspec/specs/froggers-sheaf-parameter-model/spec.md,
     // "Reverse blend reads only audio the line still holds, with left and
-    // right together"). A quick change of time or width mid-sweep can still
+    // right together"). A quick change of time or Spread mid-sweep can still
     // carry a read further, and ReverseReadAt then holds it at `oldestAge`
     // instead of wrapping to audio a whole line newer.
     //
     StereoSample ApplyReverse(float timeSecondsL, float timeSecondsR)
     {
         DelayReverser& rev = reverser;
-        const float spread = (timeSecondsR - timeSecondsL) * sampleRate;
+        const float earlierSeconds = std::min(timeSecondsL, timeSecondsR);
+        const float offsetL = (timeSecondsL - earlierSeconds) * sampleRate;
+        const float offsetR = (timeSecondsR - earlierSeconds) * sampleRate;
         const float oldestAge = static_cast<float>(lineLength) - kReverseEdgeSamples;
-        const float window = std::max(2.0f, timeSecondsL * sampleRate);
+        const float window = std::max(2.0f, earlierSeconds * sampleRate);
         const float fadeSamples = std::min(kReverseWrapCrossfadeSeconds * sampleRate, window * 0.5f);
 
         // Unconditional advance -- both the primary pointer and the plain
@@ -1275,8 +1283,8 @@ private:
         rev.age += 2.0f;
         rev.elapsed += 1.0f;
 
-        float outL = ReverseReadAt(rev.age, oldestAge, lineL);
-        float outR = ReverseReadAt(rev.age + spread, oldestAge, lineR);
+        float outL = ReverseReadAt(rev.age + offsetL, oldestAge, lineL);
+        float outR = ReverseReadAt(rev.age + offsetR, oldestAge, lineR);
 
         if (rev.fading)
         {
@@ -1284,8 +1292,8 @@ private:
             // parallel with the outgoing one -- also advanced
             // unconditionally while armed, same rule as `age` above.
             rev.fadeAge += 2.0f;
-            const float incomingL = ReverseReadAt(rev.fadeAge, oldestAge, lineL);
-            const float incomingR = ReverseReadAt(rev.fadeAge + spread, oldestAge, lineR);
+            const float incomingL = ReverseReadAt(rev.fadeAge + offsetL, oldestAge, lineL);
+            const float incomingR = ReverseReadAt(rev.fadeAge + offsetR, oldestAge, lineR);
             rev.fadeGain = std::min(1.0f, rev.fadeGain + 1.0f / fadeSamples);
             outL = outL * (1.0f - rev.fadeGain) + incomingL * rev.fadeGain;
             outR = outR * (1.0f - rev.fadeGain) + incomingR * rev.fadeGain;
@@ -1352,7 +1360,7 @@ private:
 inline DelayParams MapRowsToDelayParams(float timeKnob01,
                                         float sendKnob01,
                                         float feedbackKnob01,
-                                        float widthKnob01,
+                                        float spreadKnob01,
                                         float freezeKnob01,
                                         float shiftKnob01,
                                         float mixKnob01,
@@ -1363,7 +1371,7 @@ inline DelayParams MapRowsToDelayParams(float timeKnob01,
     params.dtim = timeKnob01;   // row 0 of the file header's DelayState.hpp mapping
     params.dsnd = sendKnob01;   // row 1
     params.dfbk = feedbackKnob01;  // row 2
-    params.dwid = widthKnob01;  // row 3
+    params.dwid = spreadKnob01;  // row 3; Delay page slot 4 is Spread (was Stereo width)
     params.dfrz = freezeKnob01;  // row 4, was Detune/ddet -- Delay page slot 5 is now Freeze; see DelayParams::dfrz.
     params.dshf = shiftKnob01;  // Delay page slot 6 is Shift (was Mod depth, row 5).
     params.dmix = mixKnob01;    // row 6

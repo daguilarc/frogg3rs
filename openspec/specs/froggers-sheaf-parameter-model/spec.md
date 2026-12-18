@@ -25,9 +25,18 @@ The Drive and Reverb scenarios carry edits beyond the slots this change moves, a
 Every promoted clause this requirement does not carry forward word for word is named below. The list is checked mechanically: a clause dropped without appearing here fails the build, and an entry here that matches no dropped clause fails it too, so neither the omission nor the stale declaration can sit reading as deliberate.
 
 <!-- RESTATES-EXCEPT
-slot 9 is Feedback Drive
-  keeps: never to that saturator's output
+slot 12 is Width Balance
+  keeps: slot 12 is Ping-pong
+the cross-feed weight this balance produces
+  keeps: stays within 0 to 1 inclusive at every knob position
+**THEN** the time-offset spread this balance produces
+  keeps: never lengthens a read tap beyond the delay
+DELIVERED for the slot-12 scaling clause
+  keeps: none
 -->
+
+Width balance is removed and slot 12 is Ping-pong (delay-spread-and-pong R3, R4); its clauses move to Spread and
+Ping-pong, and its Check line named a field that no longer exists.
 
 #### Scenario: Page identity is preserved
 - **WHEN** the banks are enumerated
@@ -140,14 +149,18 @@ slot 9 is Feedback Drive
   ahead of the same in-loop saturator
 - **THEN** slot 11 is Harmony (short name `Harm`, default 0.5), the ratio Shift raises the repeat by
 - **THEN** no parameter named Mod depth or Mod rate exists in this bank
-- **THEN** slot 12 is Width Balance (short name `WBal`), which scales only the Width knob's own
-  time-offset spread term; the cross-feed weight is a fixed 0 and does not read Width Balance at all
-- **THEN** the cross-feed weight this balance produces stays within 0 to 1 inclusive at every knob position,
-  so the left/right feedback pair stays a convex combination of the two delay-line reads
-- **THEN** the time-offset spread this balance produces never lengthens a read tap beyond the delay
-  buffer's own capacity
+- **THEN** slot 4 is Spread (short name `Sprd`, default at its centre), bipolar: at the centre both channels read at
+  the Delay time; below it the right channel reads later, so the image leans left, and above it the left channel reads
+  later, so it leans right. The later channel's extra time is the distance from the centre, as a fraction of half the
+  travel, times 0.35 of the Delay time, never reaching past the forward reach
+- **THEN** slot 12 is Ping-pong (short name `PONG`, default 0), which crosses each repeat toward the other channel by its
+  knob value on the way back into the delay lines, and feeds the right line one minus its knob value of the fresh input;
+  at its top the repeats of a single input alternate left, right, left
+- **THEN** the cross-feed weight Ping-pong sets stays within 0 to 1 inclusive at every knob position, so the left/right
+  feedback pair stays a convex combination of the two delay-line reads
+- **THEN** the time offset Spread produces never lengthens a read tap beyond the delay's forward reach
 - **THEN** slot 13 is Crush (short name `Crsh`), a bitcrush stage applied to the feedback tap's repeats
-- Check: DELIVERED for the slot-12 scaling clause: `dsp::StereoDelay`'s `widthBalance` field (Delay.hpp) scales only the width-spread term's 0.35f weight, and the cross-feed weight is a fixed 0.0f that does not read it. DELIVERED for the capacity clause, that the time-offset spread this balance produces never lengthens a read tap beyond the delay buffer's own capacity, backed by `app/FroggersDspParityTests.cpp`, `stereo_delay_width_spread_never_reads_past_the_line_capacity`, `stereo_delay_width_spread_bound_holds_across_the_reachable_grid` and `stereo_delay_read_lag_stays_inside_the_line_across_random_knob_walks`. The cross-feed convexity clause holds vacuously: at a weight fixed at zero, the left/right feedback pair is trivially a convex combination of the two delay-line reads (weight 0 and weight 1 are both endpoints of the 0-to-1 range), so the clause is satisfied by construction rather than by any ratio Width Balance computes.
+- Check: `app/FroggersDspParityTests.cpp`, `delay_spread_delays_the_side_its_knob_turns_away_from`, `delay_ping_pong_alternates_repeats_at_its_top`, and the capacity tests named under "Reverse blend reads only audio the line still holds" and in the delay capacity checkers.
 
 #### Scenario: The Reverb bank holds fourteen parameters, complete
 
@@ -539,8 +552,8 @@ the control.
 - **WHEN** the Reverb bank's Width is swept
 - **THEN** the output changes
 
-#### Scenario: The Delay Stereo width control changes the output
-- **WHEN** the Delay bank's Stereo width is swept
+#### Scenario: The Delay Spread control changes the output
+- **WHEN** the Delay bank's Spread is swept
 - **THEN** the output changes
 
 ### Requirement: A Drive page control's travel spends itself where the control is heard
@@ -732,6 +745,16 @@ A control name SHALL identify one mechanism across the whole instrument. Where t
 
 A control named for a mechanism SHALL perform that mechanism. Diffusion means smearing a signal in time; a control that only cross-feeds two channels is not diffusion whatever the ported firmware called it.
 
+<!-- RESTATES-EXCEPT
+either page's Stereo width is swept from floor to top
+  keeps: L/R correlation of that stage's wet signal falls monotonically
+DELIVERED on both pages. Reverb's Stereo width drives one mechanism
+  keeps: the tank's mid/side output scaling
+-->
+
+The Delay page's Stereo width is now Spread, bipolar, so its travel runs from the centre to each end (R1, R3); the Check
+line names tests that were renamed or changed with it.
+
 #### Scenario: Diffusion smears in time on every page that offers it
 
 - **WHEN** a control named Diffusion is swept on any page
@@ -740,10 +763,11 @@ A control named for a mechanism SHALL perform that mechanism. Diffusion means sm
 
 #### Scenario: A stereo-image control widens across its whole travel
 
-- **WHEN** either page's Stereo width is swept from floor to top
+- **WHEN** the Reverb page's Stereo width is swept from floor to top, or the Delay page's Spread from its centre to
+  either end
 - **THEN** L/R correlation of that stage's wet signal falls monotonically
 - **AND** where the control drives more than one stereo mechanism, every mechanism it drives widens in the same direction across that travel
-- Check: DELIVERED on both pages. Reverb's Stereo width drives one mechanism, the tank's mid/side output scaling; giving it the cross-feed as a second was considered and dropped, because no surveyed design ties the two and the cross-feed is retired to a fixed coupling instead. What held the control back was neither knob: one damping filter served both tank lines, so the second line's output carried the first through that filter's own memory. Each line now has its own filter and correlation falls where it could not before: `app/FroggersDspParityTests.cpp`, `reverb_damping_filter_split_lowers_wet_leg_correlation_at_every_setting`, which pins the split against the shared filter it replaced over one grid in one run. Reverb's OWN travel is now pinned in the same file by `reverb_density_correlation_travel_is_a_small_fraction_of_stereo_widths_live_monotonic_travel`, whose width row asserts each step's correlation is strictly below the one before it, across all four steps of the five-point grid {0.0, 0.25, 0.5, 0.75, 1.0} -- measuring 1.000000, 0.874229, 0.576760, 0.246914, -0.035547, a strict point-to-point monotonic fall -- with its own liveness assertion (the width row's travel exceeding 0.5) ruling out a dead tank passing vacuously. Because Reverb's Stereo width drives only the one mechanism named above, the second clause is vacuous for this page. Delay's Stereo width now drives one mechanism, the right tap's own read-time offset: `dsp::StereoDelay::Process` fixes the cross-feed weight at a literal zero, decoupled from the width knob, with the call site's own comment stating the read-time offset is the only mechanism Stereo width drives there. Because Delay's Stereo width drives only the one mechanism named above, the second clause is vacuous for this page. The first clause is backed by `app/FroggersDspParityTests.cpp`, `stereo_delay_cross_feed_removal_decorrelates_the_feedback_pair_across_width`, which drives a shaped noise burst -- LCG-seeded bipolar noise scaled by 0.5 and passed through a one-pole lowpass set to a 50 Hz natural frequency, 12000 warmup samples discarded before 12000 measured samples, at a 48 kHz sample rate -- through `dsp::StereoDelay` at Time 0.3, Send 1.0, Feedback 0.7, Mix 1.0, Freeze/Mod/Reverse/Diffusion at 0.0, across a four-point width grid {0.25, 0.50, 0.75, 1.00}. Each row asserts four things: both wet channels are finite and non-zero (liveness); the wet pair's absolute L/R correlation stays below 0.55; the RMS balance between the two channels stays below 0.06; and the absolute correlation falls strictly below the previous row's -- the first row's own fall is checked against a sentinel held above any reachable correlation, so that first comparison is vacuous by construction and asserts nothing about the floor. Feedback is held at 0.7 throughout that grid. The floor row and Feedback 0 are exercised by `stereo_delay_width_travel_decorrelates_at_every_hundredth_of_travel_at_feedback_zero` in the same file, through the same measurement helper: widths at every hundredth from 0 to 1 at Feedback 0, where the feedback path is dead and only the read-time offset can act; it asserts the floor row's correlation is exactly one (both taps read the same point of the line), then a strict fall at every one of the hundred steps, level balance under 0.06 and both channels live, so a term that is dead or narrows over any hundredth of the travel cannot pass it. The offset's independence from every other input is pinned by `stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_only`, which times the first echo to a fraction of a sample (the centroid of the read's two interpolation taps) with each remaining field and setter of the delay taken off its default in turn, Feedback, Freeze, Send, Wet/dry, Feedback drive, Feedback tone, Crush and the sample rate, in both orders relative to Width balance so a setter that overwrites an input of the offset cannot hide behind the order the suite happens to use, and requires it not to move; by `stereo_delay_right_channel_is_an_independent_line_at_its_own_lag`, which holds the right channel equal, within a measured float floor, to a second instance run at width zero with its time set to the right tap's lag under the same input, Feedback and Freeze latch, which is what a cross-feed weight of exactly zero means; and by the break-proof gate's hashes over the whole of `Process`, the read function and the two setters that write the offset's inputs, which fail on any edit inside them until the hash is updated after the edit has been seen. DELIVERED for the Delay page.
+- Check: Reverb: `app/FroggersDspParityTests.cpp`, `reverb_density_correlation_travel_is_a_small_fraction_of_stereo_widths_live_monotonic_travel` and `reverb_damping_filter_split_lowers_wet_leg_correlation_at_every_setting`; Stereo width drives one mechanism, the tank's mid/side output scaling. Delay: Spread drives one mechanism, the later channel's read-time offset; Ping-pong, not Spread, drives the cross-feed. `stereo_delay_width_travel_decorrelates_at_every_hundredth_of_travel_at_feedback_zero` and `stereo_delay_spread_decorrelates_the_feedback_pair_across_its_travel` in the same file run Spread from its centre to each end.
 
 #### Scenario: A control that colours says so
 
@@ -1086,14 +1110,27 @@ SHALL say so.
 ### Requirement: The shifter reads only audio it holds and joins its sweeps without clicks
 
 The shifter SHALL read from its own buffer, sweeping from its window length toward the newest sample and then crossfading
-to a new sweep. The window SHALL be the smaller of half the left channel's delay time and 50 ms, and both channels SHALL
+to a new sweep. The window SHALL be the smaller of half the earlier channel's delay time and 50 ms, and both channels SHALL
 share one sweep. A crossfade SHALL start early enough to finish at the steepest ratio Harmony offers, whatever the ratio is
 when it starts, and its length SHALL be fixed when it starts.
 
+<!-- RESTATES-EXCEPT
+Delay time, Stereo width, Width balance, Harmony and Shift are swept
+  keeps: Harmony and Shift are swept and abruptly changed
+Stereo width is raised and then returned to 0
+  keeps: Shift is raised, Reverse blend and Feedback are 0
+they differ while Stereo width is raised
+  keeps: they differ while Spread is off its centre
+delay_shifter_keeps_left_and_right_together_after_width_returns_to_zero
+  keeps: delay_shifter_keeps_left_and_right_together_after_spread_returns_to_centre
+-->
+
+Stereo width is now the bipolar Spread and Width balance is removed (R1, R3), so the sweeps cover Spread on both sides.
+
 #### Scenario: Reads stay in bounds
 
-- **WHEN** Delay time, Stereo width, Width balance, Harmony and Shift are swept and abruptly changed, including during a
-  crossfade, at 44.1, 48, 96, 176.4, 192 and 384 kHz
+- **WHEN** Delay time, Spread (on both sides of its centre), Harmony and Shift are swept and abruptly changed, including
+  during a crossfade, at 44.1, 48, 96, 176.4, 192 and 384 kHz
 - **THEN** no shifter read is newer than the newest sample written or older than the buffer holds
 - **AND** a copy that starts its crossfade from the current ratio instead of the steepest one fails the same run
 - Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_reads_stay_inside_what_its_buffer_holds`.
@@ -1111,11 +1148,19 @@ when it starts, and its length SHALL be fixed when it starts.
 
 #### Scenario: Left and right sweep together
 
-- **WHEN** Shift is raised, Reverse blend and Feedback are 0, and Stereo width is raised and then returned to 0 at a Delay
-  time of 60 ms
+- **WHEN** Shift is raised, Reverse blend and Feedback are 0, and Spread is turned to either side and then returned to its
+  centre at a Delay time of 60 ms
 - **THEN** once the audio held from before the return has played out, the two channels are identical
-- **AND** they differ while Stereo width is raised
-- Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_keeps_left_and_right_together_after_width_returns_to_zero`.
+- **AND** they differ while Spread is off its centre
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_keeps_left_and_right_together_after_spread_returns_to_centre`.
+
+#### Scenario: The window follows the earlier channel
+
+- **WHEN** impulses 37 ms apart feed the delay at 48 kHz, Delay time 20 ms, Feedback 0, Shift at its top, with Spread at
+  either end
+- **THEN** on the earlier channel no raised echo arrives more than the window (half the Delay time) plus 2 samples after
+  that channel's echo, and the latest arrives after at least 0.8 of the window
+- Check: `app/FroggersDspParityTests.cpp`, `delay_shifter_window_follows_the_earlier_channel`.
 
 #### Scenario: Stop and fault recovery clear the shifter
 
@@ -1169,4 +1214,90 @@ their level.
   times the loudest repeat at the centre
 - **AND** the two outputs differ by more than 0.001 somewhere
 - Check: `app/FroggersDspParityTests.cpp`, `delay_feedback_drive_past_the_cap_shapes_loud_repeats_at_full_level`.
+
+### Requirement: Reverse blend reads only audio the line still holds, with left and right together
+
+Reverse blend's backward read SHALL never read past the oldest audio the delay line holds, at any Delay time, Spread or
+change of either. One backward sweep SHALL serve both channels, timed from the earlier channel, the channel Spread delays
+reading it older by its offset, so that with Spread at its centre both channels read the same audio however Spread was set
+before. Each reversed
+chunk SHALL be one Delay time long, at every Delay time up to the longest.
+
+#### Scenario: The backward read stays inside the line
+
+- **WHEN** a slow ramp feeds the delay with Reverse blend at full and Feedback at 0, at Delay times of 0.5, 0.99, 1.01,
+  1.5 and 2 s, with Spread at its centre and at each end
+- **THEN** the age of the audio either channel reads changes by less than half the line's length, where a read that wraps moves by nearly all of it from one sample
+  to the next
+- Check: `app/FroggersDspParityTests.cpp`, `delay_reverse_read_never_runs_off_the_end_of_the_line`.
+
+#### Scenario: Quick knob moves do not wrap the read
+
+- **WHEN** the same ramp feeds the delay at full Reverse and, 1.9 s into a 2 s sweep, Delay time drops to 1 s and Spread
+  goes to either end; and, separately, while Delay time and Spread each take a random walk over their whole travel,
+  jumping to a random point of it every half second
+- **THEN** the age read by either channel changes by less than half the line's length, where a read that wraps moves by nearly all of it from one sample to the next
+- Check: `app/FroggersDspParityTests.cpp`, `delay_reverse_read_stays_inside_the_line_while_time_and_spread_move`.
+
+#### Scenario: A reversed chunk is one Delay time long
+
+- **WHEN** a slow ramp feeds the delay at full Reverse with Feedback at 0, at 48 and 192 kHz, at Delay times of 1 s and
+  2 s with Spread at its centre, and 1.5 s with Spread at each end
+- **THEN** the oldest audio the earlier channel reads is twice the Delay time old, less at most four crossfades (5 ms
+  each)
+- **AND** no read the sweep makes, with the later channel's offset added, is older than the line serves less
+  `kReverseEdgeSamples`, so none is held at that limit
+- **AND** at every sample, crossfades included, the later channel reads audio older than the earlier by its offset,
+  within 2 samples
+- Check: `app/FroggersDspParityTests.cpp`, `delay_reverse_chunk_is_one_full_delay_time_up_to_the_longest`.
+
+#### Scenario: Clearing the line or changing the rate restarts the sweep
+
+- **WHEN** full Reverse has run for half a second at 192 kHz with a Delay time of 2 s, and the line is then cleared, or
+  the rate changed to 48 kHz
+- **THEN** the sweep's state equals a fresh one's
+- Check: `app/FroggersDspParityTests.cpp`, `delay_reverse_sweep_restarts_when_the_line_is_cleared_or_the_rate_changes`.
+
+#### Scenario: Left and right come back together
+
+- **WHEN** a mono input feeds the delay at full Reverse with Feedback at 0, at Delay times of 0.1, 0.4 and 1.5 s, and
+  Spread is turned to 0.2, and separately to 0.8, for two seconds and returned to its centre
+- **THEN** from three seconds later the two channels are identical
+- Check: `app/FroggersDspParityTests.cpp`, `delay_reverse_keeps_left_and_right_together_after_spread_returns_to_centre`.
+
+### Requirement: Spread delays the side its knob turns away from, and Ping-pong alternates the repeats
+
+Spread SHALL delay exactly one channel, by its distance from the centre times 0.35 of the Delay time at either end: the
+right channel below the centre, the left above it, neither at the centre. Ping-pong SHALL change nothing at 0, and at its
+top SHALL put each repeat of a single input on the channel the previous repeat was not on. No repeat SHALL be louder,
+both channels summed, than the same repeat with Ping-pong at 0.
+
+#### Scenario: Ping-pong works under every other Delay control
+
+- **WHEN** an impulse of 0.1 feeds the delay at Ping-pong's top, Delay time 0.1 s, with each of Spread 0.25 and 0.75,
+  Reverse blend 1, Shift 1, Freeze 0.5 and the Freeze latch (pressed straight after the impulse) set in turn
+- **THEN** at Feedback 0, outside Freeze, the right channel is exactly silent
+- **AND** at Feedback 0.5 it carries the repeats the crossing brought over
+- Check: `app/FroggersDspParityTests.cpp`, `delay_ping_pong_steers_and_crosses_under_every_other_delay_control`.
+
+#### Scenario: Spread's direction and size
+
+- **WHEN** an impulse feeds the delay at 48 kHz, Delay time 0.3 s, Feedback 0, Ping-pong 0, with Spread at 0, 0.25, 0.5,
+  0.75 and 1
+- **THEN** the earlier channel's first echo arrives at the Delay time and the later channel's at the Delay time plus
+  `|2 * Spread - 1| * 0.35` of it, each within one sample; the later channel is the right below 0.5 and the left above
+- **AND** at 0.5 the two channels are identical at every sample
+- Check: `app/FroggersDspParityTests.cpp`, `delay_spread_delays_the_side_its_knob_turns_away_from`.
+
+#### Scenario: Ping-pong alternates the repeats at its top
+
+- **WHEN** an impulse of 0.1 feeds the delay at 48 kHz, Delay time 0.1 s, Feedback 0.5, Spread at its centre, Ping-pong at 1
+- **THEN** across the first six repeats, the odd repeats carry at least 10^6 times more energy on the left than on the
+  right, and the even repeats the reverse
+- **AND** with Ping-pong at 0 every one of those repeats carries equal energy on both channels
+- **AND** at Ping-pong p of 0.25, 0.5 and 0.75, the first repeat's right/left amplitude is 1 - p and the second's is
+  (1 - p + p^2) / (1 - p^2), each within 2 %
+- **AND** with impulses of 0.1, 0.5 and 0.9, Feedback 0.5 and 0.9, and Feedback drive at its centre and its top, each of
+  the first six repeats' energy, both channels summed, at Ping-pong 0.5 and 1 is at most the same repeat's at Ping-pong 0
+- Check: `app/FroggersDspParityTests.cpp`, `delay_ping_pong_alternates_repeats_at_its_top`.
 

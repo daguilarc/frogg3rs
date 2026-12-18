@@ -933,9 +933,9 @@ FroggersApprovedLabels() {
           "Anti-alias", "Feedback", "Fold", "Tone", "Symmetry"}},
         // Delay -- slot 7 ("Reverse blend" -> "Reverse"), slot 9
         // ("Feedback drive" -> "FB drive"), slot 10 ("Feedback tone" ->
-        // "FB tone"), slot 12 ("Width balance" -> "Width bal").
-        {{"Wet/dry", "Send", "Delay time", "Feedback", "Stereo width", "Freeze", "Shift",
-          "Reverse", "Diffusion", "FB drive", "FB tone", "Harmony", "Width bal", "Crush"}},
+        // "FB tone"), slot 12 ("Ping-pong" -> "PONG", the owner's label).
+        {{"Wet/dry", "Send", "Delay time", "Feedback", "Spread", "Freeze", "Shift",
+          "Reverse", "Diffusion", "FB drive", "FB tone", "Harmony", "PONG", "Crush"}},
         // Reverb -- no shortenings.
         {{"Wet/dry", "Send", "Room size", "Decay", "Pre-delay", "Damping", "Stereo width",
           "Density", "Mod", "Hold", "Tank drive", "Grit", "Tilt", "Tuned"}},

@@ -3347,7 +3347,7 @@ TEST_CASE(delay_stereo_width_produces_a_stereo_image) {
     model.PageParameter(FroggersBankId::Delay, 1).SceneCenter(0) = 0.8f;   // Send.
     model.PageParameter(FroggersBankId::Delay, 3).SceneCenter(0) = 0.7f;   // Feedback.
     model.PageParameter(FroggersBankId::Delay, 0).SceneCenter(0) = 1.0f;   // Wet/dry.
-    model.PageParameter(FroggersBankId::Delay, 4).SceneCenter(0) = 1.0f;   // Stereo width.
+    model.PageParameter(FroggersBankId::Delay, 4).SceneCenter(0) = 0.0f;   // Spread, right channel later (old Stereo width 1.0: 0.5 - 0.5 * 1.0).
     ApplyPatchNow(rig);
     // StartAt(0), matching the default-patch audibility test above: the ASR
     // gate follows the transport's quarter-note pulse, and starting further
@@ -3364,7 +3364,7 @@ TEST_CASE(delay_stereo_width_produces_a_stereo_image) {
     REQUIRE_TRUE(PeakAbs(rig.Output()) > 1.0e-4f);
     const float wide = ChannelDifference(rig.Output());
 
-    std::cout << "  [delay width] Send 0.8, width 1.0 -> channel diff " << wide << "\n";
+    std::cout << "  [delay width] Send 0.8, Spread 0.0 (old width 1.0) -> channel diff " << wide << "\n";
     constexpr float kAudibleDifference = 1.0e-4f;
     REQUIRE_TRUE(wide > kAudibleDifference);
 }

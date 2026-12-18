@@ -92,7 +92,7 @@ Release artifacts: a macOS disk image, a Windows zip, VST3 for macOS and Windows
   Res 1 and Res 2 at the bottom, Morph 1 at the bottom (low-pass), Keytrk 1 centred (0%), Morph 2 at the
   top (notch), Mix 1 and Mix 2 at the top. Balance X and Balance Y are at their centres (equal thirds). Drive Phase is at 0.86, Anti-alias at the top, Feedback at 0, Fold centred, Tone at the top
   and Symmetry centred. Delay Send is at 0, FB drive centred, FB tone at the top, Shift at 0, Harmony centred
-  (11/8), Width bal at the top and Crush at 0. Reverb Send is at 0 with Tank drive, Tilt and Tuned
+  (11/8), Spread at noon, PONG at 0 and Crush at 0. Reverb Send is at 0 with Tank drive, Tilt and Tuned
   centred. Every Crispy and Crunchy is at 0. **CODE:** neither draft gave the scene-2 mirror or the
   Drive Gain overlay. Evidence: `ApplyAudioBankOverlay` and `ApplyDriveBankOverlay`
   (`app/FroggersModulation.hpp`). INV lists Shape 2 and 3 at 0.0 and Gain at 0.0; those are the
@@ -383,9 +383,9 @@ Unless a step says otherwise, **Start** is the default patch, running, with the 
   while echoes sound fades them over about 100 ms.
 - **DLY-02** `[SWEEP]` (A:DLY-02; B:DE-02) Delay time, about 1 ms to 2 s, exponentially.
 - **DLY-03** `[SWEEP]` (A:DLY-03; B:DE-03) Feedback, up to 98%. **Result:** repeats always die out.
-- **DLY-04** `[SWEEP]` (A:DLY-04; B:DE-04) Stereo width. **Result:** at 0, left and right are
-  identical. Raising it delays the right tap further, and left/right correlation falls. Near the top
-  of Delay time the spread shrinks.
+- **DLY-04** `[SWEEP]` (A:DLY-04; B:DE-04) Spread. **Result:** at noon, left and right are identical.
+  Turning left delays the right side, turning right delays the left, and left/right correlation falls
+  either way. Near the top of Delay time the offset shrinks.
 - **DLY-05** `[SWEEP]` (A:DLY-05; B:DE-05) Freeze (slot 5). **Result:** ordinary feedback at 0; at the
   top the loop is lossless and takes in nothing new.
 - **DLY-06** `[UX]` (A:DLY-06; B:DE-06) Shift. **Start:** Feedback raised. **Result:** at 0 the repeats keep
@@ -402,9 +402,9 @@ Unless a step says otherwise, **Start** is the default patch, running, with the 
 - **DLY-11** `[SWEEP]` (A:DLY-11; B:DE-11) Harmony. **Start:** Shift raised. **Result:** the interval between repeats
   widens from none at the bottom, through 11/8 at the centre, to 7/4 at the top. No effect at Shift 0. Low notes land
   off the ratio.
-- **DLY-12** `[SWEEP]` (A:DLY-12; B:DE-12) Width bal. **Start:** Stereo width raised. **Result:** full
-  spread at the top, none at the bottom. The knob scales only the time-offset spread, and the
-  cross-feed is fixed at 0. **CODE** (A's OTR-14 and B's OTR-12): `SetWidthBalance` and `widthSpreadRaw`
+- **DLY-12** `[SWEEP]` (A:DLY-12; B:DE-12) PONG. **Start:** Feedback raised, Spread at noon.
+  **Result:** at 0 each side's repeats stay on that side; at the top the repeats alternate left, right,
+  left, and no repeat is louder than at 0. **CODE**: `SetPong` and the `CrossFeedPair` call
   (`app/dsp/Delay.hpp`).
 - **DLY-13** `[SWEEP]` (A:DLY-13; B:DE-13) Crush. **Result:** off at 0; the repeats are crushed and
   the dry signal never is.
@@ -1160,7 +1160,7 @@ and OP's 30-minute cap (REC-07).
 | 7 | A:OTR-11, B:OTR-10 | Scene 1/2 set the blend to 0/1 | `HandleAction` `kSceneSelect` | MANUAL (never says) |
 | 8 | A:OTR-12 | a single click drills in | `cellStyle.action = kEncoderPress` | none (sru-20 describes miniapp) |
 | 9 | A:OTR-13 | six ±0.01 cross-VCO depths at launch | `kAudioPitchDetents` | MANUAL (silent) |
-| 10 | A:OTR-14, B:OTR-12 | Width bal scales the spread only; cross-feed is 0 | `SetWidthBalance` | spec froggers-sheaf-parameter-model (ratio clause) |
+| 10 | A:OTR-14, B:OTR-12 | Width bal is gone: Spread is bipolar and slot 12 is PONG, the cross-feed (owner 2026-12-17) | `SetPong` | spec froggers-sheaf-parameter-model (delay-spread-and-pong) |
 | 11 | A:OTR-15 | the Ringmod knob sets amount and carrier together | `Vco::Process` | MANUAL and spec each state half |
 | 12 | B:OTR-11 | plugin BPM is editable when the host reports no tempo | `hostTempoUsable` | spec froggers-vst-host (unconditional) |
 | 13 | both (spec) | three modulation levels; Back goes up one level; the current page button fully exits | `kMaxDrillLevel = 3`; `Back()`; `FroggersCommand`; `ApplyAppCommand` | spec froggers-modulation-slate (two levels, full exit); MANUAL (Back) |

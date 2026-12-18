@@ -944,12 +944,16 @@ no output — an exact bypass.
 **Feedback** (slot 3) — how much of each repeat feeds back for another pass, clamped below 100%
 (98% max) so repeats always eventually die out even at maximum.
 
-**Stereo width** (slot 4) — offsets when the right channel reads the delay line relative to the left;
-at 0 both taps read the same point in the line, and raising the knob spreads the right tap further
-behind the left in time. That time offset is the whole of the widening: the knob sets nothing in the
-feedback path. Feedback (slot 3) and Freeze (slot 5) change how long the repeats last. Near the top
-of Delay time (slot 2), the spread is reduced automatically so the right tap's read position stays
-inside the buffered line.
+**Spread** (slot 4) — sets which side of the delay is heard later, and by how much. At noon, the
+default, both sides read the delay line at the Delay time, and left and right are identical. Turning it
+left delays the right side; turning it right delays the left. The delay grows steadily from nothing at
+noon to 0.35 of the Delay time at either end. A small turn moves the image toward the side that sounds
+first, so a turn left moves it left and a turn right moves it right; further out, at Delay times long
+enough, the two sides become separate echoes, first on one side, then the other. That time offset is
+all Spread does: the later side's repeats come back at its longer spacing, and no level in the feedback
+path changes. Near the top of Delay time (slot 2) the offset is reduced automatically so the later
+side's read stays within the 2 s maximum; at the longest Delay time there is no room left, and both
+sides read at 2 s.
 
 **Freeze** (slot 5) — crossfades the delay's feedback loop from its ordinary level toward full,
 lossless recirculation. Raising it both lets more of each repeat feed back, up to unity gain, and
@@ -971,10 +975,11 @@ every pass reverses again, the repeats then alternate: reversed, forward, revers
 works in chunks one delay time long, at every Delay time up to the 2 s maximum: each chunk is the most
 recent stretch of audio in the delay line, one delay time long, played backward, and the next chunk
 fades in over the last 5 ms of the one before (over its last half, for chunks under 10 ms), so the join
-does not click. Left and right start each chunk at the same moment; when Stereo width gives the right
-side a longer delay, its chunk is taken from audio that much older, so in the reversed playback a sound
-reaches the right side that much earlier than the left, the opposite of the forward repeats. With width
-at 0 both sides play the same audio, however width was set before.
+does not click. Left and right start each chunk at the same moment; when Spread (slot 4) delays one
+side, that side's chunk is taken from audio that much older, so in the reversed playback most sounds
+reach it that much earlier than the other side, the opposite of the forward repeats; a sound near the
+edge of a chunk can instead land in that side's next chunk. With Spread at noon both sides play the
+same audio, however Spread was set before.
 
 **Diffusion** (slot 8) — smears each repeat through a cascade of three short allpass sections applied
 once per repeat, after the feedback write and before the output limiter. At 0 this is an exact bypass;
@@ -1010,9 +1015,12 @@ adds a copy up to 50 ms late, heard as a close double or a comb. High and middle
 the ratio. Low notes drift from it at any Delay time: a bass note can miss by most of a semitone at
 the centre, and by more than one at the top. Below about 100 ms of Delay time every note is pulled.
 
-**Width balance** (`Width bal`, slot 12) — scales the time offset Stereo width (slot 4) produces.
-Full strength at the top of travel (the default); turning it down narrows the spread Stereo width
-can produce, to none at the bottom.
+**Ping-pong** (`PONG`, slot 12) — bounces the repeats between the two sides. At 0, the default, each
+side's repeats stay on that side. Raising it crosses more of each repeat to the other side on its way
+back into the delay, and feeds less of the incoming sound to the right side. At the top the incoming
+sound goes in on the left only: the first repeat sounds on the left, the second on the right, the third
+on the left, and so on. It never makes a repeat louder than it is at 0, and at the top, where the right
+side takes in nothing new, the repeats are quieter overall.
 
 **Crush** (slot 13) — a sample-rate reducer on the feedback tap only, so the repeats get
 progressively more bit-crushed as this is raised. Off at its default of 0; the dry signal is never

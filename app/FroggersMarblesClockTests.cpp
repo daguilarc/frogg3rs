@@ -250,7 +250,15 @@ TEST_CASE(no_random_sh_behaviour_parameter_exists_in_any_bank_and_no_seventh_ban
         return s;
     };
     for (const auto& layout : layouts) {
-        for (const auto& spec : layout.params) {
+        for (std::size_t slot = 0; slot < layout.params.size(); ++slot) {
+            const auto& spec = layout.params[slot];
+            // The Delay page's slot 4 is Spread, the time offset between the two delay channels: a
+            // different mechanism from Marbles' spread, which has no control of its own (owner,
+            // 2026-12-17). Exempt by page, slot and exact name, so any other knob called Spread
+            // still fails here.
+            if (layout.id == FroggersBankId::Delay && slot == 4 && std::string(spec.name) == "Spread") {
+                continue;
+            }
             const std::string name = toLower(std::string(spec.name));
             for (const char* forbidden : forbiddenSubstrings) {
                 REQUIRE_TRUE(name.find(toLower(forbidden)) == std::string::npos);

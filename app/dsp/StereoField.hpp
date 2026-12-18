@@ -32,10 +32,11 @@ struct CrossedPair
     float b;
 };
 
-// `cross` is expected in [0, 0.5]: 0 leaves both arguments unchanged
+// `cross` is expected in [0, 1]: 0 leaves both arguments unchanged
 // (`{a, b}`, an exact identity -- the zero multiply guarantees it rather
-// than relying on the arithmetic to happen to land there), and 0.5 mixes
-// them in equal measure. Which physical signal a caller passes as `a`
+// than relying on the arithmetic to happen to land there), 0.5 mixes
+// them in equal measure, and 1 swaps them (`{b, a}`, exact for the same
+// reason). Which physical signal a caller passes as `a`
 // versus `b` decides whether zero reads as identity or as a full swap --
 // see each call site's own comment.
 inline CrossedPair CrossFeedPair(float a, float b, float cross)

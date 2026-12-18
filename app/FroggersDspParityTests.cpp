@@ -5174,8 +5174,8 @@ TEST_CASE(stereo_delay_send_at_or_below_threshold_returns_silence_and_freezes_st
 
 TEST_CASE(stereo_delay_time_maps_via_expmap_0p001_to_2s) {
     // f2369151^:sim/StereoDelay.hpp:66: baseSeconds = ExpMap(0.001, kMaxDelaySeconds=2.0, dtim).
-    // With dwid=0, timeL/timeR both equal baseSeconds exactly
-    // (widthSpread is zero), so an impulse's return
+    // With dwid=0.5 (Spread at noon), timeL/timeR both equal baseSeconds exactly
+    // (spreadSeconds is zero), so an impulse's return
     // position pins the exact mapped delay time.
     const float sr = 20000.0f;  // low sr keeps the delay short enough to land
                                  // well inside StereoDelay's capacity for this test
@@ -5186,7 +5186,7 @@ TEST_CASE(stereo_delay_time_maps_via_expmap_0p001_to_2s) {
     p.dtim = 0.0f;  // -> baseSeconds = 0.001s = 20 samples at sr=20000
     p.dsnd = 1.0f;
     p.dfbk = 0.0f;
-    p.dwid = 0.0f;
+    p.dwid = 0.5f;
     p.dfrz = 0.0f;
 
     const float expectedSeconds = dsp::ExpMapCompute(0.001f, 2.0f, 0.0f);
@@ -5322,7 +5322,7 @@ TEST_CASE(delay_feedback_loop_stays_bounded_at_max_feedback) {
     p.dtim = 0.0f;   // -> baseSeconds = 0.001s = 48 samples at sr=48000: fast round trips.
     p.dsnd = 1.0f;   // inSignal == bumpIn exactly.
     p.dfbk = 1.0f;   // -> fbk clamps to 0.98 (StereoDelay::Process's own clamp).
-    p.dwid = 0.3f;   // nonzero cross-feed -- exercises both lineL and lineR through the blend.
+    p.dwid = 0.35f;  // Spread: right channel later by 0.3 of the offset range (old Stereo width 0.3) -- both lines read at different times.
     p.dfrz = 0.0f;
 
     const float inputAmplitude = 1.0f;
@@ -5381,7 +5381,7 @@ TEST_CASE(delay_wet_output_stays_at_or_below_limiter_ceiling_at_max_feedback) {
     p.dtim = 0.0f;   // shortest reachable round trip -- this fix's own measured worst case.
     p.dsnd = 1.0f;
     p.dfbk = 1.0f;   // -> fbk clamps to 0.98.
-    p.dwid = 0.3f;
+    p.dwid = 0.35f;
     p.dfrz = 0.0f;
 
     const float ceiling = dsp::OutputLimiter::kDefaultCeiling;  // 1.0 -- shared by wetLimiterL/R and the master.
@@ -5416,7 +5416,7 @@ TEST_CASE(stereo_delay_read_before_buffer_has_filled_is_defined_and_silent) {
     p.dtim = 1.0f;  // -> baseSeconds == kMaxDelaySeconds == 2.0s == capacity in samples
     p.dsnd = 1.0f;
     p.dfbk = 0.0f;
-    p.dwid = 0.0f;
+    p.dwid = 0.5f;
     p.dfrz = 0.0f;
 
     dsp::StereoDelay delayA;
@@ -6434,35 +6434,6 @@ TEST_CASE(stereo_delay_crush_default_knob_is_exact_bypass_freq) {
     REQUIRE_TRUE(delay.crushR.freq >= 1.0f);
 }
 
-// Width balance's own bound, checked across the WHOLE knob range rather
-// than at the default alone, so it holds by construction of the mapping
-// rather than at the one position anybody looked at.
-//
-// Cross-feed is a fixed 0.0f inside Process now, decoupled from both
-// Stereo width and Width balance (dsp/Delay.hpp's own Process, the
-// `const float cross = 0.0f;` call site). A prior version of this test
-// asserted that literal was in [0,1] -- a compile-time truth about a
-// constant the test itself wrote, unable to fail against any change to
-// Process's real cross-feed weight, so it is removed rather than kept as
-// decoration. The width spread's own ceiling, below, is the bound this
-// test actually exercises.
-TEST_CASE(stereo_delay_width_balance_mapping_keeps_spread_at_or_below_todays_max) {
-    dsp::StereoDelay delay;
-    for (int wb = 0; wb <= 20; ++wb) {
-        const float widthBalanceKnob = static_cast<float>(wb) / 20.0f;
-        delay.SetWidthBalance(widthBalanceKnob);
-        for (int dw = 0; dw <= 20; ++dw) {
-            const float dwid = static_cast<float>(dw) / 20.0f;  // p.dwid's own established [0,1] invariant.
-            const float baseSeconds = 2.0f;                     // baseSeconds' own max (kMaxDelaySeconds).
-            const float spread = dwid * baseSeconds * 0.35f * delay.widthBalance;
-            const float spreadCeilingToday = dwid * baseSeconds * 0.35f;
-            REQUIRE_TRUE(spread <= spreadCeilingToday + 1e-6f);    // never exceeds today's own max.
-        }
-    }
-    delay.SetWidthBalance(1.0f);
-    REQUIRE_NEAR(delay.widthBalance, 1.0f, 1e-6);  // default knob reproduces today's 0.35/0.5 ratio exactly.
-}
-
 // dsp::CrossFeedPair (dsp/StereoField.hpp) is identity on both arguments at
 // cross == 0 -- a zero multiply on the other argument, not an argument the
 // arithmetic merely happens to cancel -- and blends them in equal measure at
@@ -6482,26 +6453,28 @@ TEST_CASE(cross_feed_pair_is_identity_at_zero_and_an_equal_blend_at_one_half) {
 // the shared dsp::CrossFeedPair (dsp/StereoField.hpp) instead of carrying its
 // own copy of the weighted average. It passes dL/dR in the same order the
 // prior inline formula already read them, so this stage's own output at a
-// fixed input and knob grid -- including Stereo width's registered default
-// of 0.0 -- must reproduce exactly what production returned before the two
+// fixed input and knob grid -- including Spread's registered default
+// of 0.5 -- must reproduce exactly what production returned before the two
 // stages shared this definition. The literals below were captured by running
 // this same fixture against dsp::StereoDelay::Process before that
 // de-duplication.
-TEST_CASE(stereo_delay_cross_feed_reproduces_its_captured_output_exactly) {
-    // Stereo width no longer drives the cross-feed blend at all -- the
+TEST_CASE(stereo_delay_spread_reproduces_its_captured_output_exactly) {
+    // Spread no longer drives the cross-feed blend at all -- the
     // read-time offset is the only mechanism it moves now, so the left
-    // channel here (whose read time this config does not offset) is
-    // bit-identical at every width setting, and only the right channel's
-    // pinned output still moves with the knob.
+    // channel here (whose read time this config does not offset, Spread at
+    // or below noon) is bit-identical at every setting, and only the right
+    // channel's pinned output still moves with the knob. The literals are
+    // the ones captured at old Stereo width 0, 0.5 and 1, which is Spread
+    // 0.5 (noon), 0.25 and 0.0 (0.5 - 0.5 * old width).
     struct Case {
         float dwid;
         float expectedL;
         float expectedR;
     };
     const Case cases[] = {
-        {0.0f, -0x1.b3d768p-3f, -0x1.b3d768p-3f},
-        {0.5f, -0x1.b3d768p-3f, -0x1.978734p-1f},
-        {1.0f, -0x1.b3d768p-3f, 0x1.27e3d8p-1f},
+        {0.5f, -0x1.b3d768p-3f, -0x1.b3d768p-3f},
+        {0.25f, -0x1.b3d768p-3f, -0x1.978734p-1f},
+        {0.0f, -0x1.b3d768p-3f, 0x1.27e3d8p-1f},
     };
     const float sr = 48000.0f;
     for (const Case& c : cases) {
@@ -6534,7 +6507,7 @@ TEST_CASE(stereo_delay_cross_feed_reproduces_its_captured_output_exactly) {
 // current production. This is Reverb's replacement, protecting the tank as
 // it stands today (the fixed cross-feed swap, the Density diffuser ahead of
 // it, the split damping filters) the way
-// stereo_delay_cross_feed_reproduces_its_captured_output_exactly already
+// stereo_delay_spread_reproduces_its_captured_output_exactly already
 // protects Delay. The literals below were captured by running this same
 // fixture against today's dsp::Reverb::Process.
 //
@@ -6593,7 +6566,7 @@ TEST_CASE(stereo_delay_feedback_drive_at_maximum_does_not_raise_the_per_sample_b
     p.dtim = 0.0f;
     p.dsnd = 1.0f;
     p.dfbk = 1.0f;  // -> fbk clamps to 0.98.
-    p.dwid = 0.3f;
+    p.dwid = 0.35f;
     p.dfrz = 0.0f;
 
     const float inputAmplitude = 1.0f;
@@ -6626,7 +6599,7 @@ Run Render(float feedbackKnob, float driveKnob, const std::vector<float>& input,
     p.dtim = 0.0f;
     p.dsnd = 1.0f;
     p.dfbk = feedbackKnob;
-    p.dwid = 0.0f;
+    p.dwid = 0.5f;
     p.dfrz = 0.0f;
     Run run;
     run.wet.reserve(totalSamples);
@@ -6696,28 +6669,28 @@ TEST_CASE(delay_feedback_drive_past_the_cap_shapes_loud_repeats_at_full_level) {
 
 // The five Delay mappings together, same shape as the FrogBlock version
 // above: at the exact default knob values recorded in FroggersParameters.hpp
-// (0.5f/1.0f/0.5f/1.0f/0.0f for FbDr/FbTn/Harm/WBal/Crsh), a StereoDelay
+// (0.5f/1.0f/0.5f/1.0f/0.0f for FbDr/FbTn/Harm/PONG/Crsh), a StereoDelay
 // wired through the real setters is bit-for-bit identical to one that never
 // calls them, across enough samples (and a nonzero dshf) to exercise the
 // shifter whose ratio SetHarmony sets.
 TEST_CASE(stereo_delay_default_knob_values_reproduce_original_output_exactly) {
     const float sr = 48000.0f;
     dsp::StereoDelay delayOld;
-    delayOld.SetSampleRate(sr);  // never touches SetFeedbackDrive/SetFeedbackTone/SetHarmony/SetWidthBalance/SetCrush.
+    delayOld.SetSampleRate(sr);  // never touches SetFeedbackDrive/SetFeedbackTone/SetHarmony/SetPong/SetCrush.
 
     dsp::StereoDelay delayNew;
     delayNew.SetSampleRate(sr);
     delayNew.SetFeedbackDrive(0.5f);
     delayNew.SetFeedbackTone(1.0f);
     delayNew.SetHarmony(0.5f);
-    delayNew.SetWidthBalance(1.0f);
+    delayNew.SetPong(0.0f);
     delayNew.SetCrush(0.0f);
 
     dsp::DelayParams p;
     p.dtim = 0.3f;
     p.dsnd = 1.0f;
     p.dfbk = 0.6f;
-    p.dwid = 0.4f;
+    p.dwid = 0.3f;
     p.dfrz = 0.1f;
     p.dshf = 0.5f;  // nonzero -- makes the ratio SetHarmony sets audible.
 
@@ -6773,7 +6746,7 @@ TEST_CASE(stereo_delay_diffusion_at_default_zero_is_bit_identical_to_no_diffusio
     delayDirty.diffuserR.section3.xHistory.Write(7, 0.37f);
 
     const dsp::DelayParams p = dsp::MapRowsToDelayParams(
-        /*time=*/0.35f, /*send=*/0.9f, /*feedback=*/0.4f, /*width=*/0.25f,
+        /*time=*/0.35f, /*send=*/0.9f, /*feedback=*/0.4f, /*spread=*/0.375f,
         /*freeze=*/0.0f, /*shift=*/0.2f, /*mix=*/0.6f, /*reverse=*/0.0f, /*diffusion=*/0.0f);
 
     float maxAbsDiffL = 0.0f;
@@ -6803,7 +6776,7 @@ TEST_CASE(stereo_delay_diffusion_at_maximum_differs_measurably_from_no_diffusion
     pOff.dtim = 0.35f;
     pOff.dsnd = 0.9f;
     pOff.dfbk = 0.4f;
-    pOff.dwid = 0.25f;
+    pOff.dwid = 0.375f;
     pOff.dshf = 0.2f;
     pOff.dmix = 0.6f;
     pOff.ddif = 0.0f;
@@ -6848,7 +6821,7 @@ TEST_CASE(stereo_delay_diffusion_state_tracks_the_signal_while_ddif_is_zero) {
     pZero.dtim = 0.35f;
     pZero.dsnd = 0.9f;
     pZero.dfbk = 0.4f;
-    pZero.dwid = 0.25f;
+    pZero.dwid = 0.375f;
     pZero.dshf = 0.2f;
     pZero.dmix = 0.6f;
     pZero.ddif = 0.0f;  // the whole point: diffusion OFF for this entire run.
@@ -6892,7 +6865,7 @@ TEST_CASE(stereo_delay_diffusion_midpoint_differs_from_both_endpoints) {
     p0.dtim = 0.35f;
     p0.dsnd = 0.9f;
     p0.dfbk = 0.4f;
-    p0.dwid = 0.25f;
+    p0.dwid = 0.375f;
     p0.dshf = 0.2f;
     p0.dmix = 0.6f;
     p0.ddif = 0.0f;
@@ -6953,7 +6926,7 @@ TEST_CASE(stereo_delay_diffusion_does_not_raise_wet_output_beyond_limiter_ceilin
     p.dtim = 0.0f;  // shortest reachable round trip -- same worst case as the pre-existing ceiling test.
     p.dsnd = 1.0f;
     p.dfbk = 1.0f;  // -> fbk clamps to 0.98.
-    p.dwid = 0.3f;
+    p.dwid = 0.35f;
     p.ddif = 1.0f;  // diffuser maximally engaged.
 
     const float ceiling = dsp::OutputLimiter::kDefaultCeiling;  // 1.0 -- shared by wetLimiterL/R and the master.
@@ -7006,7 +6979,7 @@ TEST_CASE(stereo_delay_reverse_blend_at_default_zero_is_bit_identical_to_no_reve
     delayDirty.reverser.fading = true;
 
     const dsp::DelayParams p = dsp::MapRowsToDelayParams(
-        /*time=*/0.35f, /*send=*/0.9f, /*feedback=*/0.4f, /*width=*/0.25f,
+        /*time=*/0.35f, /*send=*/0.9f, /*feedback=*/0.4f, /*spread=*/0.375f,
         /*freeze=*/0.0f, /*shift=*/0.2f, /*mix=*/0.6f, /*reverse=*/0.0f, /*diffusion=*/0.0f);
 
     float maxAbsDiffL = 0.0f;
@@ -7055,7 +7028,7 @@ TEST_CASE(stereo_delay_reverse_blend_at_maximum_time_reverses_a_sharp_attack_slo
     pFwd.dtim = 0.6f;
     pFwd.dsnd = 1.0f;
     pFwd.dfbk = 0.0f;
-    pFwd.dwid = 0.0f;
+    pFwd.dwid = 0.5f;
     pFwd.dmix = 1.0f;
     pFwd.drev = 0.0f;
 
@@ -7156,7 +7129,7 @@ TEST_CASE(stereo_delay_reverse_blend_midpoint_differs_from_both_endpoints) {
     p0.dtim = 0.35f;
     p0.dsnd = 0.9f;
     p0.dfbk = 0.4f;
-    p0.dwid = 0.25f;
+    p0.dwid = 0.375f;
     p0.dshf = 0.2f;
     p0.dmix = 0.6f;
     p0.drev = 0.0f;
@@ -7202,7 +7175,7 @@ TEST_CASE(stereo_delay_reverse_blend_wrap_crossfade_bounds_the_sample_to_sample_
     p.dtim = 0.3f;
     p.dsnd = 1.0f;
     p.dfbk = 0.0f;
-    p.dwid = 0.0f;
+    p.dwid = 0.5f;
     p.dmix = 1.0f;
     p.drev = 1.0f;  // pure reverse tap -- isolates the wrap's own click, undiluted by any forward-tap contribution.
 
@@ -7243,7 +7216,7 @@ TEST_CASE(stereo_delay_reverse_state_tracks_the_signal_while_drev_is_zero) {
     pZero.dtim = 0.35f;
     pZero.dsnd = 0.9f;
     pZero.dfbk = 0.4f;
-    pZero.dwid = 0.25f;
+    pZero.dwid = 0.375f;
     pZero.dshf = 0.2f;
     pZero.dmix = 0.6f;
     pZero.drev = 0.0f;  // the whole point: reverse blend OFF for this entire run.
@@ -7285,7 +7258,7 @@ TEST_CASE(stereo_delay_reverse_blend_does_not_raise_wet_output_beyond_limiter_ce
     p.dtim = 0.0f;  // shortest reachable round trip -- same worst case as the pre-existing ceiling test.
     p.dsnd = 1.0f;
     p.dfbk = 1.0f;  // -> fbk clamps to 0.98.
-    p.dwid = 0.3f;
+    p.dwid = 0.35f;
     p.drev = 1.0f;  // reverse tap maximally engaged.
 
     const float ceiling = dsp::OutputLimiter::kDefaultCeiling;  // 1.0 -- shared by wetLimiterL/R and the master.
@@ -7375,6 +7348,185 @@ std::vector<float> MeasureFreezeRoundTripPeaks(dsp::StereoDelay& delay, const ds
     return peaks;
 }
 
+// openspec/changes/delay-spread-and-pong, "Spread delays the side its knob turns away from, and
+// Ping-pong alternates the repeats". An impulse at Feedback 0 gives one echo per channel; the centroid
+// of its (interpolated) samples is when that channel's read lands.
+namespace spread_pong {
+
+struct Echo {
+    double l = 0.0, r = 0.0;  // centroid, in samples after the impulse
+    std::vector<float> wetL, wetR;
+};
+
+Echo FirstEchoes(float dtim, float spread, float sr) {
+    dsp::StereoDelay delay;
+    delay.SetSampleRate(sr);
+    dsp::DelayParams p;
+    p.dtim = dtim;
+    p.dsnd = 1.0f;
+    p.dfbk = 0.0f;
+    p.dwid = spread;
+    Echo e;
+    double sumL = 0.0, weightL = 0.0, sumR = 0.0, weightR = 0.0;
+    for (int i = 0; i < static_cast<int>(sr); ++i) {
+        const dsp::DelayWetPair wet = delay.Process(i == 0 ? 0.5f : 0.0f, p);  // 0.5 stays under the wet limiter
+        e.wetL.push_back(wet.l);
+        e.wetR.push_back(wet.r);
+        sumL += static_cast<double>(std::fabs(wet.l)) * i;
+        weightL += std::fabs(wet.l);
+        sumR += static_cast<double>(std::fabs(wet.r)) * i;
+        weightR += std::fabs(wet.r);
+    }
+    e.l = weightL > 0.0 ? sumL / weightL : -1.0;
+    e.r = weightR > 0.0 ? sumR / weightR : -1.0;
+    return e;
+}
+
+}  // namespace spread_pong
+
+TEST_CASE(delay_spread_delays_the_side_its_knob_turns_away_from) {
+    const float sr = 48000.0f;
+    const float dtim = std::log(0.3f / 0.001f) / std::log(2.0f / 0.001f);  // 0.3 s
+    const double base = static_cast<double>(dsp::ExpMapCompute(0.001f, dsp::StereoDelay::kMaxDelaySeconds, dtim)) * sr;
+    for (const float spread : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+        const spread_pong::Echo e = spread_pong::FirstEchoes(dtim, spread, sr);
+        const double later = base * (1.0 + 0.35 * std::fabs(2.0 * spread - 1.0));
+        const double expectedL = spread > 0.5f ? later : base;
+        const double expectedR = spread < 0.5f ? later : base;
+        std::cout << "  [spread] " << spread << ": left echo " << e.l << " (expected " << expectedL << "), right echo " << e.r
+                  << " (expected " << expectedR << ")\n";
+        REQUIRE_TRUE(std::fabs(e.l - expectedL) < 1.0);
+        REQUIRE_TRUE(std::fabs(e.r - expectedR) < 1.0);
+        if (spread == 0.5f) {
+            REQUIRE_TRUE(e.wetL == e.wetR);  // identical at every sample, not merely close
+        }
+    }
+}
+
+// An impulse at Delay time 0.1 s: repeat j sits around j * 4800 samples. The alternation is checked
+// with an impulse of 0.1 at Feedback 0.5; the level claim also with loud and driven settings, where
+// the in-loop saturator is far from linear.
+TEST_CASE(delay_ping_pong_alternates_repeats_at_its_top) {
+    const float sr = 48000.0f;
+    const float dtim = std::log(0.1f / 0.001f) / std::log(2.0f / 0.001f);
+    const int period = static_cast<int>(std::lround(dsp::ExpMapCompute(0.001f, 2.0f, dtim) * sr));
+    constexpr int kRepeats = 6;
+    const auto repeatEnergies = [&](float pong, float impulse = 0.1f, float feedback = 0.5f, float drive = 0.5f) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
+        delay.SetPong(pong);
+        delay.SetFeedbackDrive(drive);
+        dsp::DelayParams p;
+        p.dtim = dtim;
+        p.dsnd = 1.0f;
+        p.dfbk = feedback;
+        std::array<std::array<double, 2>, kRepeats + 1> energy{};
+        for (int i = 0; i < (kRepeats + 1) * period; ++i) {
+            const dsp::DelayWetPair wet = delay.Process(i == 0 ? impulse : 0.0f, p);
+            const int j = (i + period / 2) / period;  // nearest repeat
+            if (j >= 1 && j <= kRepeats) {
+                energy[j][0] += static_cast<double>(wet.l) * wet.l;
+                energy[j][1] += static_cast<double>(wet.r) * wet.r;
+            }
+        }
+        return energy;
+    };
+    const auto off = repeatEnergies(0.0f);
+    const auto top = repeatEnergies(1.0f);
+    for (int j = 1; j <= kRepeats; ++j) {
+        const bool odd = j % 2 == 1;
+        const double on = odd ? top[j][0] : top[j][1];
+        const double across = odd ? top[j][1] : top[j][0];
+        std::cout << "  [ping-pong] repeat " << j << ": at the top " << (odd ? "left " : "right ") << on << ", other side "
+                  << across << "; at 0 left " << off[j][0] << ", right " << off[j][1] << "\n";
+        REQUIRE_TRUE(on > 0.0);
+        REQUIRE_TRUE(on >= 1.0e6 * across);
+        REQUIRE_TRUE(off[j][0] > 0.0);
+        REQUIRE_TRUE(std::fabs(off[j][0] - off[j][1]) <= 1.0e-9 * off[j][0]);
+    }
+    // Partway up the crossing and the steering both ramp. The right line takes 1 - p of the input,
+    // so the first repeat's right/left amplitude is 1 - p; the second is the first crossed by p:
+    // left (1 - p) * 1 + p * (1 - p), right (1 - p) * (1 - p) + p * 1, a ratio of (1 - p + p^2) / (1 - p^2).
+    // Measured as energy ratios, square roots taken; 2 % covers the saturator's curvature at 0.05.
+    for (const float pong : {0.25f, 0.5f, 0.75f}) {
+        const auto e = repeatEnergies(pong);
+        const double first = std::sqrt(e[1][1] / e[1][0]);
+        const double second = std::sqrt(e[2][1] / e[2][0]);
+        const double wantFirst = 1.0 - pong;
+        const double wantSecond = (1.0 - pong + pong * pong) / (1.0 - pong * pong);
+        std::cout << "  [ping-pong] " << pong << ": first repeat right/left " << first << " (want " << wantFirst
+                  << "), second " << second << " (want " << wantSecond << ")\n";
+        REQUIRE_TRUE(std::fabs(first - wantFirst) <= 0.02 * wantFirst);
+        REQUIRE_TRUE(std::fabs(second - wantSecond) <= 0.02 * wantSecond);
+    }
+    double closest = 0.0;  // the largest repeat energy at Ping-pong up over the same repeat at 0
+    for (const float impulse : {0.1f, 0.5f, 0.9f}) {
+        for (const float feedback : {0.5f, 0.9f}) {
+            for (const float drive : {0.5f, 1.0f}) {
+                const auto base = repeatEnergies(0.0f, impulse, feedback, drive);
+                for (const float pong : {0.5f, 1.0f}) {
+                    const auto up = repeatEnergies(pong, impulse, feedback, drive);
+                    for (int j = 1; j <= kRepeats; ++j) {
+                        const double ratio = (up[j][0] + up[j][1]) / (base[j][0] + base[j][1]);
+                        closest = std::max(closest, ratio);
+                        REQUIRE_TRUE(ratio <= 1.0 + 1.0e-6);
+                    }
+                }
+            }
+        }
+    }
+    std::cout << "  [ping-pong] loudest repeat with Ping-pong up, over the same repeat at 0: " << closest << "\n";
+}
+
+// Ping-pong at its top with each other Delay control moved off its default in turn. The right line
+// then takes in nothing, so at Feedback 0 the right output is exactly silent, and anything it plays
+// at Feedback 0.5 arrived by the crossing. Freeze raises the loop's feedback by itself, so under
+// Freeze only the crossing half is checked. With the Freeze latch, the impulse is let in first and the
+// latch pressed straight after it, before the first repeat, so whatever the right side plays was
+// carried across while held.
+TEST_CASE(delay_ping_pong_steers_and_crosses_under_every_other_delay_control) {
+    const float sr = 48000.0f;
+    struct Setting { const char* name; float spread, reverse, shift, freeze; bool latch; };
+    const Setting settings[] = {
+        {"defaults", 0.5f, 0.0f, 0.0f, 0.0f, false}, {"Spread 0.25", 0.25f, 0.0f, 0.0f, 0.0f, false},
+        {"Spread 0.75", 0.75f, 0.0f, 0.0f, 0.0f, false}, {"Reverse 1", 0.5f, 1.0f, 0.0f, 0.0f, false},
+        {"Shift 1", 0.5f, 0.0f, 1.0f, 0.0f, false}, {"Freeze 0.5", 0.5f, 0.0f, 0.0f, 0.5f, false},
+        {"Freeze latched", 0.5f, 0.0f, 0.0f, 0.0f, true}};
+    for (const Setting& setting : settings) {
+        for (const float feedback : {0.0f, 0.5f}) {
+            if ((setting.latch || setting.freeze > 0.0f) && feedback == 0.0f) {
+                continue;  // Freeze raises the loop's feedback itself; only the crossing half applies
+            }
+            dsp::StereoDelay delay;
+            delay.SetSampleRate(sr);
+            delay.SetPong(1.0f);
+            dsp::DelayParams p;
+            p.dtim = std::log(0.1f / 0.001f) / std::log(2.0f / 0.001f);
+            p.dsnd = 1.0f;
+            p.dfbk = feedback;
+            p.dwid = setting.spread;
+            p.drev = setting.reverse;
+            p.dshf = setting.shift;
+            p.dfrz = setting.freeze;
+            double right = 0.0, left = 0.0;
+            for (int i = 0; i < static_cast<int>(1.5f * sr); ++i) {
+                p.dfrzLatched = setting.latch && i > 0;  // pressed before the first repeat comes round
+                const dsp::DelayWetPair wet = delay.Process(i == 0 ? 0.1f : 0.0f, p);
+                right += static_cast<double>(wet.r) * wet.r;
+                left += static_cast<double>(wet.l) * wet.l;
+            }
+            std::cout << "  [ping-pong under " << setting.name << ", Feedback " << feedback << "] left " << left
+                      << ", right " << right << "\n";
+            REQUIRE_TRUE(left > 1.0e-6);
+            if (feedback == 0.0f) {
+                REQUIRE_TRUE(right == 0.0);
+            } else {
+                REQUIRE_TRUE(right > 1.0e-6);
+            }
+        }
+    }
+}
+
 // openspec/specs/froggers-sheaf-parameter-model/spec.md, "Reverse blend reads only audio the line
 // still holds, with left and right together". The backward read travels away from the write head
 // at two samples per sample, so over one sweep it reaches twice the sweep's length.
@@ -7395,7 +7547,7 @@ TEST_CASE(delay_reverse_read_never_runs_off_the_end_of_the_line) {
     const float line = static_cast<float>(dsp::StereoDelay::LineLengthForSampleRate(sr));
     constexpr float kStep = 1.0e-6f;  // ramp increment; stays far under the wet limiter's threshold
     for (const float seconds : {0.5f, 0.99f, 1.01f, 1.5f, 2.0f}) {
-        for (const float width : {0.0f, 1.0f}) {
+        for (const float spread : {0.0f, 0.5f, 1.0f}) {  // each end and the centre
             dsp::StereoDelay delay;
             delay.SetSampleRate(sr);
             dsp::DelayParams p;
@@ -7403,7 +7555,7 @@ TEST_CASE(delay_reverse_read_never_runs_off_the_end_of_the_line) {
             p.dsnd = 1.0f;
             p.dfbk = 0.0f;
             p.drev = 1.0f;
-            p.dwid = width;
+            p.dwid = spread;
             const int total = static_cast<int>(9.0f * sr);
             float previousAgeL = 0.0f, previousAgeR = 0.0f, largestJump = 0.0f;
             for (int i = 0; i < total; ++i) {
@@ -7416,24 +7568,24 @@ TEST_CASE(delay_reverse_read_never_runs_off_the_end_of_the_line) {
                 previousAgeL = ageL;
                 previousAgeR = ageR;
             }
-            std::cout << "  reverse, time " << seconds << " s, width " << width << ": largest one-sample change in the age read "
+            std::cout << "  reverse, time " << seconds << " s, Spread " << spread << ": largest one-sample change in the age read "
                       << largestJump << " samples (line " << line << ")\n";
             REQUIRE_TRUE(largestJump < line / 2.0f);
         }
     }
 }
 
-// The same ramp at full Reverse while Delay time and Stereo width wander, with a jump to a random
-// point of each knob's travel every half second. A jump of width moves the right channel's read by
-// its whole offset, up to about an eighth of the line, in one sample; a read that wraps moves by
+// The same ramp at full Reverse while Delay time and Spread wander over their whole travel, with a
+// jump to a random point of each every half second. A jump of Spread moves the later channel's read
+// by its whole offset, up to about an eighth of the line, in one sample; a read that wraps moves by
 // nearly the whole line. First, the jump the random walk rarely lands on: late in a 2 s sweep, the
-// time halves and width goes to its top, so the sweep's last reads plus the right channel's new
-// offset would reach past the line.
-TEST_CASE(delay_reverse_read_stays_inside_the_line_while_time_and_width_move) {
+// time halves and Spread goes to an end, so the sweep's last reads plus the later channel's new
+// offset would reach past the line -- once to each end, so each channel is the later one once.
+TEST_CASE(delay_reverse_read_stays_inside_the_line_while_time_and_spread_move) {
     const float sr = 48000.0f;
     const float line = static_cast<float>(dsp::StereoDelay::LineLengthForSampleRate(sr));
     constexpr float kStep = 1.0e-6f;
-    {
+    for (const float spreadEnd : {0.0f, 1.0f}) {
         dsp::StereoDelay delay;
         delay.SetSampleRate(sr);
         dsp::DelayParams p;
@@ -7441,7 +7593,7 @@ TEST_CASE(delay_reverse_read_stays_inside_the_line_while_time_and_width_move) {
         p.dsnd = 1.0f;
         p.dfbk = 0.0f;
         p.drev = 1.0f;
-        p.dwid = 0.0f;
+        p.dwid = 0.5f;
         bool jumped = false;
         float previousAgeL = 0.0f, previousAgeR = 0.0f, largestJump = 0.0f;
         for (int i = 0; i < static_cast<int>(9.0f * sr); ++i) {
@@ -7452,14 +7604,14 @@ TEST_CASE(delay_reverse_read_stays_inside_the_line_while_time_and_width_move) {
                 largestJump = std::max({largestJump, std::fabs(ageL - previousAgeL), std::fabs(ageR - previousAgeR)});
                 if (!jumped && ageL > 2.0f * 1.9f * sr) {  // 1.9 s into a 2 s sweep
                     p.dtim = reverse_read::KnobForSeconds(1.0f);
-                    p.dwid = 1.0f;
+                    p.dwid = spreadEnd;
                     jumped = true;
                 }
             }
             previousAgeL = ageL;
             previousAgeR = ageR;
         }
-        std::cout << "  reverse, 2 s to 1 s with width up late in a sweep: largest one-sample change in the age read "
+        std::cout << "  reverse, 2 s to 1 s with Spread to " << spreadEnd << " late in a sweep: largest one-sample change in the age read "
                   << largestJump << " samples (line " << line << ")\n";
         REQUIRE_TRUE(jumped);
         REQUIRE_TRUE(largestJump < line / 2.0f);
@@ -7494,25 +7646,26 @@ TEST_CASE(delay_reverse_read_stays_inside_the_line_while_time_and_width_move) {
             previousAgeL = ageL;
             previousAgeR = ageR;
         }
-        std::cout << "  reverse, moving time and width, seed " << seed << ": largest one-sample change in the age read "
+        std::cout << "  reverse, moving time and Spread, seed " << seed << ": largest one-sample change in the age read "
                   << largestJump << " samples (line " << line << ")\n";
         REQUIRE_TRUE(largestJump < line / 2.0f);
     }
 }
 
 // The same ramp, at steady settings: each reversed chunk is one delay time long, so a sweep's oldest
-// read is twice the delay time old, the longest time included and with width spending the rest of
-// the forward reach. The crossfade into the next sweep starts `fade` samples before the sweep ends
+// read is twice the delay time old, the longest time included and with Spread spending the rest of
+// the forward reach on either side. The crossfade into the next sweep starts `fade` samples before the sweep ends
 // and blends the two reads, so the oldest age the ramp shows is twice the delay time less up to
 // two crossfades. The sweep's own last reads, which the crossfade makes nearly silent, run a few
-// samples past twice the delay time; read from the sweep's state, every read, the right channel's
-// offset included, stays short of where ReverseReadAt would have to hold it. The right channel reads
-// the same sweep, older by its width offset at every sample, crossfades included.
+// samples past twice the delay time; read from the sweep's state, every read, the later channel's
+// offset included, stays short of where ReverseReadAt would have to hold it. The later channel reads
+// the same sweep, older by its Spread offset at every sample, crossfades included.
 TEST_CASE(delay_reverse_chunk_is_one_full_delay_time_up_to_the_longest) {
     for (const float sr : {48000.0f, 192000.0f}) {
         const float kStep = 1.0e-6f * 48000.0f / sr;  // keeps the ramp under 0.5, far below the wet limiter
         const float fade = dsp::StereoDelay::kReverseWrapCrossfadeSeconds * sr;
-        for (const auto& [seconds, width] : {std::pair{1.0f, 0.0f}, std::pair{1.5f, 1.0f}, std::pair{2.0f, 0.0f}}) {
+        for (const auto& [seconds, spreadKnob] :
+             {std::pair{1.0f, 0.5f}, std::pair{1.5f, 0.0f}, std::pair{1.5f, 1.0f}, std::pair{2.0f, 0.5f}}) {
             dsp::StereoDelay delay;
             delay.SetSampleRate(sr);
             dsp::DelayParams p;
@@ -7520,10 +7673,13 @@ TEST_CASE(delay_reverse_chunk_is_one_full_delay_time_up_to_the_longest) {
             p.dsnd = 1.0f;
             p.dfbk = 0.0f;
             p.drev = 1.0f;
-            p.dwid = width;
+            p.dwid = spreadKnob;
             const int window = static_cast<int>(seconds * sr);
-            // Process() caps the right channel's time at the forward reach, 2 s.
-            const float spread = (std::min(2.0f, seconds * (1.0f + 0.35f * width)) - seconds) * sr;
+            // Process() caps the later channel's time at the forward reach, 2 s. Below the centre the
+            // right channel is the later one, above it the left.
+            const float spread =
+                (std::min(2.0f, seconds * (1.0f + 0.35f * std::fabs(2.0f * spreadKnob - 1.0f))) - seconds) * sr;
+            const bool leftLater = spreadKnob > 0.5f;
             const float limit = static_cast<float>(dsp::StereoDelay::LineLengthForSampleRate(sr)) -
                                 dsp::StereoDelay::kReverseEdgeSamples;
             float oldest = 0.0f, oldestState = 0.0f, offsetError = 0.0f;
@@ -7532,15 +7688,17 @@ TEST_CASE(delay_reverse_chunk_is_one_full_delay_time_up_to_the_longest) {
                 if (i > 2 * window) {  // the line holds two delay times of written audio from here on
                     const float ageL = static_cast<float>(i) - wet.l / kStep;
                     const float ageR = static_cast<float>(i) - wet.r / kStep;
-                    oldest = std::max(oldest, ageL);
-                    offsetError = std::max(offsetError, std::fabs(ageR - ageL - spread));
+                    const float ageEarlier = leftLater ? ageR : ageL;
+                    const float ageLater = leftLater ? ageL : ageR;
+                    oldest = std::max(oldest, ageEarlier);
+                    offsetError = std::max(offsetError, std::fabs(ageLater - ageEarlier - spread));
                 }
                 oldestState = std::max({oldestState, delay.reverser.age, delay.reverser.fading ? delay.reverser.fadeAge : 0.0f});
             }
-            std::cout << "  reverse, " << sr << " Hz, time " << seconds << " s, width " << width
-                      << ": oldest age read " << oldest << " samples (twice the time " << 2.0f * seconds * sr
-                      << "); oldest in the sweep's state plus the right offset " << oldestState + spread << " of " << limit
-                      << "; right minus left age off the offset by at most " << offsetError << "\n";
+            std::cout << "  reverse, " << sr << " Hz, time " << seconds << " s, Spread " << spreadKnob
+                      << ": oldest age the earlier channel reads " << oldest << " samples (twice the time " << 2.0f * seconds * sr
+                      << "); oldest in the sweep's state plus the later offset " << oldestState + spread << " of " << limit
+                      << "; later minus earlier age off the offset by at most " << offsetError << "\n";
             REQUIRE_TRUE(oldest > 2.0f * seconds * sr - 4.0f * fade);
             REQUIRE_TRUE(oldestState + spread <= limit);
             REQUIRE_TRUE(offsetError < 2.0f);
@@ -7575,11 +7733,12 @@ TEST_CASE(delay_reverse_sweep_restarts_when_the_line_is_cleared_or_the_rate_chan
     }
 }
 
-// Full Reverse, Feedback 0, a mono input: Stereo width raised for two seconds and returned to 0.
-// Both lines hold the same audio throughout, so once width is back at 0 the two channels must be
-// identical, as they were before width moved.
-TEST_CASE(delay_reverse_keeps_left_and_right_together_after_width_returns_to_zero) {
+// Full Reverse, Feedback 0, a mono input: Spread turned to one side for two seconds and returned to
+// its centre, once to each side. Both lines hold the same audio throughout, so once Spread is back at
+// the centre the two channels must be identical, as they were before it moved.
+TEST_CASE(delay_reverse_keeps_left_and_right_together_after_spread_returns_to_centre) {
     const float sr = 48000.0f;
+    for (const float turnedTo : {0.2f, 0.8f})
     for (const float seconds : {0.1f, 0.4f, 1.5f}) {
         dsp::StereoDelay delay;
         delay.SetSampleRate(sr);
@@ -7591,7 +7750,7 @@ TEST_CASE(delay_reverse_keeps_left_and_right_together_after_width_returns_to_zer
         float largest = 0.0f, energy = 0.0f;
         const int total = static_cast<int>(8.0f * sr);
         for (int i = 0; i < total; ++i) {
-            p.dwid = (i > static_cast<int>(1.0f * sr) && i < static_cast<int>(3.0f * sr)) ? 0.6f : 0.0f;
+            p.dwid = (i > static_cast<int>(1.0f * sr) && i < static_cast<int>(3.0f * sr)) ? turnedTo : 0.5f;
             const float x = 0.5f * std::sin(2.0f * 3.14159265f * 200.0f * static_cast<float>(i) / sr);
             const dsp::DelayWetPair wet = delay.Process(x, p);
             if (i > static_cast<int>(6.0f * sr)) {
@@ -7599,7 +7758,8 @@ TEST_CASE(delay_reverse_keeps_left_and_right_together_after_width_returns_to_zer
                 energy += wet.l * wet.l;
             }
         }
-        std::cout << "  reverse, time " << seconds << " s: largest |L - R| after width returns to 0: " << largest << "\n";
+        std::cout << "  reverse, time " << seconds << " s, Spread turned to " << turnedTo
+                  << ": largest |L - R| after it returns to the centre: " << largest << "\n";
         REQUIRE_TRUE(energy > 1.0f);  // the tap is sounding
         REQUIRE_TRUE(largest == 0.0f);
     }
@@ -7669,7 +7829,7 @@ TEST_CASE(stereo_delay_freeze_at_default_reproduces_pinned_original_output_throu
     delay.SetFeedbackDrive(0.437f);  // -> fbDrive ~= 0.840 (ExpMapCompute(0.25,4,0.437)); see comment above.
 
     const dsp::DelayParams p = dsp::MapRowsToDelayParams(
-        /*time=*/0.0f, /*send=*/1.0f, /*feedback=*/0.6f, /*width=*/0.25f,
+        /*time=*/0.0f, /*send=*/1.0f, /*feedback=*/0.6f, /*spread=*/0.375f,
         /*freeze=*/0.0f, /*shift=*/0.0f, /*mix=*/0.6f, /*reverse=*/0.0f, /*diffusion=*/0.0f);
 
     dsp::DelayWetPair lastWet{};
@@ -7796,7 +7956,7 @@ TEST_CASE(stereo_delay_freeze_latched_grows_the_loop_measurably_beyond_unlatched
     pLatched.dtim = 0.0f;
     pLatched.dsnd = 1.0f;
     pLatched.dfbk = 0.6f;
-    pLatched.dwid = 0.0f;
+    pLatched.dwid = 0.5f;
     pLatched.dfrz = 1.0f;          // per the trap warning: dfrz alone, even at its own max, cannot exceed the hold.
     pLatched.dfrzLatched = true;   // the override -- this field is what must do the work.
 
@@ -7853,7 +8013,7 @@ TEST_CASE(stereo_delay_freeze_latched_below_centre_feedback_drive_does_not_grow)
     p.dtim = 0.0f;
     p.dsnd = 1.0f;
     p.dfbk = 0.6f;
-    p.dwid = 0.0f;
+    p.dwid = 0.5f;
     p.dfrz = 1.0f;
     p.dfrzLatched = true;
 
@@ -7890,7 +8050,7 @@ TEST_CASE(stereo_delay_freeze_releasing_the_latch_after_running_hot_decays_towar
     p.dtim = 0.0f;
     p.dsnd = 1.0f;
     p.dfbk = 0.15f;  // -> fbk == 0.15; released product 0.15*4.0 == 0.6, below unity.
-    p.dwid = 0.0f;
+    p.dwid = 0.5f;
     p.dfrz = 1.0f;
     p.dfrzLatched = true;
 
@@ -7950,7 +8110,7 @@ TEST_CASE(stereo_delay_freeze_midpoint_differs_from_both_endpoints) {
     delay1.SetFeedbackDrive(1.0f);
 
     const dsp::DelayParams p0 = dsp::MapRowsToDelayParams(
-        /*time=*/0.0f, /*send=*/1.0f, /*feedback=*/0.6f, /*width=*/0.0f,
+        /*time=*/0.0f, /*send=*/1.0f, /*feedback=*/0.6f, /*spread=*/0.5f,
         /*freeze=*/0.0f, /*mod=*/0.0f, /*mix=*/0.6f, /*reverse=*/0.0f, /*diffusion=*/0.0f);
     dsp::DelayParams pHalf = p0;
     pHalf.dfrz = 0.5f;
@@ -8827,7 +8987,7 @@ TEST_CASE(delay_wet_dry_leaves_dry_untouched_while_send_is_closed_and_moves_it_o
         delay.SetFeedbackDrive(0.5f);  // slot 9 default.
         delay.SetFeedbackTone(1.0f);   // slot 10 default.
         delay.SetHarmony(0.5f);        // slot 11 default.
-        delay.SetWidthBalance(1.0f);   // slot 12 default.
+        delay.SetPong(0.0f);           // slot 12 default.
         delay.SetCrush(0.0f);          // slot 13 default.
 
         std::vector<float> dryIn(kSamples);
@@ -8838,7 +8998,7 @@ TEST_CASE(delay_wet_dry_leaves_dry_untouched_while_send_is_closed_and_moves_it_o
             dryIn[i] = input;
             const dsp::DelayParams params = dsp::MapRowsToDelayParams(
                 /*timeKnob01=*/0.0f, /*sendKnob01=*/sendKnob, /*feedbackKnob01=*/0.0f,
-                /*widthKnob01=*/0.0f, /*freezeKnob01=*/0.0f, /*shiftKnob01=*/0.0f,
+                /*spreadKnob01=*/0.5f, /*freezeKnob01=*/0.0f, /*shiftKnob01=*/0.0f,
                 /*mixKnob01=*/wetMixKnob, /*reverseKnob01=*/0.0f, /*diffusionKnob01=*/0.0f);
             const dsp::DelayWetPair wet = delay.Process(input, params);
             out[i] = delay.ToStereo(input, wet, params.dmix);
@@ -9105,13 +9265,13 @@ struct Correlation {
     }
 };
 
-// Shared stimulus and measurement for both stereo-delay width-travel checks
+// Shared stimulus and measurement for both stereo-delay Spread-travel checks
 // below: same fixed-seed noise burst, same 50 Hz shaper, same warmup and
 // measure lengths, same MapRowsToDelayParams call with send=1.0f. Feedback
 // and width are the only knobs that vary between call sites, so both tests
 // drive the identical rig and differ only in which point on it they read.
 static std::tuple<double, double, double, double> MeasureStereoDelayCorrelationAndBalance(
-    float feedback, float widthKnob) {
+    float feedback, float spreadKnob) {
     constexpr float sampleRate = 48000.0f;
     constexpr int kWarmupSamples = 12000;
     constexpr int kMeasureSamples = 12000;
@@ -9129,7 +9289,7 @@ static std::tuple<double, double, double, double> MeasureStereoDelayCorrelationA
     shaper.SetAlphaFromNatFreq(50.0f / sampleRate);
 
     const dsp::DelayParams p = dsp::MapRowsToDelayParams(
-        /*time=*/0.3f, /*send=*/1.0f, /*feedback=*/feedback, /*width=*/widthKnob,
+        /*time=*/0.3f, /*send=*/1.0f, /*feedback=*/feedback, /*spread=*/spreadKnob,
         /*freeze=*/0.0f, /*mod=*/0.0f, /*mix=*/1.0f, /*reverse=*/0.0f, /*diffusion=*/0.0f);
 
     Correlation corr;
@@ -9151,9 +9311,9 @@ static std::tuple<double, double, double, double> MeasureStereoDelayCorrelationA
     return std::make_tuple(std::abs(corr.Value()), balance, rmsL, rmsR);
 }
 
-// Feedback-path cross-feed is fixed at zero, so widthSpread's read-time
-// offset is the only mechanism Stereo width drives; this checks that the
-// resulting pair decorrelates across the width travel, stays level-balanced,
+// Feedback-path cross-feed is zero at Ping-pong's default, so Spread's read-time
+// offset is the only mechanism it drives; this checks that the
+// resulting pair decorrelates across each half of the Spread travel, stays level-balanced,
 // and never goes dead. Bounds and grid points come from a prior local
 // measurement of this same repaired law, recorded alongside this file's own
 // research notes: correlation stays under 0.55 and the level-balance ratio
@@ -9164,23 +9324,27 @@ static std::tuple<double, double, double, double> MeasureStereoDelayCorrelationA
 // one-pole lowpass -- rather than white noise, which saturates the
 // correlation probe at the first step and gives no dynamic range across the
 // travel.
-TEST_CASE(stereo_delay_cross_feed_removal_decorrelates_the_feedback_pair_across_width) {
+TEST_CASE(stereo_delay_spread_decorrelates_the_feedback_pair_across_its_travel) {
     const float widths[] = {0.25f, 0.50f, 0.75f, 1.00f};
-    double prevCorr = 2.0;  // above any reachable |corr|, so the first row's ordering check is vacuous.
-    for (float w : widths) {
-        const auto [corrAbs, balance, rmsL, rmsR] = MeasureStereoDelayCorrelationAndBalance(0.7f, w);
-        std::cout << "  [delay cross-feed removal] width=" << w << " |corr|=" << corrAbs
-                  << " balance=" << balance << "\n";
-        REQUIRE_TRUE(std::isfinite(rmsL) && rmsL != 0.0 && std::isfinite(rmsR) && rmsR != 0.0);  // liveness: this row's channels are neither dead nor non-finite.
-        REQUIRE_TRUE(corrAbs < 0.55);
-        REQUIRE_TRUE(balance < 0.06);
-        REQUIRE_TRUE(corrAbs < prevCorr);  // strictly falling row-to-row across width > 0.
-        prevCorr = corrAbs;
+    // Both halves of Spread: below noon the right channel is later, above it the left.
+    for (const float side : {-1.0f, 1.0f}) {
+        double prevCorr = 2.0;  // above any reachable |corr|, so the first row's ordering check is vacuous.
+        for (float w : widths) {
+            const float spread = 0.5f + side * 0.5f * w;
+            const auto [corrAbs, balance, rmsL, rmsR] = MeasureStereoDelayCorrelationAndBalance(0.7f, spread);
+            std::cout << "  [delay cross-feed removal] spread=" << spread << " (" << (side < 0.0f ? "right" : "left")
+                      << " later, old width " << w << ") |corr|=" << corrAbs << " balance=" << balance << "\n";
+            REQUIRE_TRUE(std::isfinite(rmsL) && rmsL != 0.0 && std::isfinite(rmsR) && rmsR != 0.0);  // liveness: this row's channels are neither dead nor non-finite.
+            REQUIRE_TRUE(corrAbs < 0.55);
+            REQUIRE_TRUE(balance < 0.06);
+            REQUIRE_TRUE(corrAbs < prevCorr);  // strictly falling row-to-row across width > 0.
+            prevCorr = corrAbs;
+        }
     }
 }
 
 // At Feedback 0 the feedback path is dead, so cross-feed removal cannot be
-// what moves this pair -- widthSpread's read-time offset (the same
+// what moves this pair -- Spread's read-time offset (the same
 // mechanism the test above exercises at Feedback 0.7) is the only thing
 // left that can act. A sweep at every hundredth of the travel bounds a
 // defect that hides between sampled widths to under a hundredth of the
@@ -9192,32 +9356,37 @@ TEST_CASE(stereo_delay_cross_feed_removal_decorrelates_the_feedback_pair_across_
 // exactly 1.0 there. Each fall is asserted as a relation against the
 // previous row, never against a recorded figure.
 TEST_CASE(stereo_delay_width_travel_decorrelates_at_every_hundredth_of_travel_at_feedback_zero) {
-    double prevCorr = 2.0;  // above any reachable |corr|, so i==0's ordering check is vacuous.
-    double smallestFall = 1e9;
-    int smallestFallAt = -1;
-    for (int i = 0; i <= 100; ++i) {
-        const float w = static_cast<float>(i) / 100.0f;
-        const auto [corrAbs, balance, rmsL, rmsR] = MeasureStereoDelayCorrelationAndBalance(0.0f, w);
-        if (i % 10 == 0) {
-            std::cout << "  [delay width travel, feedback 0, hundredths] i=" << i << " width=" << w
-                      << " |corr|=" << corrAbs << " balance=" << balance << "\n";
-        }
-        REQUIRE_TRUE(std::isfinite(rmsL) && rmsL != 0.0 && std::isfinite(rmsR) && rmsR != 0.0);  // liveness: this row's channels are neither dead nor non-finite.
-        REQUIRE_TRUE(balance < 0.06);
-        if (i == 0) {
-            REQUIRE_TRUE(std::abs(corrAbs - 1.0) < 1e-6);  // positive control: width 0 reads two identical channels.
-        } else {
-            REQUIRE_TRUE(corrAbs < prevCorr);  // strictly falling row-to-row across every hundredth of the travel.
-            const double fall = prevCorr - corrAbs;
-            if (fall < smallestFall) {
-                smallestFall = fall;
-                smallestFallAt = i;
+    // Both halves of Spread: below noon the right channel is later, above it the left.
+    for (const float side : {-1.0f, 1.0f}) {
+        double prevCorr = 2.0;  // above any reachable |corr|, so i==0's ordering check is vacuous.
+        double smallestFall = 1e9;
+        int smallestFallAt = -1;
+        for (int i = 0; i <= 100; ++i) {
+            const float w = static_cast<float>(i) / 100.0f;
+            const float spread = 0.5f + side * 0.5f * w;
+            const auto [corrAbs, balance, rmsL, rmsR] = MeasureStereoDelayCorrelationAndBalance(0.0f, spread);
+            if (i % 10 == 0) {
+                std::cout << "  [delay spread travel, feedback 0, hundredths, " << (side < 0.0f ? "right" : "left")
+                          << " later] i=" << i << " spread=" << spread << " |corr|=" << corrAbs
+                          << " balance=" << balance << "\n";
             }
+            REQUIRE_TRUE(std::isfinite(rmsL) && rmsL != 0.0 && std::isfinite(rmsR) && rmsR != 0.0);  // liveness: this row's channels are neither dead nor non-finite.
+            REQUIRE_TRUE(balance < 0.06);
+            if (i == 0) {
+                REQUIRE_TRUE(std::abs(corrAbs - 1.0) < 1e-6);  // positive control: Spread at noon reads two identical channels.
+            } else {
+                REQUIRE_TRUE(corrAbs < prevCorr);  // strictly falling row-to-row across every hundredth of the travel.
+                const double fall = prevCorr - corrAbs;
+                if (fall < smallestFall) {
+                    smallestFall = fall;
+                    smallestFallAt = i;
+                }
+            }
+            prevCorr = corrAbs;
         }
-        prevCorr = corrAbs;
+        std::cout << "  [delay spread travel, feedback 0, hundredths, " << (side < 0.0f ? "right" : "left")
+                  << " later] smallest adjacent fall=" << smallestFall << " at i=" << smallestFallAt << "\n";
     }
-    std::cout << "  [delay width travel, feedback 0, hundredths] smallest adjacent fall=" << smallestFall
-              << " at i=" << smallestFallAt << "\n";
 }
 
 // Damping's shared filter used to hold the tank's two output taps close
@@ -9724,19 +9893,20 @@ TEST_CASE(reverb_density_travel_raises_the_impulse_responses_echo_density) {
 
 
 // Measures the actual read lag StereoDelay::Process produces for the right
-// channel by feeding a single impulse and locating where it reappears in the
+// channel (or the left, with `leftChannel`) by feeding a single impulse and locating where it reappears in the
 // wet output, rather than reading any internal state directly -- this is
 // what lets the same probe run unmodified against either candidate fix (or
 // against no fix at all) and compare their real output.
 static long long MeasureReadAtLagSamples(dsp::StereoDelay& delay, const dsp::DelayParams& p, size_t impulseIndex,
-                                          size_t measureLen, float* peakAbsOut = nullptr) {
+                                          size_t measureLen, float* peakAbsOut = nullptr, bool leftChannel = false) {
     size_t peakIndex = impulseIndex;
     float peakAbs = 0.0f;
     for (size_t i = 0; i < measureLen; ++i) {
         const float bumpIn = (i == impulseIndex) ? 1.0f : 0.0f;
         const dsp::DelayWetPair wet = delay.Process(bumpIn, p);
-        if (i > impulseIndex && std::fabs(wet.r) > peakAbs) {
-            peakAbs = std::fabs(wet.r);
+        const float measured = leftChannel ? wet.l : wet.r;
+        if (i > impulseIndex && std::fabs(measured) > peakAbs) {
+            peakAbs = std::fabs(measured);
             peakIndex = i;
         }
     }
@@ -9744,6 +9914,17 @@ static long long MeasureReadAtLagSamples(dsp::StereoDelay& delay, const dsp::Del
         *peakAbsOut = peakAbs;
     }
     return static_cast<long long>(peakIndex) - static_cast<long long>(impulseIndex);
+}
+
+// Where the LATER channel's first echo lands, in samples, for Spread knob
+// `spread`: below 0.5 the right channel is later, above it the left, by
+// |2 * spread - 1| * 0.35 of the base time, held inside the line's capacity.
+// At 0.5 neither is later and both read at the base time.
+static float SpreadLaterChannelLagSamples(float spread, float baseSeconds, float capacitySeconds, float sampleRate) {
+    const float spreadSide = 2.0f * spread - 1.0f;
+    const float laterSeconds =
+        std::max(0.001f, std::min(capacitySeconds, baseSeconds + std::fabs(spreadSide) * baseSeconds * 0.35f));
+    return laterSeconds * sampleRate;
 }
 
 // StereoDelay::ReadAt (Delay.hpp) is a two-point linear interpolation: an
@@ -9788,45 +9969,49 @@ static double MeasureReadAtLagFractional(dsp::StereoDelay& delay, const dsp::Del
     return fractionalPeak - static_cast<double>(impulseIndex);
 }
 
-// dsp::StereoDelay::Process's own `widthSpread` term (Delay.hpp) is bounded
-// so that `baseSeconds + modSeconds + widthSpread` never asks ReadAt for
+// dsp::StereoDelay::Process's own Spread term (Delay.hpp) is bounded
+// so that `baseSeconds + modSeconds + spreadSeconds` never asks ReadAt for
 // more than the forward reach, `capacity`, which the line's length is sized
 // from (StereoDelay::LineLengthForSampleRate). Reachable from the shipping
-// UI: dtim and dwid both travel to 1.0, and at dtim=0.99, dwid=1.0 the raw
-// request is 120114 samples against a 96000-sample capacity.
+// UI: dtim travels to 1.0 and Spread to either end, and at dtim=0.99 with
+// Spread at an end the raw request is 120114 samples against a 96000-sample
+// capacity. Both ends are measured, on the channel Spread delays: the right
+// at Spread 0.0, the left at Spread 1.0.
 TEST_CASE(stereo_delay_width_spread_never_reads_past_the_line_capacity) {
-    dsp::StereoDelay delay;
     const float sr = 48000.0f;
-    delay.SetSampleRate(sr);
-    delay.SetWidthBalance(1.0f);
     const size_t capacity = dsp::StereoDelay::CapacityForSampleRate(sr);
 
-    dsp::DelayParams p;
-    p.dtim = 0.99f;
-    p.dsnd = 1.0f;
-    p.dwid = 1.0f;
-    p.dmix = 1.0f;
+    for (const float dwid : {0.0f, 1.0f}) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
 
-    // Warm the line past capacity so every read position resolves in the
-    // already-well-defined (non-negative) domain.
-    for (size_t i = 0; i < capacity + 8; ++i) {
-        delay.Process(0.0f, p);
+        dsp::DelayParams p;
+        p.dtim = 0.99f;
+        p.dsnd = 1.0f;
+        p.dwid = dwid;
+        p.dmix = 1.0f;
+
+        // Warm the line past capacity so every read position resolves in the
+        // already-well-defined (non-negative) domain.
+        for (size_t i = 0; i < capacity + 8; ++i) {
+            delay.Process(0.0f, p);
+        }
+
+        const size_t impulseIndex = 1000;
+        float peakAbs = 0.0f;
+        const long long lagSamples = MeasureReadAtLagSamples(delay, p, impulseIndex, capacity + 5000, &peakAbs,
+                                                              /*leftChannel=*/dwid > 0.5f);
+
+        // Liveness: the probe must actually have found a peak, or a silently
+        // dead measurement would read as "in bounds" for the wrong reason.
+        REQUIRE_TRUE(peakAbs > 0.01f);
+        // The fixed law never reads past the forward reach. Reading exactly
+        // capacity is allowed, so this bound is inclusive, not strict.
+        REQUIRE_TRUE(lagSamples <= static_cast<long long>(capacity));
+        // And it is not a degenerate always-near-zero clamp either: the lag
+        // still reflects most of the request, not a collapse to a short tap.
+        REQUIRE_TRUE(lagSamples > static_cast<long long>(capacity) - 100);
     }
-
-    const size_t impulseIndex = 1000;
-    float peakAbs = 0.0f;
-    const long long lagSamples =
-        MeasureReadAtLagSamples(delay, p, impulseIndex, capacity + 5000, &peakAbs);
-
-    // Liveness: the probe must actually have found a peak, or a silently
-    // dead measurement would read as "in bounds" for the wrong reason.
-    REQUIRE_TRUE(peakAbs > 0.01f);
-    // The fixed law never reads past the forward reach. Reading exactly
-    // capacity is allowed, so this bound is inclusive, not strict.
-    REQUIRE_TRUE(lagSamples <= static_cast<long long>(capacity));
-    // And it is not a degenerate always-near-zero clamp either: the lag
-    // still reflects most of the request, not a collapse to a short tap.
-    REQUIRE_TRUE(lagSamples > static_cast<long long>(capacity) - 100);
 }
 
 // Sanity companion to the test above: the bound must be inert away from the
@@ -9834,37 +10019,41 @@ TEST_CASE(stereo_delay_width_spread_never_reads_past_the_line_capacity) {
 // measured lag matches the unclamped request (within one linear-interpolation
 // sample), proving the clamp above is not silently shortening ordinary reads.
 TEST_CASE(stereo_delay_width_spread_bound_is_inert_away_from_capacity) {
-    dsp::StereoDelay delay;
     const float sr = 48000.0f;
-    delay.SetSampleRate(sr);
-    delay.SetWidthBalance(1.0f);
     const size_t capacity = dsp::StereoDelay::CapacityForSampleRate(sr);
 
-    dsp::DelayParams p;
-    p.dtim = 0.3f;
-    p.dsnd = 1.0f;
-    p.dwid = 1.0f;
-    p.dmix = 1.0f;
+    // Both ends of Spread: the right channel is the later one at 0.0, the left at 1.0.
+    for (const float dwid : {0.0f, 1.0f}) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
 
-    for (size_t i = 0; i < capacity + 8; ++i) {
-        delay.Process(0.0f, p);
+        dsp::DelayParams p;
+        p.dtim = 0.3f;
+        p.dsnd = 1.0f;
+        p.dwid = dwid;
+        p.dmix = 1.0f;
+
+        for (size_t i = 0; i < capacity + 8; ++i) {
+            delay.Process(0.0f, p);
+        }
+
+        const float baseSeconds = dsp::ExpMapCompute(0.001f, 2.0f, p.dtim);
+        const float spreadSide = 2.0f * dwid - 1.0f;
+        const float spreadSeconds = std::fabs(spreadSide) * baseSeconds * 0.35f;
+        const float expectedLagSamples = (baseSeconds + spreadSeconds) * sr;
+
+        const size_t impulseIndex = 1000;
+        float peakAbs = 0.0f;
+        const long long lagSamples = MeasureReadAtLagSamples(delay, p, impulseIndex, capacity, &peakAbs,
+                                                              /*leftChannel=*/dwid > 0.5f);
+
+        REQUIRE_TRUE(peakAbs > 0.01f);
+        REQUIRE_NEAR(static_cast<float>(lagSamples), expectedLagSamples, 1.0f);
     }
-
-    const float baseSeconds = dsp::ExpMapCompute(0.001f, 2.0f, p.dtim);
-    const float widthSpread = p.dwid * baseSeconds * 0.35f * 1.0f;
-    const float expectedLagSamples = (baseSeconds + widthSpread) * sr;
-
-    const size_t impulseIndex = 1000;
-    float peakAbs = 0.0f;
-    const long long lagSamples =
-        MeasureReadAtLagSamples(delay, p, impulseIndex, capacity, &peakAbs);
-
-    REQUIRE_TRUE(peakAbs > 0.01f);
-    REQUIRE_NEAR(static_cast<float>(lagSamples), expectedLagSamples, 1.0f);
 }
 
-// The right tap's read-time offset (widthSpread, Delay.hpp) is a function of
-// Delay time, Stereo width and Width balance only -- Freeze and Feedback sit
+// The right tap's read-time offset (spreadSeconds, Delay.hpp) is a function of
+// Delay time and Spread only -- Freeze and Feedback sit
 // on the write side (WriteSample's own gain terms), not the read side, so no
 // other knob or setter should move where the first echo lands. This checks
 // that claim once per input, one at a time off the reference point, at the
@@ -9877,15 +10066,14 @@ TEST_CASE(stereo_delay_width_spread_bound_is_inert_away_from_capacity) {
 // off the two struct/class definitions in dsp/Delay.hpp):
 //   dtim, dsnd, dfbk, dwid, dfrz, dfrzLatched, dshf, dmix, drev, ddif;
 //   SetSampleRate, SetFeedbackDrive, SetFeedbackTone, SetHarmony,
-//   SetWidthBalance, SetCrush.
+//   SetPong, SetCrush.
 // SWEPT (below): dfbk, dfrz (0.5 and 0.9 only), dsnd, dmix,
-//   SetFeedbackDrive, SetFeedbackTone, SetCrush, SetSampleRate.
+//   SetFeedbackDrive, SetFeedbackTone, SetCrush, SetPong (0.7), SetSampleRate.
 // EXCLUDED, each for a reason unrelated to whether the read-time formula is
 // right to test:
-//   - dtim, dwid, Width balance (SetWidthBalance): these three ARE the
-//     offset under test (baseSeconds, widthSpreadRaw and its widthBalance
-//     factor) -- varying them varies the quantity being measured, not a
-//     claimed independence from it.
+//   - dtim, dwid: these two ARE the offset under test (baseSeconds and
+//     spreadSide's size) -- varying them varies the quantity being measured,
+//     not a claimed independence from it.
 //   - dshf: blends in a copy the shifter delays by a moving amount, so the
 //     first echo is no longer the plain ReadAt this probe locates.
 //   - SetHarmony: heard only through dshf, which this test leaves at its
@@ -9902,11 +10090,13 @@ TEST_CASE(stereo_delay_width_spread_bound_is_inert_away_from_capacity) {
 //     there is nothing to time.
 //
 // Each row above is also driven a second time with the order reversed --
-// SetWidthBalance(1.0f) before the row's own setter instead of after --
-// because a setter can overwrite widthBalance, an input of this offset, and
-// the order this suite already used for every row would hide exactly that
-// overwrite until reversed.
-TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_only) {
+// SetPong(0.7f) before the row's own setter instead of after -- because a
+// setter can overwrite Ping-pong, and the order this suite already used for
+// every row would hide exactly that overwrite until reversed. Ping-pong at
+// 0.7 steers 0.7 of the fresh input off the right line and crosses the
+// repeats, so the right channel's first echo is quieter but lands in the
+// same place.
+TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
     const float sr = 48000.0f;
     const size_t impulseIndex = 1000;
     // 568 is the sibling integer test's own measured lag at these settings,
@@ -9917,7 +10107,7 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_onl
     const auto makeReferenceParams = []() {
         dsp::DelayParams p;
         p.dtim = 0.3f;
-        p.dwid = 0.6f;
+        p.dwid = 0.2f;  // Spread: the right channel later (old Stereo width 0.6).
         p.dsnd = 1.0f;
         p.dmix = 1.0f;
         return p;
@@ -9927,7 +10117,6 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_onl
     {
         dsp::StereoDelay delay;
         delay.SetSampleRate(sr);
-        delay.SetWidthBalance(1.0f);
         dsp::DelayParams p = makeReferenceParams();
         const size_t capacity = dsp::StereoDelay::CapacityForSampleRate(sr);
         for (size_t i = 0; i < capacity + 8; ++i) {
@@ -9952,7 +10141,6 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_onl
     const auto checkRow = [&](const std::string& label, float rowRate, auto apply) {
         dsp::StereoDelay delay;
         delay.SetSampleRate(rowRate);
-        delay.SetWidthBalance(1.0f);
         dsp::DelayParams p = makeReferenceParams();
         apply(delay, p);
 
@@ -9987,14 +10175,14 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_onl
         return oss.str();
     };
 
-    // Same row, order reversed: SetWidthBalance(1.0f) first (SetSampleRate
-    // moved after it here, since it is the row's own setter whenever rowRate
-    // is what varies), the row's setter after. A setter that overwrites
-    // widthBalance internally now reaches the measurement instead of being
-    // erased by a later reset to 1.0.
-    const auto checkRowWidthFirst = [&](const std::string& label, float rowRate, auto apply) {
+    // Same row, order reversed: SetPong(0.7f) first (SetSampleRate moved
+    // after it here, since it is the row's own setter whenever rowRate is
+    // what varies), the row's setter after. A setter that overwrites Ping-pong
+    // internally now reaches the measurement instead of being erased by a
+    // later reset.
+    const auto checkRowPongFirst = [&](const std::string& label, float rowRate, auto apply) {
         dsp::StereoDelay delay;
-        delay.SetWidthBalance(1.0f);
+        delay.SetPong(0.7f);
         delay.SetSampleRate(rowRate);
         dsp::DelayParams p = makeReferenceParams();
         apply(delay, p);
@@ -10041,45 +10229,48 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_width_and_balance_onl
     for (float v : {0.5f, 1.0f}) {
         checkRow(rowLabel("SetCrush", v), sr, [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetCrush(v); });
     }
+    checkRow(rowLabel("SetPong", 0.7f), sr, [](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetPong(0.7f); });
     for (float rate : {44100.0f, 96000.0f}) {
         checkRow(rowLabel("SetSampleRate", rate), rate, [](dsp::StereoDelay&, dsp::DelayParams&) {});
     }
 
     for (float v : {0.5f, 0.9f}) {
-        checkRowWidthFirst(rowLabel("dfbk", v) + " after width balance", sr,
+        checkRowPongFirst(rowLabel("dfbk", v) + " after Ping-pong", sr,
                             [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfbk = v; });
     }
     for (float v : {0.5f, 0.9f}) {
-        checkRowWidthFirst(rowLabel("dfrz", v) + " after width balance", sr,
+        checkRowPongFirst(rowLabel("dfrz", v) + " after Ping-pong", sr,
                             [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfrz = v; });
     }
-    checkRowWidthFirst(rowLabel("dsnd", 0.5f) + " after width balance", sr,
+    checkRowPongFirst(rowLabel("dsnd", 0.5f) + " after Ping-pong", sr,
                         [](dsp::StereoDelay&, dsp::DelayParams& p) { p.dsnd = 0.5f; });
     for (float v : {0.0f, 0.5f}) {
-        checkRowWidthFirst(rowLabel("dmix", v) + " after width balance", sr,
+        checkRowPongFirst(rowLabel("dmix", v) + " after Ping-pong", sr,
                             [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dmix = v; });
     }
     for (float v : {0.5f, 1.0f}) {
-        checkRowWidthFirst(rowLabel("SetFeedbackDrive", v) + " after width balance", sr,
+        checkRowPongFirst(rowLabel("SetFeedbackDrive", v) + " after Ping-pong", sr,
                             [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetFeedbackDrive(v); });
     }
     for (float v : {0.5f, 1.0f}) {
-        checkRowWidthFirst(rowLabel("SetFeedbackTone", v) + " after width balance", sr,
+        checkRowPongFirst(rowLabel("SetFeedbackTone", v) + " after Ping-pong", sr,
                             [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetFeedbackTone(v); });
     }
     for (float v : {0.5f, 1.0f}) {
-        checkRowWidthFirst(rowLabel("SetCrush", v) + " after width balance", sr,
+        checkRowPongFirst(rowLabel("SetCrush", v) + " after Ping-pong", sr,
                             [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetCrush(v); });
     }
+    checkRowPongFirst(rowLabel("SetPong", 0.7f) + " after Ping-pong", sr,
+                      [](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetPong(0.7f); });
     for (float rate : {44100.0f, 96000.0f}) {
-        checkRowWidthFirst(rowLabel("SetSampleRate", rate) + " after width balance", rate,
+        checkRowPongFirst(rowLabel("SetSampleRate", rate) + " after Ping-pong", rate,
                             [](dsp::StereoDelay&, dsp::DelayParams&) {});
     }
 }
 
-// The right channel of a dtim=0.3/dwid=0.6/Width balance=1.0 instance reads
-// the SAME buffer content as the left channel of a second, dwid=0.0
-// instance whose Delay time is set so its base read lands exactly at the
+// The right channel of a dtim=0.3/dwid=0.2 (Spread, the right later) instance
+// reads the SAME buffer content as the left channel of a second, dwid=0.5
+// (noon) instance whose Delay time is set so its base read lands exactly at the
 // first instance's right-tap lag (dtim' = log(baseSeconds'/0.001) /
 // log(2000), baseSeconds' = the first instance's own right-tap read time --
 // see dsp::ExpMapCompute, dsp/DspMath.hpp). Process() writes one mono input
@@ -10131,19 +10322,17 @@ TEST_CASE(stereo_delay_right_channel_is_an_independent_line_at_its_own_lag) {
         dsp::StereoDelay second;
         first.SetSampleRate(sr);
         second.SetSampleRate(sr);
-        first.SetWidthBalance(1.0f);
-        second.SetWidthBalance(1.0f);
 
         dsp::DelayParams pFirst;
         pFirst.dtim = 0.3f;
-        pFirst.dwid = 0.6f;
+        pFirst.dwid = 0.2f;  // old Stereo width 0.6, the right channel later.
         pFirst.dsnd = 1.0f;
         pFirst.dmix = 1.0f;
         pFirst.dfbk = 0.7f;
 
         dsp::DelayParams pSecond;
         pSecond.dtim = 0.3250786483083133f;  // dtim' = log(baseSeconds'/0.001)/log(2000), baseSeconds' = pFirst's right-tap read time.
-        pSecond.dwid = 0.0f;
+        pSecond.dwid = 0.5f;  // old Stereo width 0, noon.
         pSecond.dsnd = 1.0f;
         pSecond.dmix = 1.0f;
         pSecond.dfbk = 0.7f;
@@ -10187,9 +10376,9 @@ TEST_CASE(stereo_delay_right_channel_is_an_independent_line_at_its_own_lag) {
     REQUIRE_TRUE(maxDiffLatched < 4.0 * 0.0012618117);  // 4x this row's own measured floor; the weakest injected cross-talk this suite has measured registered ~8x this same floor, so 4x still catches it with a 2x margin while staying 4x clear of the floor itself.
 }
 
-// Sweeps a real dsp::StereoDelay across Delay time, Stereo width and Width
-// balance -- the three knobs the per-term capacity bounds
-// actually depend on -- and measures each point's actual read lag by firing
+// Sweeps a real dsp::StereoDelay across Delay time and Spread -- the two
+// knobs the per-term capacity bounds actually depend on -- and measures each
+// point's actual read lag by firing
 // an impulse through the real production Process()/ReadAt path and locating
 // its peak in the returned wet pair (MeasureReadAtLagSamples above), rather than
 // recomputing the bound formula on its own with no call into production at
@@ -10198,9 +10387,9 @@ TEST_CASE(stereo_delay_right_channel_is_an_independent_line_at_its_own_lag) {
 // sample rate above 48kHz, the one rate at which SetSampleRate's own
 // `std::min(kMaxDelaySamples, ...)` clamp has no geometric surface, so this
 // grid also exercises the baseSeconds clamp the other two checks (pinned at
-// 48kHz) cannot reach. Width balance is swept away from 1.0, unlike the two
-// checks above it, so a guard silently gated on Width balance cannot hide
-// behind them.
+// 48kHz) cannot reach. Spread is swept on both sides of noon, measuring the
+// channel it delays at each point (the right below 0.5, the left above), so
+// a guard that bounds only one side cannot hide behind the other.
 TEST_CASE(stereo_delay_width_spread_bound_holds_across_the_reachable_grid) {
     dsp::StereoDelay delay;
     constexpr float sr = 96000.0f;
@@ -10222,46 +10411,42 @@ TEST_CASE(stereo_delay_width_spread_bound_holds_across_the_reachable_grid) {
         delay.Process(0.0f, p);
     }
 
-    // 0.0 and 0.5 leave the width term room to spare, 0.9 and 0.99 make its
+    // 0.0 and 0.5 leave the Spread term room to spare, 0.9 and 0.99 make its
     // bound bite, and at 1.0 the base term alone fills the line.
     const float dtims[] = {0.0f, 0.5f, 0.9f, 0.99f, 1.0f};
-    const float dwids[] = {0.0f, 0.5f, 0.75f, 1.0f};
-    const float wbs[] = {0.0f, 0.5f, 1.0f};
+    // The sorted union of 0.5 - 0.5*w*b and 0.5 + 0.5*w*b over the old grids
+    // w in {0, 0.5, 0.75, 1} (Stereo width) and b in {0, 0.5, 1} (Width balance).
+    const float dwids[] = {0.0f, 0.125f, 0.25f, 0.3125f, 0.375f, 0.5f, 0.625f, 0.6875f, 0.75f, 0.875f, 1.0f};
 
     for (float dtim : dtims) {
         for (float dwid : dwids) {
-            for (float wb : wbs) {
-                p.dtim = dtim;
-                p.dwid = dwid;
-                delay.SetWidthBalance(wb);
+            p.dtim = dtim;
+            p.dwid = dwid;
 
-                const float baseSeconds = std::min(dsp::ExpMapCompute(0.001f, 2.0f, dtim), capacitySeconds);
-                const float timeR =
-                    std::max(0.001f, std::min(capacitySeconds, baseSeconds + dwid * baseSeconds * 0.35f * wb));
-                const float expectedLagSamples = timeR * sr;
+            const float baseSeconds = std::min(dsp::ExpMapCompute(0.001f, 2.0f, dtim), capacitySeconds);
+            const float expectedLagSamples = SpreadLaterChannelLagSamples(dwid, baseSeconds, capacitySeconds, sr);
 
-                // Silence for longer than any forward read first, so the
-                // previous point's impulse has passed every read position.
-                for (size_t i = 0; i < capacity + 8; ++i) {
-                    delay.Process(0.0f, p);
-                }
-                float peakAbs = 0.0f;
-                const long long lagSamples =
-                    MeasureReadAtLagSamples(delay, p, /*impulseIndex=*/0, capacity + 8, &peakAbs);
-
-                std::cout << "  [width spread grid sweep] dtim=" << dtim << " dwid=" << dwid << " widthBalance=" << wb
-                          << " expected=" << expectedLagSamples << " measured=" << lagSamples << "\n";
-                REQUIRE_TRUE(peakAbs > 0.01f);
-                REQUIRE_NEAR(static_cast<float>(lagSamples), expectedLagSamples, 1.0f);
+            // Silence for longer than any forward read first, so the
+            // previous point's impulse has passed every read position.
+            for (size_t i = 0; i < capacity + 8; ++i) {
+                delay.Process(0.0f, p);
             }
+            float peakAbs = 0.0f;
+            const long long lagSamples = MeasureReadAtLagSamples(delay, p, /*impulseIndex=*/0, capacity + 8, &peakAbs,
+                                                                  /*leftChannel=*/dwid > 0.5f);
+
+            std::cout << "  [spread grid sweep] dtim=" << dtim << " dwid=" << dwid
+                      << " expected=" << expectedLagSamples << " measured=" << lagSamples << "\n";
+            REQUIRE_TRUE(peakAbs > 0.01f);
+            REQUIRE_NEAR(static_cast<float>(lagSamples), expectedLagSamples, 1.0f);
         }
     }
 }
 
 // The grid check above samples a hand-picked list of knob values, so a
 // bound defect shaped to vanish at exactly those values passes it. This
-// drives one dsp::StereoDelay continuously through random Delay time,
-// Stereo width and Width balance at four sample rates, so the
+// drives one dsp::StereoDelay continuously through random Delay time and
+// Spread at four sample rates, so the
 // compile-gated compares inside Process() (its capacity oracle) see knob
 // combinations no list names.
 TEST_CASE(stereo_delay_read_lag_stays_inside_the_line_across_random_knob_walks) {
@@ -10281,8 +10466,9 @@ TEST_CASE(stereo_delay_read_lag_stays_inside_the_line_across_random_knob_walks) 
         for (size_t i = 0; i < 500; ++i) {
             dsp::DelayParams p;
             p.dtim = next01();
-            p.dwid = next01();
-            delay.SetWidthBalance(next01());
+            p.dwid = next01();  // Spread over the whole [0,1]: both halves, either channel later.
+            // The old Width balance draw, discarded: kept so every later draw in this walk is the same one as before.
+            (void)next01();
             p.dsnd = 1.0f;
             p.dmix = 1.0f;
 
@@ -10484,7 +10670,7 @@ TEST_CASE(delay_shift_at_zero_ignores_harmony_and_the_shifter) {
         p.dtim = 0.5f;
         p.dsnd = 0.8f;
         p.dfbk = 0.6f;
-        p.dwid = 0.4f;
+        p.dwid = 0.3f;
         p.drev = 0.3f;
         p.ddif = 0.3f;
         p.dshf = shift;
@@ -10579,8 +10765,9 @@ TEST_CASE(delay_shifter_reads_stay_inside_what_its_buffer_holds) {
             if (--untilJump <= 0) {
                 untilJump = 1 + static_cast<int>(next01() * 0.012f * sr);
                 p.dtim = next01() < 0.5f ? next01() * 0.3f : next01();  // half of them short windows.
-                p.dwid = next01();
-                delay.SetWidthBalance(next01());
+                p.dwid = next01();  // Spread over the whole [0,1]: both halves, either channel later.
+                // The old Width balance draw, discarded: kept so every later draw in this walk is the same one as before.
+                (void)next01();
                 delay.SetHarmony(next01() < 0.5f ? next01() * 0.02f : 1.0f);  // nearly flat, or steepest.
                 p.dshf = next01();
                 jumpsMidFade += delay.shifter.fading ? 1 : 0;
@@ -10645,9 +10832,45 @@ TEST_CASE(delay_shifter_does_not_click_at_restarts_or_control_changes) {
     }
 }
 
-TEST_CASE(delay_shifter_keeps_left_and_right_together_after_width_returns_to_zero) {
+// The shifter's window is how late a raised repeat can arrive: at most half the channel's delay time,
+// so it lands before the next repeat. It follows the earlier channel, whichever Spread makes that.
+// Impulses 37 ms apart (Feedback 0) meet the sweeping head at many phases, so the latest raised
+// arrival on the earlier channel approaches the window from below.
+TEST_CASE(delay_shifter_window_follows_the_earlier_channel) {
+    using namespace delay_shift;
+    const float sr = 48000.0f;
+    const float delaySamples = dsp::ExpMapCompute(0.001f, 2.0f, TimeKnob(0.02)) * sr;
+    const float window = std::min(0.5f * delaySamples, dsp::DelayShifter::kMaxWindowSeconds * sr);
+    const int spacing = static_cast<int>(0.037f * sr);
+    for (const float spread : {0.0f, 1.0f}) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(sr);
+        dsp::DelayParams p;
+        p.dtim = TimeKnob(0.02);
+        p.dsnd = 1.0f;
+        p.dfbk = 0.0f;
+        p.dshf = 1.0f;
+        p.dwid = spread;
+        float latest = 0.0f;
+        for (int i = 0; i < 40 * spacing; ++i) {
+            const dsp::DelayWetPair wet = delay.Process(i % spacing == 0 && i > 0 ? 0.5f : 0.0f, p);
+            const float earlier = spread > 0.5f ? wet.r : wet.l;
+            const int sinceImpulse = i % spacing;
+            if (i > 2 * spacing && std::fabs(earlier) > 1.0e-6f) {
+                latest = std::max(latest, static_cast<float>(sinceImpulse) - delaySamples);
+            }
+        }
+        std::cout << "  [shifter window] Spread " << spread << ": latest raised arrival on the earlier channel " << latest
+                  << " samples after its echo (window " << window << ")\n";
+        REQUIRE_TRUE(latest <= window + 2.0f);
+        REQUIRE_TRUE(latest >= 0.8f * window);
+    }
+}
+
+TEST_CASE(delay_shifter_keeps_left_and_right_together_after_spread_returns_to_centre) {
     using namespace delay_shift;
     const double sr = 48000.0;
+    for (const float turnedTo : {0.0f, 1.0f}) {  // each side is the later one once
     dsp::StereoDelay delay;
     delay.SetSampleRate(static_cast<float>(sr));
     dsp::DelayParams p;
@@ -10657,7 +10880,7 @@ TEST_CASE(delay_shifter_keeps_left_and_right_together_after_width_returns_to_zer
     p.dshf = 1.0f;
     float raisedDifference = 0.0f, settledDifference = 0.0f, settledPeak = 0.0f;
     for (int i = 0; i < static_cast<int>(2.0 * sr); ++i) {
-        p.dwid = i < sr ? 1.0f : 0.0f;
+        p.dwid = i < sr ? turnedTo : 0.5f;
         const dsp::DelayWetPair wet = delay.Process(0.5f * static_cast<float>(std::sin(kTwoPi * 317.0 * i / sr)), p);
         const float difference = std::fabs(wet.l - wet.r);
         if (i > 0.5 * sr && i < sr) raisedDifference = std::max(raisedDifference, difference);
@@ -10667,10 +10890,12 @@ TEST_CASE(delay_shifter_keeps_left_and_right_together_after_width_returns_to_zer
             settledPeak = std::max(settledPeak, std::fabs(wet.l));
         }
     }
-    std::cout << "  [shifter stereo] width up: " << raisedDifference << ", width back at 0: " << settledDifference << "\n";
+    std::cout << "  [shifter stereo] Spread at " << turnedTo << ": " << raisedDifference
+              << ", back at the centre: " << settledDifference << "\n";
     REQUIRE_TRUE(raisedDifference > 0.1f);
     REQUIRE_TRUE(settledPeak > 0.1f);
     REQUIRE_TRUE(settledDifference < 1.0e-4f);
+    }
 }
 
 TEST_CASE(delay_clear_and_rate_change_return_the_shifter_to_its_initial_state) {

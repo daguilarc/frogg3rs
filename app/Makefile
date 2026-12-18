@@ -275,13 +275,14 @@ check-no-bank-page-conflation:
 check-artifact-symbols-resolve:
 	@python3 $(APP_DIR)/check_artifact_symbols_resolve.py "$(APP_DIR)"
 
-# StereoDelay::Process's width-spread capacity bound (dsp/Delay.hpp) depends
-# on four reachable knobs: sample rate, Delay time, Stereo width and Width
-# balance. Adversarial passes each found one of those
-# pinned to a single value across every check that could exercise the bound,
-# one instance at a time. This fails when that happens again to any of the
-# four, found and checked mechanically rather than off a fixed test-name
-# list -- see the script's own header.
+# StereoDelay::Process's Spread capacity bound (dsp/Delay.hpp) depends
+# on three reachable knobs: sample rate, Delay time and Spread (Ping-pong sets
+# no read time, so it is not tracked). Adversarial passes each found one of
+# those pinned to a single value across every check that could exercise the
+# bound, one instance at a time. This fails when that happens again to any of
+# the three, or when Spread is never swept to both sides of noon, found and
+# checked mechanically rather than off a fixed test-name list -- see the
+# script's own header.
 check-delay-capacity-parameters-are-swept:
 	@python3 $(APP_DIR)/check_delay_capacity_parameters_are_swept.py "$(APP_DIR)"
 
