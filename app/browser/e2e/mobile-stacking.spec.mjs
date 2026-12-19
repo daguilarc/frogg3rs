@@ -428,3 +428,16 @@ test("every page button's name sits centred inside its border on phones", async 
       { message: `words off-centre or crossing their button's border at ${width}px`, timeout: 5_000 }).toEqual([]);
   }
 });
+
+// Scene 2 is the slider's right-hand end, so dragging there has to reach it.
+test("dragging the scene slider to its end reaches scene 2", async ({ page }) => {
+  await page.goto("/");
+  await waitForSurfaceReady(page);
+  const slider = page.locator('[data-synth-node-id="froggers.scene.blend"]');
+  const box = await slider.locator("input").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 20, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(slider.locator("output")).toHaveText("2.000");
+});
