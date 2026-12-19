@@ -11,7 +11,7 @@
 // the delay is a feature only the retired simulator and desktop app had -- the Daisy firmware never shipped it).
 // All nine params are ported here. Process() below is not fully so: its
 // per-term capacity bounds (the base and Spread clamps against the
-// forward reach, `capacity`), its Ping-pong cross-feed and input steering and its
+// forward reach, `capacity`), its Ping-pong crossing and input steering and its
 // Shift stage (DelayShifter) have no counterpart in the frozen source, which had no
 // capacity guard and drove cross-feed from its width and width-balance knobs
 // directly. All are authored here; everything else on this page is either ported verbatim as
@@ -53,11 +53,11 @@
 // "REMOVED since" note above).
 
 #include "DspMath.hpp"
-#include "Drive.hpp"    // reuse dsp::SampleRateReducer AS-IS for the Crush knob (see StereoDelay::SetCrush below).
+#include "Drive.hpp"    // dsp::SampleRateReducer and its knob map, for the Crush knob (see StereoDelay::SetCrush below).
 #include "FilterFx.hpp"
 #include "Limiter.hpp"
 #include "RecoveryTier.hpp"  // dsp::DynamicWatchedBuffer, the delay lines.
-#include "StereoField.hpp"  // dsp::CrossFeedPair, shared with dsp::Reverb::Process (dsp/Reverb.hpp).
+#include "StereoField.hpp"  // dsp::DelayDiffuser and StereoSample, shared with dsp::Reverb (dsp/Reverb.hpp).
 
 #include <algorithm>
 #include <array>
@@ -161,8 +161,9 @@ struct DelayParams
     // end delays the later channel by 0.35 of the Delay time
     // (StereoDelay::Process).
     float dwid = 0.5f;
-    float dfrz = 0.0f;  // Freeze (slot 5, was Detune/ddet). Crossfades
-                        // new input and feedback loop gain toward a hold -- see StereoDelay::Process() below.
+    float dfrz = 0.0f;  // Freeze (slot 5, was Detune/ddet). Raises the loop's
+                        // feedback to a lossless hold, fading new input out over its last quarter --
+                        // see StereoDelay::FreezeFeedback and FreezeInputGain below.
     bool dfrzLatched = false;  // Freeze override, meant to be set by the transport-button latch --
                                 // NOT part of the row -> DelayParams mapping below. Inert as a SOURCE for
                                 // now (nothing sets it yet; a future change wires the transport button to it), but
@@ -325,7 +326,10 @@ struct DelayShifter
     // itself: exact by the branch, not by trusting cos and sin to land on 0.
     // `delaySamples` is the earlier channel's; the other's is never shorter,
     // so a window of half of it fits both.
-    void Process(float& tapL, float& tapR, float delaySamples, float ratio, float blendTarget)
+    // Returns the most the blend can return over its largest input: 1 at either
+    // end, cos + sin of the blend angle between them, reached when a tap and its
+    // raised copy line up. The feedback loop counts it (FeedbackLoopTerm).
+    float Process(float& tapL, float& tapR, float delaySamples, float ratio, float blendTarget)
     {
         bufferL.Write(writePos, tapL);
         bufferR.Write(writePos, tapR);
@@ -345,17 +349,18 @@ struct DelayShifter
         blend += std::min(maxStep, std::max(-maxStep, blendTarget - blend));
         if (blend <= 0.0f)
         {
-            return;
+            return 1.0f;
         }
         if (blend >= 1.0f)
         {
             tapL = raised.l;
             tapR = raised.r;
-            return;
+            return 1.0f;
         }
         const WetDryGains gains = EqualPowerWetDry(blend, /*minDryLevel=*/0.0f);
         tapL = tapL * gains.dry + raised.l * gains.wet;
         tapR = tapR * gains.dry + raised.r * gains.wet;
+        return gains.dry + gains.wet;
     }
 
 private:
@@ -460,13 +465,12 @@ struct StereoDelay
     WetAuthorityFollower wetAuthority;
 
     // (Delay slot 9, "Feedback drive" / "FbDr"): the knob's gain, 0.25 to 4.
-    // FeedbackLoopTerm() below says what the loop does with it. Default 1.0f
-    // (unity) -- the un-driven loop, for any instance that never calls
-    // SetFeedbackDrive.
+    // FeedbackLoopTerm() below says what the loop does with it, DriveWet()
+    // what the wet output does. Default 1.0f (unity): neither is driven.
     float fbDrive = 1.0f;
 
-    // (Delay slot 10, "Feedback tone" / "FbTn"): per-channel damping
-    // ahead of Saturate. Default alpha 1.0f (bypass, exact identity -- see
+    // (Delay slot 10, "Feedback tone" / "FbTn"): per-channel damping of
+    // the delayed sound, ahead of both the wet output and the loop (Process). Default alpha 1.0f (bypass, exact identity -- see
     // FrogBlock::SetTone's own comment, Drive.hpp, for why alpha==1.0f is
     // an exact bypass rather than an approximation).
     OnePoleLowPass fbToneL{1.0f};
@@ -475,12 +479,12 @@ struct StereoDelay
     // (Delay slot 12, "Ping-pong" / "PONG"): how far each repeat crosses
     // to the other channel on its way back into the lines, and how much of
     // the fresh input the right line is denied (Process). Default 0.0f:
-    // no crossing and both lines fed, an exact identity on both counts.
+    // no crossing and both lines fed alike.
     float pong = 0.0f;
 
-    // (Delay slot 13, "Crush" / "Crsh"): feedback-tap crush, reused
-    // dsp::SampleRateReducer AS-IS (Drive.hpp) rather than a hand-rolled
-    // copy. Default freq 1.0f -- SampleRateReducer::Process's own
+    // (Delay slot 13, "Crush" / "Crsh"): crushes the delayed sound, ahead of
+    // both the wet output and the loop (Process), with dsp::SampleRateReducer
+    // AS-IS (Drive.hpp) rather than a hand-rolled copy. Default freq 1.0f -- SampleRateReducer::Process's own
     // `freq >= 1.0f` branch returns input unchanged, an exact bypass ("no
     // crushing") for any instance that never calls SetCrush.
     SampleRateReducer crushL{/*freq=*/1.0f};
@@ -557,33 +561,68 @@ struct StereoDelay
     // Feedback drive up can never sustain the loop where Feedback alone could not.
     static constexpr float kMaxFeedback = 0.98f;
 
+    // The effective feedback `k` once Shift's peak gain `t` (DelayShifter::
+    // Process) counts toward the cap: the loop multiplies by this where it would
+    // multiply by `k`. At t == 1 it is exactly `k`. Feedback alone keeps its own
+    // value until `k * t` would pass kMaxFeedback; where Freeze or the latch has
+    // taken `k` above that, the pair returns `k`, as Freeze itself asks.
+    static float FeedbackCountingShift(float k, float t)
+    {
+        return k <= kMaxFeedback ? std::min(k, kMaxFeedback / t) : k / t;
+    }
+
     // The loop's fed-back term for one channel: `k` the effective feedback
-    // after Freeze, `g` Feedback drive's gain, `x` the delayed signal.
+    // after Freeze and FeedbackCountingShift, `g` Feedback drive's gain, `x` the
+    // delayed signal, `t` Shift's peak gain.
     // openspec/specs/froggers-sheaf-parameter-model/spec.md, "Feedback drive
     // cannot make the Delay loop sustain itself".
     //   - g <= 1: k * Saturate(g * x), the loop as it always was, bit for bit.
-    //   - g > 1: the gain into Saturate rises only while k * gain stays at or
+    //   - g > 1: the gain into Saturate rises only while k * t * gain stays at or
     //     below kMaxFeedback; the rest of g (the ratio g / gain, 1 to 4) blends
     //     a hard clip into the curve, at most halfway (owner, 2026-12-16), at
     //     the same level. Saturate and the clamp both return no more than
-    //     their input in size, so a pass returns at most k * gain times what
-    //     went in: never more than kMaxFeedback while Feedback alone sets k.
+    //     their input in size, so a pass returns at most k * t * gain times what
+    //     went into the line: never more than kMaxFeedback while Feedback alone sets k.
     //     Freeze taking k to 1, or the latch above it, leaves gain at 1, so
     //     Freeze's own gain is untouched and the knob only shapes the curve.
     // Saturate's +-1 ceiling bounds the term by k at every setting, so the
     // line still never takes more than `|inSignal| + k`.
-    static float FeedbackLoopTerm(float k, float g, float x)
+    static float FeedbackLoopTerm(float k, float g, float x, float t)
     {
         if (g <= 1.0f) {
             return k * PadeSaturator::Saturate(g * x);
         }
-        const float gain = k > 0.0f ? std::max(1.0f, std::min(g, kMaxFeedback / k)) : g;
+        const float gain = k > 0.0f ? std::max(1.0f, std::min(g, kMaxFeedback / (k * t))) : g;
         const float bend = 0.5f * std::min((g / gain - 1.0f) / 3.0f, 1.0f);
         const float y = gain * x;
         return k * ((1.0f - bend) * PadeSaturator::Saturate(y) + bend * std::max(-1.0f, std::min(1.0f, y)));
     }
 
-    // Freeze's whole mapping, in one place, so Process() below and
+    // Feedback drive on the wet output, `g` its gain: nothing at or below the
+    // centre, then a blend toward Saturate(g * x) scaled so full scale stays full
+    // scale. That curve never lies below `x` up to full scale, so turning the knob
+    // up cannot turn a repeat down, and it needs no Feedback to be heard.
+    static float DriveWet(float g, float x)
+    {
+        if (g <= 1.0f) {
+            return x;
+        }
+        const float b = (g - 1.0f) / 3.0f;
+        return (1.0f - b) * x + b * PadeSaturator::Saturate(g * x) / PadeSaturator::Saturate(g);
+    }
+
+    // How much of the incoming sound the lines take at `freezeEff`: all of it up
+    // to kFreezeInputFadeStart, then a smooth fade to exactly none at the top, so
+    // most of Freeze's travel lengthens the repeats and only its end stops
+    // listening. A latched Freeze is a `freezeEff` of 1.
+    static constexpr float kFreezeInputFadeStart = 0.75f;
+    static float FreezeInputGain(float freezeEff)
+    {
+        const float u = std::max(0.0f, (freezeEff - kFreezeInputFadeStart) / (1.0f - kFreezeInputFadeStart));
+        return 1.0f - u * u * (3.0f - 2.0f * u);
+    }
+
+    // Freeze's whole feedback mapping, in one place, so Process() below and
     // the regression tests exercise the SAME arithmetic rather than a test
     // re-deriving it (which would assert the formula against itself and
     // prove nothing). Static and pure -- it reads no member state, and
@@ -628,9 +667,8 @@ struct StereoDelay
         wetLimiterL.Reset();
         wetLimiterR.Reset();
         // Same "must reset them too" rationale as the wet limiters
-        // just above -- the feedback-tap tone filter and crush stage are
-        // new recursive state sitting inside the loop this clear is meant
-        // to silence.
+        // just above -- the tone filter and crush stage are recursive
+        // state sitting inside the loop this clear is meant to silence.
         fbToneL.output = 0.0f;
         fbToneR.output = 0.0f;
         crushL.Reset();
@@ -810,13 +848,12 @@ struct StereoDelay
 
     // The SAME control as the Drive page's Tone, so the same map: both read
     // DspMath.hpp's ToneAlphaFromKnob, which is where the range and the
-    // reason for its floor live. This one sits inside the feedback loop, so
-    // its filter is applied on every pass and its darkening compounds across
-    // repeats -- which makes an inaudibly low floor worse here than on a
+    // reason for its floor live. Every pass round the loop goes through this
+    // filter again, so its darkening compounds across repeats -- which makes an inaudibly low floor worse here than on a
     // through-signal, not better.
     void SetFeedbackTone(float knob01)
     {
-        const float alpha = ToneAlphaFromKnob(knob01);
+        const float alpha = ToneAlphaFromKnob(knob01, sampleRate);
         fbToneL.alpha = alpha;
         fbToneR.alpha = alpha;
     }
@@ -831,17 +868,11 @@ struct StereoDelay
     // read time, so it cannot move a read toward the end of the line.
     void SetPong(float knob01) { pong = std::min(std::max(knob01, 0.0f), 1.0f); }
 
-    // SampleRateReducer, reused AS-IS -- same mapping shape already
-    // used for the Drive page's SRR1/SRR2 knobs (FroggersAppCore.hpp Drive
-    // page wiring), reused rather than invented fresh for the same
-    // concept. Default knob 0.0f gives
-    // freq == 1e-2 + ZeroedExpCompute(10,1) == 1.01 >= 1.0f, which is
-    // SampleRateReducer::Process's own exact-bypass branch -- "no
-    // crushing" at default is bit-identical passthrough, not merely an
-    // approximation.
+    // The same map as the Drive page's SRR 1 and SRR 2 (ReducerFreqFromKnob,
+    // Drive.hpp), which is an exact bypass at the default knob 0.
     void SetCrush(float knob01)
     {
-        const float freq = 1e-2f + ZeroedExpCompute(10.0f, 1.0f - knob01);
+        const float freq = ReducerFreqFromKnob(knob01, sampleRate);
         crushL.SetFreq(freq);
         crushR.SetFreq(freq);
     }
@@ -911,7 +942,7 @@ struct StereoDelay
         // travelling read, one sweep shared by both channels (`reverser`,
         // ApplyReverse below), blended against the forward tap read just
         // above. Placement is deliberate -- immediately after the forward
-        // reads and BEFORE the feedback cross-mix/write below, so both the
+        // reads and BEFORE the feedback write below, so both the
         // feedback path and the wet output see the SAME blended dL/dR from
         // here on; Diffusion (further below) therefore diffuses
         // whatever Reverse Blend already produced, not the raw forward tap.
@@ -942,63 +973,41 @@ struct StereoDelay
         // write), so a held loop keeps its pitch instead of climbing.
         const float freeze = std::min(std::max(p.dfrz, 0.0f), 1.0f);
         const float freezeEff = p.dfrzLatched ? 1.0f : freeze;
-        shifter.Process(dL, dR, std::min(timeL, timeR) * sampleRate, harmonyRatio, p.dshf * (1.0f - freezeEff));
+        const float shiftPeak =
+            shifter.Process(dL, dR, std::min(timeL, timeR) * sampleRate, harmonyRatio, p.dshf * (1.0f - freezeEff));
 
-        // Ping-pong (slot 12) crosses each repeat to the other channel on
-        // its way back in: at 0 nothing crosses, at 1 the two swap. Spread
-        // drives no weight here; its read-time offset above is the only
-        // mechanism it drives. dsp::CrossFeedPair (dsp/StereoField.hpp) is
-        // an exact identity at cross == 0 (fbL == dL, fbR == dR) -- passed in
-        // the same order the formula reads them, unlike dsp::Reverb::Process's
-        // own call (that site's own comment says why it passes its reads
-        // transposed).
-        const CrossedPair fed = CrossFeedPair(dL, dR, pong);
-        float fbL = fed.a;
-        float fbR = fed.b;
+        // (Crush, slot 13, then Feedback tone, slot 10): on the delayed sound
+        // itself, so the wet output carries both from the first repeat, at any
+        // Feedback, and the loop compounds them on every later one. Both bypass
+        // exactly at their defaults (see the field comments above).
+        dL = fbToneL.Process(crushL.Process(dL));
+        dR = fbToneR.Process(crushR.Process(dR));
+
         const float fbk = std::min(std::max(p.dfbk, 0.0f), kMaxFeedback);
         const float send = std::min(std::max(p.dsnd, 0.0f), 1.0f);
         const float inSignal = bumpIn * send;
 
-        // (Crush): feedback tap's repeats routed through
-        // SampleRateReducer, reused AS-IS, ahead of the tone filter and
-        // drive gain below. Both bypass exactly at their own defaults
-        // (see field comments above), so this is a no-op chain at defaults.
-        fbL = crushL.Process(fbL);
-        fbR = crushR.Process(fbR);
-
-        // (Feedback tone): damps the tap ahead of Saturate.
-        fbL = fbToneL.Process(fbL);
-        fbR = fbToneR.Process(fbR);
-
         // ("delay is the
-        // only unsaturated feedback stage"): `fbL`/`fbR` are unbounded reads
-        // straight off the delay line (ReadAt), so the pre-fix
-        // `inSignal + fbL * fbk` fed a linear, unsaturated loop -- steady
+        // only unsaturated feedback stage"): `dL`/`dR` are unbounded reads
+        // off the delay line (ReadAt), so the pre-fix
+        // `inSignal + dL * fbk` fed a linear, unsaturated loop -- steady
         // state `in*send/(1-fbk)`, 50x input at fbk's 0.98 clamp. Wraps the
         // fed-back term in the SAME PadeSaturator::Saturate the comb's own
         // loop already uses (`Comb::Process` above, FilterFx.hpp -- reused,
         // not reimplemented), applied to the tapped signal before
         // the feedback-gain multiply, exactly mirroring `feedback *
         // Saturate(filter.Process(tapped))`. `Saturate` clamps to +-1
-        // unconditionally, so this line can never write more than
+        // unconditionally, so at Ping-pong 0 a line can never take more than
         // `|inSignal| + fbk` regardless of how many round trips have
         // already run -- a per-sample bound, not just a steady-state one.
         //
         // (Feedback drive): FeedbackLoopTerm, above. It never scales
         // Saturate's output, so the line stays within `|inSignal| + fbEff`
-        // at every Feedback drive setting.
+        // at every Feedback drive setting, Ping-pong at 0.
         //
-        // (Freeze, Delay slot 5): a
-        // crossfade, not a write-enable toggle. Two quantities change at
-        // the write below: inSignal's own attenuation, by `freezeEff` (computed
-        // above, where the shifter also needs it), and fbk's own effective
-        // value.
-        //
-        // freezeEff attenuates new input (`inSignal * (1 - freezeEff)`):
-        // at freeze==0 that is a multiply by an exact 1.0f, so the write
-        // stays bit-identical to the prior line -- guaranteed by the
-        // arithmetic, the same "branch keeps equality guaranteed rather
-        // than argued" convention ddif/drev's own call sites use above.
+        // (Freeze, Delay slot 5): two quantities change at the write below:
+        // how much of the input the lines take (FreezeInputGain, above, an
+        // exact 1.0f at freeze==0), and fbk's own effective value.
         //
         // Supersedes an earlier product-clamp approach: Freeze is specified
         // in Freeze's OWN terms and this
@@ -1028,15 +1037,29 @@ struct StereoDelay
         // encoder cannot -- the override is reachable only through
         // dfrzLatched, never through dfrz.
         const float fbEff = FreezeFeedback(fbk, freeze, p.dfrzLatched);
-        // Ping-pong also denies the right line its share of the fresh input:
-        // the delay's input is mono, so with both lines fed alike, crossing
-        // the repeats would swap two equal signals and do nothing audible.
-        // At the top only the left line is fed and the crossing carries each
-        // repeat across, so the repeats alternate left, right, left. At 0
-        // the extra factor is an exact 1.0f, and each write stays one
-        // expression of the same shape, so the compiler fuses it the same way.
-        WriteSample(inSignal * (1.0f - freezeEff) + FeedbackLoopTerm(fbEff, fbDrive, fbL), lineL);
-        WriteSample(inSignal * ((1.0f - freezeEff) * (1.0f - pong)) + FeedbackLoopTerm(fbEff, fbDrive, fbR), lineR);
+        const float loopFeedback = FeedbackCountingShift(fbEff, shiftPeak);
+        const float loopL = FeedbackLoopTerm(loopFeedback, fbDrive, dL, shiftPeak);
+        const float loopR = FeedbackLoopTerm(loopFeedback, fbDrive, dR, shiftPeak);
+        // Ping-pong (slot 12): the delay's input is mono, so with both lines fed
+        // alike, crossing the repeats would swap two equal signals and do nothing
+        // audible. Raising it keeps the input off the right line and sends the
+        // left line's repeat there at full level instead, so one sound is heard
+        // left then right at any Feedback. The way back costs Feedback twice, once
+        // in the loop term and once here, so a round trip of two delay times fades
+        // as much as two repeats do at 0. `shiftPeak` is divided out of the copy
+        // sent right, because that crossing has no loop term to count it.
+        // No setting returns more than kMaxFeedback of what entered the pair with
+        // Freeze at 0 (openspec/specs/froggers-sheaf-parameter-model/spec.md,
+        // "Feedback drive cannot make the Delay loop sustain itself").
+        // At 0 every added term is an exact zero and every factor an exact 1.0f,
+        // and each write stays one expression, so the compiler fuses the input's
+        // multiply the same way at every setting.
+        const float inputGain = FreezeInputGain(freezeEff);
+        const float stay = 1.0f - pong;
+        WriteSample(inSignal * inputGain + stay * loopL + pong * fbEff * loopR, lineL);
+        WriteSample(inSignal * (inputGain * std::sqrt(1.0f - pong * pong)) + stay * loopR +
+                        pong * std::max(-1.0f, std::min(1.0f, dL / shiftPeak)),
+                    lineR);
         AdvanceWrite();
 
         // The loop write above already committed using the
@@ -1075,16 +1098,24 @@ struct StereoDelay
         // Exactness at the default is preserved by the output branch below
         // rather than by skipping the work: at ddif==0 the coefficient `a`
         // is 0, so each section degenerates to a pure M-sample delay whose
-        // history tracks the real signal, and `dry*(1-0) + diffused*0`
+        // history tracks the real signal, and `dry*1 + diffused*0`
         // compares equal to `dry` regardless. The branch keeps that equality
         // guaranteed rather than argued.
-        const float diffusedWetL = ApplyDiffusion(diffuserL, dL, p.ddif);
-        const float diffusedWetR = ApplyDiffusion(diffuserR, dR, p.ddif);
+        //
+        // Equal power, because the smeared copy does not line up with the plain
+        // one: a linear blend of the two drops 3 dB half way. The top needs its
+        // own case (EqualPowerWetDry's own comment, Limiter.hpp).
+        const WetDryGains diffusion =
+            p.ddif >= 1.0f ? WetDryGains{0.0f, 1.0f} : EqualPowerWetDry(p.ddif, /*minDryLevel=*/0.0f);
+        const float diffusedWetL = ApplyDiffusion(diffuserL, dL, p.ddif, diffusion);
+        const float diffusedWetR = ApplyDiffusion(diffuserR, dR, p.ddif, diffusion);
         const float diffusedL = (p.ddif == 0.0f) ? dL : diffusedWetL;
         const float diffusedR = (p.ddif == 0.0f) ? dR : diffusedWetR;
 
-        lastWet.l = wetLimiterL.Process(diffusedL);
-        lastWet.r = wetLimiterR.Process(diffusedR);
+        // (Feedback drive, again): on what is heard, so the first repeat carries
+        // it. The loop's own drive is in the write above.
+        lastWet.l = wetLimiterL.Process(DriveWet(fbDrive, diffusedL));
+        lastWet.r = wetLimiterR.Process(DriveWet(fbDrive, diffusedR));
         // Forms `monoWet`, the value `AdvanceWetLevel` advances the follower
         // with, so one follower serves both channels and measures the value
         // the crossfade actually mixes in.
@@ -1233,16 +1264,16 @@ private:
     }
 
     // Applies one channel's wet-tap diffuser and returns the
-    // blended result -- `dry*(1-ddif) + diffused*ddif`.
+    // result blended by `gains`.
     // Called for EVERY sample, including ddif==0, so the sections' history
     // stays current -- see Process()'s own call site for why skipping the
     // call at zero was a defect. The caller branches only the OUTPUT, which
     // is what makes the ddif==0 result exactly `dry`.
-    float ApplyDiffusion(DelayDiffuser& diffuser, float dry, float ddif)
+    float ApplyDiffusion(DelayDiffuser& diffuser, float dry, float ddif, const WetDryGains& gains)
     {
         const float a = ddif * kDiffusionCoeffScale;
         const float diffused = diffuser.Process(dry, a);
-        return dry * (1.0f - ddif) + diffused * ddif;
+        return dry * gains.dry + diffused * gains.wet;
     }
 
     // Advances the shared backward sweep by exactly one sample and returns

@@ -438,6 +438,17 @@ struct SampleRateReducer
     float StateMagnitude() const { return std::max(std::fabs(phase), std::fabs(output)); }
 };
 
+// The knob-to-hold-rate map every sample-rate reducer shares: the Drive page's
+// SRR 1 and SRR 2 and the Delay page's Crush. Knob 0 gives 1.01, the reducer's
+// own exact-bypass branch, at every rate. Below 1 the step is per sample, so it
+// is converted to keep one hold rate in hertz; where that rate passes
+// `sampleRate` there is nothing left to hold and the reducer bypasses.
+inline float ReducerFreqFromKnob(float knob01, float sampleRate)
+{
+    const float freq = 1e-2f + ZeroedExpCompute(10.0f, 1.0f - knob01);
+    return freq >= 1.0f ? freq : freq * kAuthoredSampleRate / sampleRate;
+}
+
 struct DigitalReorganizer
 {
     uint8_t flip = 0;
@@ -521,6 +532,10 @@ struct DigitalReorganizer
 struct FrogBlock
 {
     PolynomialDrive polynomialDrive;
+    // The rate SetTone converts its coefficient for.
+    float sampleRate = kAuthoredSampleRate;
+    void SetSampleRate(float hz) { sampleRate = hz; }
+
     SampleRateReducer sampleRateReducer1;
     SampleRateReducer sampleRateReducer2;
     DigitalReorganizer digitalReorganizer;
@@ -627,7 +642,7 @@ struct FrogBlock
     // The range, and why its floor is where it is, live with the map itself
     // (DspMath.hpp's ToneAlphaFromKnob) rather than here: the Delay page's
     // Feedback tone is the same control and reads the same function.
-    void SetTone(float toneKnob01) { tone.alpha = ToneAlphaFromKnob(toneKnob01); }
+    void SetTone(float toneKnob01) { tone.alpha = ToneAlphaFromKnob(toneKnob01, sampleRate); }
 
     // Symmetry offset, in PHASE units (cycles), injected directly at the
     // FOLDER's own input rather than at the polynomial's -- Sine01 wraps

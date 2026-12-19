@@ -386,8 +386,9 @@ Unless a step says otherwise, **Start** is the default patch, running, with the 
 - **DLY-04** `[SWEEP]` (A:DLY-04; B:DE-04) Spread. **Result:** at noon, left and right are identical.
   Turning left delays the right side, turning right delays the left, and left/right correlation falls
   either way. Near the top of Delay time the offset shrinks.
-- **DLY-05** `[SWEEP]` (A:DLY-05; B:DE-05) Freeze (slot 5). **Result:** ordinary feedback at 0; at the
-  top the loop is lossless and takes in nothing new.
+- **DLY-05** `[SWEEP]` (A:DLY-05; B:DE-05) Freeze (slot 5). **Result:** ordinary feedback at 0. Up to
+  0.75 the repeats last longer and what you play is as loud as at 0; over the last quarter new sound fades
+  out, and at the top the loop is lossless and takes in nothing new.
 - **DLY-06** `[UX]` (A:DLY-06; B:DE-06) Shift. **Start:** Feedback raised. **Result:** at 0 the repeats keep
   their pitch; at the top each one is higher than the last by Harmony's ratio. Freeze stops the climb and holds the
   pitch.
@@ -395,19 +396,19 @@ Unless a step says otherwise, **Start** is the default patch, running, with the 
   repeat is fully reversed, then repeats alternate forward and reversed, with no click.
 - **DLY-08** `[SWEEP]` (A:DLY-08; B:DE-08) Diffusion. **Result:** an exact bypass at 0, then blurred
   attacks.
-- **DLY-09** `[SWEEP]` (A:DLY-09; B:DE-09) FB drive, 0.25× to 4×, unity at the centre. **Result:** the
-  ceiling holds.
-- **DLY-10** `[SWEEP]` (A:DLY-10; B:DE-10) FB tone, from open down to about 800 Hz. **Result:** each
-  pass is darker than the last.
+- **DLY-09** `[SWEEP]` (A:DLY-09; B:DE-09) FB drive, 0.25× to 4×, unity at the centre. **Result:** above
+  the centre the repeats get louder and grittier from the first one, at any Feedback, and they still die away.
+- **DLY-10** `[SWEEP]` (A:DLY-10; B:DE-10) FB tone, from open down to about 800 Hz. **Result:** the
+  first repeat is darker, at Feedback 0 too, and each pass is darker than the last.
 - **DLY-11** `[SWEEP]` (A:DLY-11; B:DE-11) Harmony. **Start:** Shift raised. **Result:** the interval between repeats
   widens from none at the bottom, through 11/8 at the centre, to 7/4 at the top. No effect at Shift 0. Low notes land
   off the ratio.
-- **DLY-12** `[SWEEP]` (A:DLY-12; B:DE-12) PONG. **Start:** Feedback raised, Spread at noon.
-  **Result:** at 0 each side's repeats stay on that side; at the top the repeats alternate left, right,
-  left, and no repeat is louder than at 0. **CODE**: `SetPong` and the `CrossFeedPair` call
-  (`app/dsp/Delay.hpp`).
-- **DLY-13** `[SWEEP]` (A:DLY-13; B:DE-13) Crush. **Result:** off at 0; the repeats are crushed and
-  the dry signal never is.
+- **DLY-12** `[SWEEP]` (A:DLY-12; B:DE-12) PONG. **Start:** Spread at noon. **Result:** at 0
+  each side's repeats stay on that side; at the top one sound is heard left then right even at Feedback 0,
+  with Feedback raised the repeats alternate left, right, left, and a held sound is equally loud on both
+  sides. **CODE**: `SetPong` and the two `WriteSample` calls (`app/dsp/Delay.hpp`).
+- **DLY-13** `[SWEEP]` (A:DLY-13; B:DE-13) Crush. **Result:** off at 0; every repeat is crushed,
+  the first included, and the dry signal never is.
 
 ### Reverb page
 

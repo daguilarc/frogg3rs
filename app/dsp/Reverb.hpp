@@ -89,7 +89,7 @@
 #include "FilterFx.hpp"  // reuse dsp::PadeSaturator (same reuse Delay.hpp makes).
 #include "Limiter.hpp"
 #include "RecoveryTier.hpp"  // dsp::FixedWatchedBuffer, the tank and pre-delay lines.
-#include "StereoField.hpp"  // dsp::CrossFeedPair, shared with dsp::StereoDelay::Process (dsp/Delay.hpp).
+#include "StereoField.hpp"  // dsp::CrossFeedPair, and dsp::DelayDiffuser, shared with dsp::StereoDelay (dsp/Delay.hpp).
 
 #include <algorithm>
 #include <cmath>
@@ -786,7 +786,7 @@ struct Reverb
         // 08b5fd3:src/core/FroggersEngine.hpp:459, 08b5fd3:src/core/FroggersEngine.hpp:574 Damping -- both filters take the same alpha (one
         // knob, two independent lines; see dampFilterA/dampFilterB's own
         // field comment for why they no longer share state).
-        const float dampAlpha = 1.0f - std::pow(1.0f - DampAlphaFromKnob(dampKnob01), 48000.0f / sampleRate);
+        const float dampAlpha = OnePoleAlphaAtRate(DampAlphaFromKnob(dampKnob01), sampleRate);
         dampFilterA.alpha = dampAlpha;
         dampFilterB.alpha = dampAlpha;
         const float aOut = dampFilterA.Process(valA);

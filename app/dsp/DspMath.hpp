@@ -102,6 +102,18 @@ struct OnePoleLowPass
     }
 };
 
+// Coefficients and hold rates on these pages are authored at this rate; the
+// native app runs the engine at four times the device's.
+inline constexpr float kAuthoredSampleRate = 48000.0f;
+
+// A one-pole's coefficient chosen at kAuthoredSampleRate, converted so the
+// filter closes at the same frequency in hertz at `sampleRate`. 1 stays
+// exactly 1 at every rate.
+inline float OnePoleAlphaAtRate(float authoredAlpha, float sampleRate)
+{
+    return 1.0f - std::pow(1.0f - authoredAlpha, kAuthoredSampleRate / sampleRate);
+}
+
 // The knob-to-coefficient map every TONE control shares: a post-stage
 // low-pass whose knob top is exact bypass. Two controls use it -- the Drive
 // page's Tone (FrogBlock::SetTone) and the Delay page's Feedback tone
@@ -125,9 +137,9 @@ struct OnePoleLowPass
 // (0.02, 0.2) and its knob is inverted, because it darkens a tail rather
 // than shaping a signal and never fully opens. Same filter, different
 // control.
-inline float ToneAlphaFromKnob(float toneKnob01)
+inline float ToneAlphaFromKnob(float toneKnob01, float sampleRate)
 {
-    return ExpMapCompute(0.1f, 1.0f, toneKnob01);
+    return OnePoleAlphaAtRate(ExpMapCompute(0.1f, 1.0f, toneKnob01), sampleRate);
 }
 
 // -- src/core/BiquadSection.hpp:30-38 (Process only, Direct Form 1) -------

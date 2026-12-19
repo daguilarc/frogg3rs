@@ -150,7 +150,7 @@ PINNED_REGIONS = [
         "brace",
         "DelayWetPair Process(float bumpIn, const DelayParams& p)",
         None,
-        "ae352c7cb9457475e6160cdf82dbb72a22f0bdb2aff1f2ff340c4d8339d56230",
+        "985ac03f2196b4de82bc367298ed07aa11f688eb8fb9c3e71f0a08ebbdfec696",
     ),
     (
         "read-at-function",

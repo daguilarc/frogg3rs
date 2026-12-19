@@ -4814,6 +4814,39 @@ TEST_CASE(feedback_guard_stops_a_closed_mic_to_speaker_loop_in_pass) {
     REQUIRE_TRUE(levels.lastTenSecondsDb <= -40.0);
 }
 
+// openspec/specs/froggers-sheaf-parameter-model/spec.md, "Tone controls share one range, and it
+// excludes the inaudible end": a knob position is one cutoff and one hold rate in hertz. The DSP suite
+// checks the maps at every rate; this checks that the app hands them the rate its engine runs at, four
+// times the device's here, so a patch sounds the same in the native app as in the browser.
+TEST_CASE(tone_and_rate_reducers_are_converted_to_the_engine_rate) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("tone_and_reducer_rate"));
+    synth_froggers::FroggersParameterModel& model = rig.Application().Parameters();
+    using synth_froggers::FroggersBankId;
+    model.PageParameter(FroggersBankId::Drive, 3).SceneCenter(0) = 0.5f;    // SRR 1
+    model.PageParameter(FroggersBankId::Drive, 4).SceneCenter(0) = 0.75f;   // SRR 2
+    model.PageParameter(FroggersBankId::Drive, 12).SceneCenter(0) = 0.25f;  // Tone
+    model.PageParameter(FroggersBankId::Delay, 10).SceneCenter(0) = 0.25f;  // Feedback tone
+    model.PageParameter(FroggersBankId::Delay, 13).SceneCenter(0) = 0.5f;   // Crush
+    ApplyPatchNow(rig);
+    rig.RunBlocks(4);
+
+    auto& app = rig.Application();
+    const double rate = app.EngineSampleRate();
+    constexpr float kBrowserRate = 48000.0f;
+    const auto requireHertz = [](const char* name, double got, double wanted) {
+        std::cout << "  [engine rate] " << name << ": " << got << " Hz, wanted " << wanted << "\n";
+        REQUIRE_TRUE(std::fabs(got - wanted) <= 0.01 * wanted);
+    };
+    const auto holds = [](float knob) { return static_cast<double>(dsp::ReducerFreqFromKnob(knob, kBrowserRate)) * kBrowserRate; };
+    const auto cutoff = [](float alpha, double hz) { return -hz * std::log(1.0 - static_cast<double>(alpha)) / (2.0 * M_PI); };
+    const double toneHz = cutoff(dsp::ToneAlphaFromKnob(0.25f, kBrowserRate), kBrowserRate);
+    requireHertz("SRR 1", app.TestSampleRateReducer(0).freq * rate, holds(0.5f));
+    requireHertz("SRR 2", app.TestSampleRateReducer(1).freq * rate, holds(0.75f));
+    requireHertz("Crush", app.TestDelay().crushL.freq * rate, holds(0.5f));
+    requireHertz("Drive Tone", cutoff(app.TestDriveTone().alpha, rate), toneHz);
+    requireHertz("Feedback tone", cutoff(app.TestDelay().fbToneL.alpha, rate), toneHz);
+}
+
 int main(int argc, char** argv) {
     int failed = 0;
     std::size_t selected = 0;

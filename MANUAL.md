@@ -848,19 +848,19 @@ Gain, Shape and Fold it grows to around three-quarters of full scale.
 ### "Feedback" across the instrument
 
 Five controls carry the name Feedback, across three pages. Three of them set how much of a stage's
-own output returns to that same stage's input; the other two shape what travels around Delay's
-loop on each pass:
+own output returns to that same stage's input; the other two shape Delay's repeats, the first one
+included, so both are heard even with Delay's Feedback at 0:
 
 - **Filter page, Comb feedback** — sets how much of the comb delay line's output returns to the
   comb delay line's own input.
 - **Drive page, Feedback** — sets how much of the wavefolder's output returns to the wavefolder's
   own input, one sample later.
 - **Delay page, Feedback** — sets how much of each repeat returns to the delay line's own input.
-- **Delay page, Feedback drive** — sets how hard each pass through Delay's feedback loop is driven:
-  the gain into the loop's saturator, up to the point where Feedback times that gain reaches 0.98,
-  and past that, how sharply the saturator bends.
-- **Delay page, Feedback tone** — sets the cutoff of the low-pass inside Delay's feedback loop, and
-  with it how much treble each pass keeps.
+- **Delay page, Feedback drive** — sets how hard Delay's repeats are driven: above its center, how
+  much every repeat you hear is saturated, and throughout, the gain into the loop's own saturator, up
+  to the point where Feedback times that gain reaches 0.98, and past that, how sharply it bends.
+- **Delay page, Feedback tone** — sets the cutoff of the low-pass every repeat passes, and with it how
+  much treble each repeat keeps.
 
 Reverb's tank runs on one feedback coefficient, and two controls set it: Decay places it between
 0.1 and 0.98, and Hold moves it from wherever Decay left it toward 1, always stopping short.
@@ -955,17 +955,19 @@ path changes. Near the top of Delay time (slot 2) the offset is reduced automati
 side's read stays within the 2 s maximum; at the longest Delay time there is no room left, and both
 sides read at 2 s.
 
-**Freeze** (slot 5) — crossfades the delay's feedback loop from its ordinary level toward full,
-lossless recirculation. Raising it both lets more of each repeat feed back, up to unity gain, and
-reduces how much new input enters the loop, so at maximum the loop holds whatever was already inside
-it and takes in nothing new. At 0 the loop runs at the ordinary Feedback (slot 3) level. The held
-sound keeps its pitch: at full Freeze, and while the Freeze button is down, Shift (slot 6) and
-Harmony (slot 11) do nothing.
+**Freeze** (slot 5) — lengthens the repeats, then holds them. At 0 the loop runs at the ordinary
+Feedback (slot 3) level. Raising it lets more of each repeat feed back, up to lossless recirculation at
+the top. What you play keeps going in at full level for the first three quarters of the travel; over the
+last quarter it fades out, so at the top the loop holds whatever was already inside it and takes in
+nothing new. Set to the top before you play, it holds silence. The held sound keeps its pitch: at full
+Freeze, and while the Freeze button is down, Shift (slot 6) and Harmony (slot 11) do nothing.
 
 **Shift** (slot 6) — how much of each repeat is raised in pitch. At 0, the default, the repeats keep
 their pitch. At the top every repeat is raised by the ratio Harmony (slot 11) sets, and because the
 raised repeat feeds back, the next one is raised again: with Feedback up, the repeats climb. In
-between you hear both, at a steady level. Raised repeats arrive up to 50 ms late. High notes pick up
+between you hear both, at a steady level. Half way up, with Feedback above about 0.7, the repeats fade
+sooner than the Feedback knob alone would have them; that keeps them from building on each other and
+never dying away. Raised repeats arrive up to 50 ms late. High notes pick up
 an inharmonic grit, stronger in the web app and on Android than in the Mac app and plugin.
 
 **Reverse blend** (`Reverse`, slot 7) — blends in a second, backward-travelling read of the same delay
@@ -988,19 +990,20 @@ to its maximum setting. Reverb's Density (slot 7) runs the same three-section al
 ahead of its tank rather than on an already-repeating signal: Diffusion smooths what this page's own
 repeats have already produced, Density smooths what reaches the tank in the first place.
 
-**Feedback drive** (`FB drive`, slot 9) — how hard each repeat is driven back into the delay line.
-Below the center default it is a gain under 1 (down to 0.25× at the bottom) into the feedback loop's
-saturator, so repeats fade sooner and stay cleaner. Above the center the gain rises (up to 4×), making
-repeats louder and longer, until Feedback times that gain reaches 0.98, the most Feedback alone allows.
-If the knob is turned past that point, which happens only with Feedback above about 0.25, the rest of
-its travel makes loud repeats grittier instead, bending the saturator's curve toward a hard clip, at
-most halfway there, without making them quieter. With Freeze at 0, the repeats always die away once you
-stop playing.
+**Feedback drive** (`FB drive`, slot 9) — how hard the repeats are driven. Below the center default it
+is a gain under 1 (down to 0.25× at the bottom) on each repeat going back into the delay line, so repeats
+fade sooner and stay cleaner. Above the center it saturates every repeat you hear, the first one
+included, so the repeats get louder and grittier at any Feedback setting. It also raises the gain going
+back into the line (up to 4×), which makes the repeats last longer, until Feedback times that gain
+reaches 0.98, the most Feedback alone allows. Any travel left past that point, which happens only with
+Feedback above about 0.25, bends the loop's saturator toward a hard clip instead, at most halfway
+there. With Freeze at 0, the repeats always die away once you stop playing.
 
-**Feedback tone** (`FB tone`, slot 10) — a low-pass filter inside the feedback loop, so successive
-repeats get progressively darker as this is turned down. Fully open at the top of travel (the default),
-to roughly an 800 Hz cutoff at the bottom — the same range as the Drive page's Tone. Because it sits in
-the loop, the darkening compounds: each repeat passes the filter again.
+**Feedback tone** (`FB tone`, slot 10) — a low-pass filter on the repeats. Every repeat passes it, the
+first included, so it is heard at any Feedback setting, and each pass round the loop filters again, so
+successive repeats get progressively darker. Turning it down also makes the repeats quieter, because the
+filter removes their treble and nothing makes up for it. Fully open at the top of travel (the default), to roughly
+an 800 Hz cutoff at the bottom — the same range as the Drive page's Tone.
 
 **Harmony** (slot 11) — the interval Shift (slot 6) raises each repeat by. It does nothing while Shift
 is at 0. The knob is continuous, and these ratios sit at equal steps along it:
@@ -1016,15 +1019,15 @@ the ratio. Low notes drift from it at any Delay time: a bass note can miss by mo
 the centre, and by more than one at the top. Below about 100 ms of Delay time every note is pulled.
 
 **Ping-pong** (`PONG`, slot 12) — bounces the repeats between the two sides. At 0, the default, each
-side's repeats stay on that side. Raising it crosses more of each repeat to the other side on its way
-back into the delay, and feeds less of the incoming sound to the right side. At the top the incoming
-sound goes in on the left only: the first repeat sounds on the left, the second on the right, the third
-on the left, and so on. It never makes a repeat louder than it is at 0, and at the top, where the right
-side takes in nothing new, the repeats are quieter overall.
+side's repeats stay on that side. Raising it feeds less of the incoming sound to the right side and
+sends the left side's repeats there instead. At the top the incoming sound goes in on the left only: the
+first repeat sounds on the left, the second on the right, the third on the left, and so on. The second
+repeat reaches the right even with Feedback at 0, and a held sound comes out equally loud on both
+sides.
 
-**Crush** (slot 13) — a sample-rate reducer on the feedback tap only, so the repeats get
-progressively more bit-crushed as this is raised. Off at its default of 0; the dry signal is never
-crushed.
+**Crush** (slot 13) — a sample-rate reducer on the repeats. Every repeat passes it, the first included,
+so it is heard at any Feedback setting, and each pass round the loop crushes again. Off at its default
+of 0; the dry signal is never crushed.
 
 ---
 

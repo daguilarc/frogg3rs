@@ -586,6 +586,7 @@ public:
         // (VcoAdsrState::init() sets m_gateHigh = false, Stage::Idle), which
         // is the correct starting state for "silent until the transport
         // runs."
+        drive_.SetSampleRate(sampleRate_);  // Tone's coefficient is per sample.
         delay_.SetSampleRate(sampleRate_);  // Also (re)configures wetLimiterL/R's coeffs, see dsp/Delay.hpp.
         outputLimiter_.Configure(sampleRate_);  // The limiter's attack/release coefficients are sample-rate-dependent.
         filterChain_.Configure(sampleRate_);  // The Filter page's own limiter's coeffs, same reason.
@@ -1649,6 +1650,7 @@ public:
     // truncating/rounding casts), not assume the SceneCenter knob argument
     // maps the way the caller expects. Read-only; does not change behaviour.
     dsp::DigitalReorganizer& TestDriveDigitalReorganizer() { return drive_.digitalReorganizer; }
+    const dsp::OnePoleLowPass& TestDriveTone() const { return drive_.tone; }
     dsp::SampleRateReducer& TestSampleRateReducer(std::size_t ix) {
         return ix == 0 ? drive_.sampleRateReducer1 : drive_.sampleRateReducer2;
     }
@@ -1963,9 +1965,9 @@ private:
         drive_.polynomialDrive.SetGain(RoutedKnob(FroggersBankId::Drive, 1));
         drive_.polynomialDrive.SetCoefs(RoutedKnob(FroggersBankId::Drive, 2));
         drive_.sampleRateReducer1.SetFreq(
-            1e-2f + dsp::ZeroedExpCompute(10.0f, 1.0f - RoutedKnob(FroggersBankId::Drive, 3)));
+            dsp::ReducerFreqFromKnob(RoutedKnob(FroggersBankId::Drive, 3), sampleRate_));
         drive_.sampleRateReducer2.SetFreq(
-            1e-2f + dsp::ZeroedExpCompute(10.0f, 1.0f - RoutedKnob(FroggersBankId::Drive, 4)));
+            dsp::ReducerFreqFromKnob(RoutedKnob(FroggersBankId::Drive, 4), sampleRate_));
         drive_.digitalReorganizer.SetFlip(RoutedKnob(FroggersBankId::Drive, 5));
         drive_.digitalReorganizer.SetHash(RoutedKnob(FroggersBankId::Drive, 6));
         drive_.fuzz = RoutedKnob(FroggersBankId::Drive, 7);

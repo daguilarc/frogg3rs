@@ -36,6 +36,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <random>
 #include <vector>
@@ -4414,8 +4415,8 @@ struct DriveBankKnobs {
 void SetFrogBlockKnobs(dsp::FrogBlock& block, const DriveBankKnobs& k) {
     block.polynomialDrive.SetGain(k.drive);
     block.polynomialDrive.SetCoefs(k.shape);
-    block.sampleRateReducer1.SetFreq(1e-2f + dsp::ZeroedExpCompute(10.0f, 1.0f - k.srr1));
-    block.sampleRateReducer2.SetFreq(1e-2f + dsp::ZeroedExpCompute(10.0f, 1.0f - k.srr2));
+    block.sampleRateReducer1.SetFreq(dsp::ReducerFreqFromKnob(k.srr1, 48000.0f));
+    block.sampleRateReducer2.SetFreq(dsp::ReducerFreqFromKnob(k.srr2, 48000.0f));
     block.digitalReorganizer.SetFlip(k.xorKnob);
     block.digitalReorganizer.SetHash(k.bitDepth);
     block.fuzz = k.fuzz;
@@ -6388,23 +6389,25 @@ TEST_CASE(delay_feedback_tone_and_drive_tone_share_one_mapping) {
     // This is the assertion that fails if either call site is ever re-inlined.
     dsp::FrogBlock block;
     dsp::StereoDelay delay;
+    delay.SetSampleRate(48000.0f);
 
     for (const float knob : {0.0f, 0.1f, 0.25f, 0.5f, 0.75f, 0.9f, 1.0f}) {
         block.SetTone(knob);
         delay.SetFeedbackTone(knob);
         REQUIRE_NEAR(delay.fbToneL.alpha, block.tone.alpha, 1e-9);
         REQUIRE_NEAR(delay.fbToneR.alpha, block.tone.alpha, 1e-9);
-        REQUIRE_NEAR(block.tone.alpha, dsp::ToneAlphaFromKnob(knob), 1e-9);
+        REQUIRE_NEAR(block.tone.alpha, dsp::ToneAlphaFromKnob(knob, 48000.0f), 1e-9);
     }
 }
 
 TEST_CASE(delay_feedback_tone_never_reaches_the_inaudible_end) {
-    // Feedback tone sits INSIDE the delay's feedback loop, so its filter is
-    // applied on every pass and its darkening compounds across repeats. That
+    // Every pass round the delay's loop goes through Feedback tone's filter
+    // again, so it is applied on every pass and its darkening compounds across repeats. That
     // makes an inaudibly low floor worse here than on a through-signal, not
     // better: at the 0.02 this was authored with, the darkest setting removed
     // the repeats rather than darkening them.
     dsp::StereoDelay delay;
+    delay.SetSampleRate(48000.0f);
 
     delay.SetFeedbackTone(0.0f);
     const float floorAlpha = delay.fbToneL.alpha;
@@ -6449,15 +6452,10 @@ TEST_CASE(cross_feed_pair_is_identity_at_zero_and_an_equal_blend_at_one_half) {
     REQUIRE_NEAR(blended.b, midpoint, 1e-6f);
 }
 
-// Golden-vector regression: dsp::StereoDelay::Process's cross-feed now calls
-// the shared dsp::CrossFeedPair (dsp/StereoField.hpp) instead of carrying its
-// own copy of the weighted average. It passes dL/dR in the same order the
-// prior inline formula already read them, so this stage's own output at a
-// fixed input and knob grid -- including Spread's registered default
-// of 0.5 -- must reproduce exactly what production returned before the two
-// stages shared this definition. The literals below were captured by running
-// this same fixture against dsp::StereoDelay::Process before that
-// de-duplication.
+// Golden-vector regression: with Ping-pong at 0 this stage's own output at a
+// fixed input and knob grid, Spread's registered default of 0.5 included,
+// must reproduce the captured literals bit for bit, so a change to the loop's
+// write that is meant to leave Ping-pong 0 alone has to leave it exactly alone.
 TEST_CASE(stereo_delay_spread_reproduces_its_captured_output_exactly) {
     // Spread no longer drives the cross-feed blend at all -- the
     // read-time offset is the only mechanism it moves now, so the left
@@ -6653,8 +6651,8 @@ TEST_CASE(delay_feedback_drive_past_the_cap_shapes_loud_repeats_at_full_level) {
     const std::size_t total = 9600 + 14400;                            // then 0.3 s of repeats alone
     const auto centre = feedback_drive::Render(1.0f, 0.5f, tone, total);
     const auto top = feedback_drive::Render(1.0f, 1.0f, tone, total);
-    // From the second round trip after the tone stops: the first carries the
-    // tone's own echo, which Feedback drive never touches.
+    // From the second round trip after the tone stops: the first is the tone's
+    // own echo, driven only on its way out; the loop's drive shows after it.
     constexpr std::size_t kAfterFirstEcho = 9600 + 2 * 48;
     const float loudCentre = feedback_drive::Peak(centre, kAfterFirstEcho, total);
     const float loudTop = feedback_drive::Peak(top, kAfterFirstEcho, total);
@@ -7403,26 +7401,23 @@ TEST_CASE(delay_spread_delays_the_side_its_knob_turns_away_from) {
     }
 }
 
-// An impulse at Delay time 0.1 s: repeat j sits around j * 4800 samples. The alternation is checked
-// with an impulse of 0.1 at Feedback 0.5; the level claim also with loud and driven settings, where
-// the in-loop saturator is far from linear.
+// An impulse of 0.1 at Delay time 0.1 s and Feedback 0.5: repeat j sits around j * 4800 samples.
 TEST_CASE(delay_ping_pong_alternates_repeats_at_its_top) {
     const float sr = 48000.0f;
     const float dtim = std::log(0.1f / 0.001f) / std::log(2.0f / 0.001f);
     const int period = static_cast<int>(std::lround(dsp::ExpMapCompute(0.001f, 2.0f, dtim) * sr));
     constexpr int kRepeats = 6;
-    const auto repeatEnergies = [&](float pong, float impulse = 0.1f, float feedback = 0.5f, float drive = 0.5f) {
+    const auto repeatEnergies = [&](float pong) {
         dsp::StereoDelay delay;
         delay.SetSampleRate(sr);
         delay.SetPong(pong);
-        delay.SetFeedbackDrive(drive);
         dsp::DelayParams p;
         p.dtim = dtim;
         p.dsnd = 1.0f;
-        p.dfbk = feedback;
+        p.dfbk = 0.5f;
         std::array<std::array<double, 2>, kRepeats + 1> energy{};
         for (int i = 0; i < (kRepeats + 1) * period; ++i) {
-            const dsp::DelayWetPair wet = delay.Process(i == 0 ? impulse : 0.0f, p);
+            const dsp::DelayWetPair wet = delay.Process(i == 0 ? 0.1f : 0.0f, p);
             const int j = (i + period / 2) / period;  // nearest repeat
             if (j >= 1 && j <= kRepeats) {
                 energy[j][0] += static_cast<double>(wet.l) * wet.l;
@@ -7444,46 +7439,21 @@ TEST_CASE(delay_ping_pong_alternates_repeats_at_its_top) {
         REQUIRE_TRUE(off[j][0] > 0.0);
         REQUIRE_TRUE(std::fabs(off[j][0] - off[j][1]) <= 1.0e-9 * off[j][0]);
     }
-    // Partway up the crossing and the steering both ramp. The right line takes 1 - p of the input,
-    // so the first repeat's right/left amplitude is 1 - p; the second is the first crossed by p:
-    // left (1 - p) * 1 + p * (1 - p), right (1 - p) * (1 - p) + p * 1, a ratio of (1 - p + p^2) / (1 - p^2).
-    // Measured as energy ratios, square roots taken; 2 % covers the saturator's curvature at 0.05.
+    // Partway up, the right line takes sqrt(1 - p^2) of the input, so that is the first repeat's
+    // right/left amplitude. Measured as an energy ratio, square root taken.
     for (const float pong : {0.25f, 0.5f, 0.75f}) {
         const auto e = repeatEnergies(pong);
         const double first = std::sqrt(e[1][1] / e[1][0]);
-        const double second = std::sqrt(e[2][1] / e[2][0]);
-        const double wantFirst = 1.0 - pong;
-        const double wantSecond = (1.0 - pong + pong * pong) / (1.0 - pong * pong);
-        std::cout << "  [ping-pong] " << pong << ": first repeat right/left " << first << " (want " << wantFirst
-                  << "), second " << second << " (want " << wantSecond << ")\n";
+        const double wantFirst = std::sqrt(1.0 - pong * pong);
+        std::cout << "  [ping-pong] " << pong << ": first repeat right/left " << first << " (want " << wantFirst << ")\n";
         REQUIRE_TRUE(std::fabs(first - wantFirst) <= 0.02 * wantFirst);
-        REQUIRE_TRUE(std::fabs(second - wantSecond) <= 0.02 * wantSecond);
     }
-    double closest = 0.0;  // the largest repeat energy at Ping-pong up over the same repeat at 0
-    for (const float impulse : {0.1f, 0.5f, 0.9f}) {
-        for (const float feedback : {0.5f, 0.9f}) {
-            for (const float drive : {0.5f, 1.0f}) {
-                const auto base = repeatEnergies(0.0f, impulse, feedback, drive);
-                for (const float pong : {0.5f, 1.0f}) {
-                    const auto up = repeatEnergies(pong, impulse, feedback, drive);
-                    for (int j = 1; j <= kRepeats; ++j) {
-                        const double ratio = (up[j][0] + up[j][1]) / (base[j][0] + base[j][1]);
-                        closest = std::max(closest, ratio);
-                        REQUIRE_TRUE(ratio <= 1.0 + 1.0e-6);
-                    }
-                }
-            }
-        }
-    }
-    std::cout << "  [ping-pong] loudest repeat with Ping-pong up, over the same repeat at 0: " << closest << "\n";
 }
 
 // Ping-pong at its top with each other Delay control moved off its default in turn. The right line
-// then takes in nothing, so at Feedback 0 the right output is exactly silent, and anything it plays
-// at Feedback 0.5 arrived by the crossing. Freeze raises the loop's feedback by itself, so under
-// Freeze only the crossing half is checked. With the Freeze latch, the impulse is let in first and the
-// latch pressed straight after it, before the first repeat, so whatever the right side plays was
-// carried across while held.
+// then takes in nothing, so it is exactly silent until the left has sounded, and whatever it plays
+// afterwards arrived by the crossing, at Feedback 0 as well. With the Freeze latch, the impulse is let
+// in first and the latch pressed straight after it, before the first repeat.
 TEST_CASE(delay_ping_pong_steers_and_crosses_under_every_other_delay_control) {
     const float sr = 48000.0f;
     struct Setting { const char* name; float spread, reverse, shift, freeze; bool latch; };
@@ -7494,9 +7464,6 @@ TEST_CASE(delay_ping_pong_steers_and_crosses_under_every_other_delay_control) {
         {"Freeze latched", 0.5f, 0.0f, 0.0f, 0.0f, true}};
     for (const Setting& setting : settings) {
         for (const float feedback : {0.0f, 0.5f}) {
-            if ((setting.latch || setting.freeze > 0.0f) && feedback == 0.0f) {
-                continue;  // Freeze raises the loop's feedback itself; only the crossing half applies
-            }
             dsp::StereoDelay delay;
             delay.SetSampleRate(sr);
             delay.SetPong(1.0f);
@@ -7508,21 +7475,20 @@ TEST_CASE(delay_ping_pong_steers_and_crosses_under_every_other_delay_control) {
             p.drev = setting.reverse;
             p.dshf = setting.shift;
             p.dfrz = setting.freeze;
-            double right = 0.0, left = 0.0;
+            int leftFrom = -1, rightFrom = -1;
+            float rightPeak = 0.0f;
             for (int i = 0; i < static_cast<int>(1.5f * sr); ++i) {
                 p.dfrzLatched = setting.latch && i > 0;  // pressed before the first repeat comes round
                 const dsp::DelayWetPair wet = delay.Process(i == 0 ? 0.1f : 0.0f, p);
-                right += static_cast<double>(wet.r) * wet.r;
-                left += static_cast<double>(wet.l) * wet.l;
+                if (leftFrom < 0 && wet.l != 0.0f) leftFrom = i;
+                if (rightFrom < 0 && wet.r != 0.0f) rightFrom = i;
+                rightPeak = std::max(rightPeak, std::fabs(wet.r));
             }
-            std::cout << "  [ping-pong under " << setting.name << ", Feedback " << feedback << "] left " << left
-                      << ", right " << right << "\n";
-            REQUIRE_TRUE(left > 1.0e-6);
-            if (feedback == 0.0f) {
-                REQUIRE_TRUE(right == 0.0);
-            } else {
-                REQUIRE_TRUE(right > 1.0e-6);
-            }
+            std::cout << "  [ping-pong under " << setting.name << ", Feedback " << feedback << "] left from sample " << leftFrom
+                      << ", right from " << rightFrom << ", right peak " << rightPeak << "\n";
+            REQUIRE_TRUE(leftFrom > 0);
+            REQUIRE_TRUE(rightFrom > leftFrom);
+            REQUIRE_TRUE(rightPeak > 1.0e-3f);
         }
     }
 }
@@ -10084,17 +10050,24 @@ TEST_CASE(stereo_delay_width_spread_bound_is_inert_away_from_capacity) {
 //   - dfrzLatched: not part of the row -> DelayParams mapping and nothing in
 //     this suite ever sets it; Process only reads it as a SINK when true.
 //   - Freeze 1.0 specifically (dfrz is otherwise swept): the line admits no
-//     new input there -- WriteSample's `inSignal * (1.0f - freezeEff)` term
+//     new input there -- StereoDelay::FreezeInputGain
 //     is exactly zero by design at freeze==1 (documented lossless-hold
 //     ceiling), so an impulse fired under it never enters the line and
 //     there is nothing to time.
+//
+// Feedback tone, Crush and Feedback drive shape the echo after the read, and a
+// shaped pulse peaks somewhere else without the read having moved. Those rows
+// run noise instead, and the right channel's first echo must equal, sample for
+// sample, the reference delay's own echo put through the same stage in this
+// test. A lag the stage itself causes is then on both sides, and only a moved
+// read is left to fail.
 //
 // Each row above is also driven a second time with the order reversed --
 // SetPong(0.7f) before the row's own setter instead of after -- because a
 // setter can overwrite Ping-pong, and the order this suite already used for
 // every row would hide exactly that overwrite until reversed. Ping-pong at
-// 0.7 steers 0.7 of the fresh input off the right line and crosses the
-// repeats, so the right channel's first echo is quieter but lands in the
+// 0.7 leaves the right line sqrt(1 - 0.7^2), about 0.71, of the fresh input
+// and crosses the repeats, so the right channel's first echo is quieter but lands in the
 // same place.
 TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
     const float sr = 48000.0f;
@@ -10138,8 +10111,15 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
     // (lag / rate) when rowRate itself is the swept input -- lag in samples
     // scales with rate by design, so comparing raw sample counts across
     // rates would fail for that reason alone, not a real defect.
-    const auto checkRow = [&](const std::string& label, float rowRate, auto apply) {
+    //
+    // `pongFirst` is the reversed order: SetPong(0.7f), then SetSampleRate,
+    // then the row's own setter, so a setter that overwrites Ping-pong
+    // internally reaches the measurement.
+    const auto checkRow = [&](const std::string& label, float rowRate, auto apply, bool pongFirst) {
         dsp::StereoDelay delay;
+        if (pongFirst) {
+            delay.SetPong(0.7f);
+        }
         delay.SetSampleRate(rowRate);
         dsp::DelayParams p = makeReferenceParams();
         apply(delay, p);
@@ -10158,7 +10138,8 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
 
         float peakAbs = 0.0f;
         const double lag = MeasureReadAtLagFractional(delay, p, impulseIndex, rowWindow, &peakAbs);
-        std::cout << "  [right tap lag] " << label << " lag=" << lag << " peak=" << peakAbs << "\n";
+        std::cout << "  [right tap lag] " << label << (pongFirst ? " after Ping-pong" : "") << " lag=" << lag
+                  << " peak=" << peakAbs << "\n";
         REQUIRE_TRUE(peakAbs > 0.01f);
         if (rowRate == sr) {
             REQUIRE_TRUE(std::fabs(lag - referenceLag) < 0.05);
@@ -10167,6 +10148,34 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
             const double referenceLagSeconds = referenceLag / static_cast<double>(sr);
             REQUIRE_TRUE(std::fabs(lagSeconds - referenceLagSeconds) < 0.05 / 48000.0);
         }
+    };
+
+    // A row whose setter shapes the echo: `shape` is that stage, run here on the
+    // reference's echo. The window ends before any second echo can arrive, and
+    // the noise is quiet enough that the wet limiter never acts.
+    const auto checkShapedRow = [&](const std::string& label, auto apply, bool pongFirst,
+                                    const std::function<float(float)>& shape) {
+        dsp::StereoDelay shaped, plain;
+        for (dsp::StereoDelay* delay : {&shaped, &plain}) {
+            delay->SetPong(pongFirst ? 0.7f : 0.0f);
+            delay->SetSampleRate(sr);
+        }
+        apply(shaped);
+        const dsp::DelayParams p = makeReferenceParams();
+        std::uint32_t lcg = 20261219u;
+        float largest = 0.0f, difference = 0.0f;
+        for (int i = 0; i < 850; ++i) {
+            lcg = lcg * 1664525u + 1013904223u;
+            const float in = 0.2f * (static_cast<float>(lcg >> 8) / 16777216.0f - 0.5f);
+            const float got = shaped.Process(in, p).r;
+            const float wanted = shape(plain.Process(in, p).r);
+            largest = std::max(largest, std::fabs(wanted));
+            difference = std::max(difference, std::fabs(got - wanted));
+        }
+        std::cout << "  [right tap lag] " << label << (pongFirst ? " after Ping-pong" : "") << " echo peak=" << largest
+                  << " largest difference=" << difference << "\n";
+        REQUIRE_TRUE(largest > 0.02f);
+        REQUIRE_TRUE(difference < 1.0e-6f);
     };
 
     const auto rowLabel = [](const char* name, float value) {
@@ -10175,96 +10184,34 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
         return oss.str();
     };
 
-    // Same row, order reversed: SetPong(0.7f) first (SetSampleRate moved
-    // after it here, since it is the row's own setter whenever rowRate is
-    // what varies), the row's setter after. A setter that overwrites Ping-pong
-    // internally now reaches the measurement instead of being erased by a
-    // later reset.
-    const auto checkRowPongFirst = [&](const std::string& label, float rowRate, auto apply) {
-        dsp::StereoDelay delay;
-        delay.SetPong(0.7f);
-        delay.SetSampleRate(rowRate);
-        dsp::DelayParams p = makeReferenceParams();
-        apply(delay, p);
-
-        const size_t rowCapacity = dsp::StereoDelay::CapacityForSampleRate(rowRate);
-        for (size_t i = 0; i < rowCapacity + 8; ++i) {
-            delay.Process(0.0f, p);
+    for (const bool pongFirst : {false, true}) {
+        for (float v : {0.5f, 0.9f}) {
+            checkRow(rowLabel("dfbk", v), sr, [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfbk = v; }, pongFirst);
+            checkRow(rowLabel("dfrz", v), sr, [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfrz = v; }, pongFirst);
         }
-
-        const double rateScale = static_cast<double>(rowRate) / static_cast<double>(sr);
-        const size_t rowWindow = impulseIndex + static_cast<size_t>(1.5 * 568.0 * rateScale) + 8;
-
-        float peakAbs = 0.0f;
-        const double lag = MeasureReadAtLagFractional(delay, p, impulseIndex, rowWindow, &peakAbs);
-        std::cout << "  [right tap lag] " << label << " lag=" << lag << " peak=" << peakAbs << "\n";
-        REQUIRE_TRUE(peakAbs > 0.01f);
-        if (rowRate == sr) {
-            REQUIRE_TRUE(std::fabs(lag - referenceLag) < 0.05);
-        } else {
-            const double lagSeconds = lag / static_cast<double>(rowRate);
-            const double referenceLagSeconds = referenceLag / static_cast<double>(sr);
-            REQUIRE_TRUE(std::fabs(lagSeconds - referenceLagSeconds) < 0.05 / 48000.0);
+        checkRow(rowLabel("dsnd", 0.5f), sr, [](dsp::StereoDelay&, dsp::DelayParams& p) { p.dsnd = 0.5f; }, pongFirst);
+        for (float v : {0.0f, 0.5f}) {
+            checkRow(rowLabel("dmix", v), sr, [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dmix = v; }, pongFirst);
         }
-    };
-
-    for (float v : {0.5f, 0.9f}) {
-        checkRow(rowLabel("dfbk", v), sr, [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfbk = v; });
-    }
-    for (float v : {0.5f, 0.9f}) {
-        checkRow(rowLabel("dfrz", v), sr, [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfrz = v; });
-    }
-    checkRow(rowLabel("dsnd", 0.5f), sr, [](dsp::StereoDelay&, dsp::DelayParams& p) { p.dsnd = 0.5f; });
-    for (float v : {0.0f, 0.5f}) {
-        checkRow(rowLabel("dmix", v), sr, [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dmix = v; });
-    }
-    for (float v : {0.5f, 1.0f}) {
-        checkRow(rowLabel("SetFeedbackDrive", v), sr,
-                 [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetFeedbackDrive(v); });
-    }
-    for (float v : {0.5f, 1.0f}) {
-        checkRow(rowLabel("SetFeedbackTone", v), sr,
-                 [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetFeedbackTone(v); });
-    }
-    for (float v : {0.5f, 1.0f}) {
-        checkRow(rowLabel("SetCrush", v), sr, [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetCrush(v); });
-    }
-    checkRow(rowLabel("SetPong", 0.7f), sr, [](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetPong(0.7f); });
-    for (float rate : {44100.0f, 96000.0f}) {
-        checkRow(rowLabel("SetSampleRate", rate), rate, [](dsp::StereoDelay&, dsp::DelayParams&) {});
-    }
-
-    for (float v : {0.5f, 0.9f}) {
-        checkRowPongFirst(rowLabel("dfbk", v) + " after Ping-pong", sr,
-                            [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfbk = v; });
-    }
-    for (float v : {0.5f, 0.9f}) {
-        checkRowPongFirst(rowLabel("dfrz", v) + " after Ping-pong", sr,
-                            [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dfrz = v; });
-    }
-    checkRowPongFirst(rowLabel("dsnd", 0.5f) + " after Ping-pong", sr,
-                        [](dsp::StereoDelay&, dsp::DelayParams& p) { p.dsnd = 0.5f; });
-    for (float v : {0.0f, 0.5f}) {
-        checkRowPongFirst(rowLabel("dmix", v) + " after Ping-pong", sr,
-                            [v](dsp::StereoDelay&, dsp::DelayParams& p) { p.dmix = v; });
-    }
-    for (float v : {0.5f, 1.0f}) {
-        checkRowPongFirst(rowLabel("SetFeedbackDrive", v) + " after Ping-pong", sr,
-                            [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetFeedbackDrive(v); });
-    }
-    for (float v : {0.5f, 1.0f}) {
-        checkRowPongFirst(rowLabel("SetFeedbackTone", v) + " after Ping-pong", sr,
-                            [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetFeedbackTone(v); });
-    }
-    for (float v : {0.5f, 1.0f}) {
-        checkRowPongFirst(rowLabel("SetCrush", v) + " after Ping-pong", sr,
-                            [v](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetCrush(v); });
-    }
-    checkRowPongFirst(rowLabel("SetPong", 0.7f) + " after Ping-pong", sr,
-                      [](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetPong(0.7f); });
-    for (float rate : {44100.0f, 96000.0f}) {
-        checkRowPongFirst(rowLabel("SetSampleRate", rate) + " after Ping-pong", rate,
-                            [](dsp::StereoDelay&, dsp::DelayParams&) {});
+        for (float v : {0.5f, 1.0f}) {
+            const float gain = dsp::ExpMapCompute(0.25f, 4.0f, v);
+            checkShapedRow(rowLabel("SetFeedbackDrive", v), [v](dsp::StereoDelay& d) { d.SetFeedbackDrive(v); }, pongFirst,
+                           [gain](float x) { return dsp::StereoDelay::DriveWet(gain, x); });
+        }
+        for (float v : {0.5f, 1.0f}) {
+            dsp::OnePoleLowPass tone{dsp::ToneAlphaFromKnob(v, sr)};
+            checkShapedRow(rowLabel("SetFeedbackTone", v), [v](dsp::StereoDelay& d) { d.SetFeedbackTone(v); }, pongFirst,
+                           [&tone](float x) { return tone.Process(x); });
+        }
+        for (float v : {0.5f, 1.0f}) {
+            dsp::SampleRateReducer reducer{dsp::ReducerFreqFromKnob(v, sr)};
+            checkShapedRow(rowLabel("SetCrush", v), [v](dsp::StereoDelay& d) { d.SetCrush(v); }, pongFirst,
+                           [&reducer](float x) { return reducer.Process(x); });
+        }
+        checkRow(rowLabel("SetPong", 0.7f), sr, [](dsp::StereoDelay& d, dsp::DelayParams&) { d.SetPong(0.7f); }, pongFirst);
+        for (float rate : {44100.0f, 96000.0f}) {
+            checkRow(rowLabel("SetSampleRate", rate), rate, [](dsp::StereoDelay&, dsp::DelayParams&) {}, pongFirst);
+        }
     }
 }
 
@@ -10278,9 +10225,8 @@ TEST_CASE(stereo_delay_right_tap_lag_moves_with_delay_time_and_spread_only) {
 // widthSpread while the left tap of the second instance reads its own
 // buffer at baseSeconds' -- with modulation at zero those are the same lag,
 // so the two channels carry the same signal apart from what daylights the
-// two lines apart. That daylight is the fixed-zero cross-feed weight into
-// the feedback path (dsp/Delay.hpp, `const float cross = 0.0f;` in
-// Process()): nothing in either instance's feedback loop correlates its own
+// two lines apart. That daylight is Ping-pong, at 0 in both instances, so
+// neither line feeds the other (dsp/Delay.hpp, Process()): nothing in either instance's feedback loop correlates its own
 // L and R, so the two instances stay independent lines reading the same
 // history at their respective lags rather than two taps into one shared,
 // cross-fed loop. Modulation, Reverse blend and Diffusion are held at zero
@@ -10963,7 +10909,7 @@ TEST_CASE(delay_loop_stays_bounded_at_full_drive_with_shift_raised) {
                     if (i == 24000 && hold > 0) {
                         p.dfrz = hold == 1 ? 0.5f : 1.0f;
                         p.dfrzLatched = hold == 3;
-                        bound = hold == 1 ? 0.5f + 0.99f : (hold == 2 ? 1.0f : 1.05f);
+                        bound = hold == 1 ? 1.0f + 0.99f : (hold == 2 ? 1.0f : 1.05f);
                     }
                     delay.Process(1.0f, p);
                     // After Freeze moves, wait for a lap to replace what was
@@ -10979,8 +10925,402 @@ TEST_CASE(delay_loop_stays_bounded_at_full_drive_with_shift_raised) {
             }
         }
     }
-    std::cout << "  [shift loop bound] largest value on the line " << largest << " of 1.98\n";
+    std::cout << "  [shift loop bound] largest value on the line " << largest << " of 1.99\n";
     REQUIRE_TRUE(largest > 1.9f);  // the loop was driven to its bound, not idling.
+}
+
+// =========================================================================
+// Every Delay knob is heard on its own, in the direction it turns
+// (openspec/specs/froggers-sheaf-parameter-model/spec.md).
+// =========================================================================
+
+namespace delay_knobs {
+
+constexpr float kRate = 48000.0f;
+
+// Runs job(0) .. job(count - 1) on every core. A job only stores numbers: a
+// REQUIRE that throws on a worker thread would end the whole suite.
+void RunAll(std::size_t count, const std::function<void(std::size_t)>& job) {
+    const std::size_t workers = std::max(1u, std::thread::hardware_concurrency());
+    std::vector<std::thread> threads;
+    for (std::size_t w = 0; w < workers; ++w) {
+        threads.emplace_back([&, w] {
+            for (std::size_t i = w; i < count; i += workers) job(i);
+        });
+    }
+    for (std::thread& thread : threads) thread.join();
+}
+
+// A saw that restarts its exp(-8t) decay every half second.
+std::vector<float> Plucks(double hz, float level, double seconds) {
+    std::vector<float> out(static_cast<std::size_t>(seconds * kRate));
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double phase = t * hz - std::floor(t * hz);
+        out[i] = level * static_cast<float>((2.0 * phase - 1.0) * std::exp(-8.0 * std::fmod(t, 0.5)));
+    }
+    return out;
+}
+
+dsp::DelayParams Params(float feedback) {
+    dsp::DelayParams p;
+    p.dtim = 0.7f;
+    p.dsnd = 1.0f;
+    p.dfbk = feedback;
+    p.dwid = 0.5f;
+    p.dmix = 1.0f;
+    return p;
+}
+
+struct Wet {
+    std::vector<float> l, r;
+};
+
+Wet Render(dsp::StereoDelay& delay, const std::vector<float>& input, const dsp::DelayParams& p) {
+    Wet wet;
+    for (const float x : input) {
+        const dsp::DelayWetPair pair = delay.Process(x, p);
+        wet.l.push_back(pair.l);
+        wet.r.push_back(pair.r);
+    }
+    return wet;
+}
+
+// Mean square over the second half, in dB.
+double SecondHalfDb(const std::vector<float>& x) {
+    double sum = 0.0;
+    for (std::size_t i = x.size() / 2; i < x.size(); ++i) sum += static_cast<double>(x[i]) * x[i];
+    return 10.0 * std::log10(sum / static_cast<double>(x.size() - x.size() / 2) + 1.0e-30);
+}
+
+// What is left above 3 kHz: two second-order Butterworth high-passes in a row.
+std::vector<float> Above3kHz(std::vector<float> x) {
+    const double k = std::tan(3.14159265358979 * 3000.0 / kRate);
+    const double norm = 1.0 / (1.0 + std::sqrt(2.0) * k + k * k);
+    for (int pass = 0; pass < 2; ++pass) {
+        double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
+        for (float& v : x) {
+            const double y = norm * (v - 2.0 * x1 + x2) - 2.0 * (k * k - 1.0) * norm * y1 -
+                             (1.0 - std::sqrt(2.0) * k + k * k) * norm * y2;
+            x2 = x1; x1 = v; y2 = y1; y1 = y;
+            v = static_cast<float>(y);
+        }
+    }
+    return x;
+}
+
+}  // namespace delay_knobs
+
+// Shift's equal-power blend returns up to cos + sin times its input when the
+// tap and its raised copy line up, so the loop's 0.98 has to count it.
+TEST_CASE(delay_loop_dies_away_with_shift_part_way_up) {
+    using namespace delay_knobs;
+    struct Setting { float feedback, shift, harmony, reverse, drive, pong; };
+    std::vector<Setting> settings;
+    for (const float feedback : {0.8f, 1.0f})
+        for (const float shift : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f})
+            for (const float harmony : {0.0f, 0.5f, 1.0f})
+                for (const float reverse : {0.0f, 0.5f, 1.0f})
+                    for (const float drive : {0.5f, 0.75f, 1.0f})
+                        for (const float pong : {0.0f, 0.5f, 1.0f})
+                            settings.push_back({feedback, shift, harmony, reverse, drive, pong});
+    REQUIRE_TRUE(settings.size() == 810);
+    std::vector<float> heard(settings.size(), 0.0f), tails(settings.size(), 0.0f);
+    RunAll(settings.size(), [&](std::size_t n) {
+        const Setting& s = settings[n];
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(kRate);
+        delay.SetHarmony(s.harmony);
+        delay.SetFeedbackDrive(s.drive);
+        delay.SetPong(s.pong);
+        dsp::DelayParams p = Params(s.feedback);
+        p.dtim = 0.3f;
+        p.dshf = s.shift;
+        p.drev = s.reverse;
+        for (int i = 0; i < 576000; ++i) {
+            const float in = i < 4800 ? std::sin(2.0f * 3.14159265f * 200.0f * static_cast<float>(i) / kRate) : 0.0f;
+            const dsp::DelayWetPair wet = delay.Process(in, p);
+            const float size = std::max(std::fabs(wet.l), std::fabs(wet.r));
+            if (!(size <= 1.0e3f)) tails[n] = std::numeric_limits<float>::infinity();
+            heard[n] = std::max(heard[n], size);
+            if (i >= 552000) tails[n] = std::max(tails[n], size);
+        }
+    });
+    const std::size_t worst = static_cast<std::size_t>(std::max_element(tails.begin(), tails.end()) - tails.begin());
+    const Setting& w = settings[worst];
+    std::cout << "  [shift dies away] worst peak between 11.5 and 12 s " << tails[worst] << " at feedback " << w.feedback
+              << ", shift " << w.shift << ", harmony " << w.harmony << ", reverse " << w.reverse << ", drive " << w.drive
+              << ", ping-pong " << w.pong << "\n";
+    REQUIRE_TRUE(*std::min_element(heard.begin(), heard.end()) > 0.1f);  // every run carried the burst
+    REQUIRE_TRUE(tails[worst] < 1.0e-3f);
+}
+
+TEST_CASE(delay_ping_pong_bounces_instead_of_panning) {
+    using namespace delay_knobs;
+    std::vector<float> saw(static_cast<std::size_t>(8.0f * kRate));
+    for (std::size_t i = 0; i < saw.size(); ++i) {
+        const double cycles = 110.0 * static_cast<double>(i) / kRate;
+        saw[i] = 0.4f * static_cast<float>(2.0 * (cycles - std::floor(cycles)) - 1.0);
+    }
+    for (const float feedback : {0.0f, 0.5f, 0.9f}) {
+        double left[2], right[2], sum[2];
+        for (const int top : {0, 1}) {
+            dsp::StereoDelay delay;
+            delay.SetSampleRate(kRate);
+            delay.SetPong(static_cast<float>(top));
+            const Wet wet = Render(delay, saw, Params(feedback));
+            left[top] = SecondHalfDb(wet.l);
+            right[top] = SecondHalfDb(wet.r);
+            sum[top] = 10.0 * std::log10(std::pow(10.0, left[top] / 10.0) + std::pow(10.0, right[top] / 10.0));
+        }
+        std::cout << "  [ping-pong held] feedback " << feedback << ": left minus right " << left[1] - right[1]
+                  << " dB, sum against Ping-pong 0 " << sum[1] - sum[0] << " dB\n";
+        REQUIRE_TRUE(std::fabs(left[1] - right[1]) < 0.5);
+        REQUIRE_TRUE(std::fabs(sum[1] - sum[0]) < 2.0);
+    }
+    // An impulse at Feedback 0: the left at the Delay time, the right at twice it, nothing else.
+    dsp::StereoDelay delay;
+    delay.SetSampleRate(kRate);
+    delay.SetPong(1.0f);
+    const dsp::DelayParams p = Params(0.0f);
+    const int period = static_cast<int>(std::lround(dsp::ExpMapCompute(0.001f, 2.0f, p.dtim) * kRate));
+    double leftEnergy = 0.0, rightEnergy = 0.0, elsewhere = 0.0;
+    for (int i = 0; i < 6 * period; ++i) {
+        const dsp::DelayWetPair wet = delay.Process(i == 0 ? 0.1f : 0.0f, p);
+        const double l = static_cast<double>(wet.l) * wet.l, r = static_cast<double>(wet.r) * wet.r;
+        (std::abs(i - period) <= 2 ? leftEnergy : elsewhere) += l;
+        (std::abs(i - 2 * period) <= 4 ? rightEnergy : elsewhere) += r;
+    }
+    const double apart = 10.0 * std::log10(leftEnergy / rightEnergy);
+    std::cout << "  [ping-pong impulse] left " << leftEnergy << ", right " << rightEnergy << " (" << apart
+              << " dB apart), elsewhere " << elsewhere << "\n";
+    REQUIRE_TRUE(leftEnergy > 1.0e-4);
+    REQUIRE_TRUE(std::fabs(apart) < 2.0);
+    REQUIRE_TRUE(elsewhere == 0.0);
+}
+
+// Both measured by running them: a tone's cutoff from how fast it forgets an
+// impulse, a reducer's hold rate by counting how often its output moves on a ramp.
+TEST_CASE(tone_and_rate_reducers_hold_their_hertz_at_every_engine_rate) {
+    const auto cutoffHz = [](dsp::OnePoleLowPass tone, float rate) {
+        tone.output = 0.0f;
+        const double first = tone.Process(1.0f);
+        const double second = tone.Process(0.0f);
+        return -rate * std::log(second / first) / (2.0 * 3.14159265358979);
+    };
+    const auto holdsPerSecond = [](dsp::SampleRateReducer reducer, float rate) {
+        reducer.Reset();
+        const int samples = static_cast<int>(4.0f * rate);
+        int moves = 0;
+        float previous = 0.0f;
+        for (int i = 1; i <= samples; ++i) {
+            const float out = reducer.Process(static_cast<float>(i));
+            moves += out != previous;
+            previous = out;
+        }
+        return moves / 4.0;
+    };
+    const auto measure = [&](int control, float knob, float rate) {
+        dsp::FrogBlock block;
+        block.SetSampleRate(rate);
+        block.SetTone(knob);
+        block.sampleRateReducer1.SetFreq(dsp::ReducerFreqFromKnob(knob, rate));
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(rate);
+        delay.SetFeedbackTone(knob);
+        delay.SetCrush(knob);
+        switch (control) {
+            case 0: return cutoffHz(block.tone, rate);
+            case 1: return cutoffHz(delay.fbToneL, rate);
+            case 2: return holdsPerSecond(block.sampleRateReducer1, rate);  // SRR 2 reads the same map
+            default: return holdsPerSecond(delay.crushL, rate);
+        }
+    };
+    const char* const names[] = {"Drive Tone", "Feedback tone", "SRR 1 and 2", "Crush"};
+    int compared = 0;
+    for (int control = 0; control < 4; ++control) {
+        const float strongest = control < 2 ? 0.0f : 1.0f;
+        for (const float knob : {0.25f, 0.5f, 0.75f, strongest}) {
+            const double at48 = measure(control, knob, 48000.0f);
+            std::cout << "  [hertz] " << names[control] << " " << knob << ": " << at48 << " Hz at 48 kHz;";
+            for (const float rate : {44100.0f, 96000.0f, 192000.0f}) {
+                const double got = measure(control, knob, rate);
+                std::cout << " " << got;
+                if (control < 2 || at48 < rate) {
+                    REQUIRE_TRUE(std::fabs(got - at48) <= 0.01 * at48);
+                    ++compared;
+                }
+            }
+            std::cout << "\n";
+        }
+        // The untouched end stays an exact bypass at every rate.
+        for (const float rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
+            dsp::FrogBlock block;
+            block.SetSampleRate(rate);
+            block.SetTone(1.0f);
+            REQUIRE_TRUE(block.tone.alpha == 1.0f);
+            REQUIRE_TRUE(dsp::ReducerFreqFromKnob(0.0f, rate) >= 1.0f);
+        }
+    }
+    REQUIRE_TRUE(compared == 48);
+}
+
+TEST_CASE(delay_tone_and_crush_reach_the_first_repeat) {
+    using namespace delay_knobs;
+    const std::vector<float> input = Plucks(110.0, 0.4f, 4.0);
+    dsp::DelayParams p = Params(0.0f);
+    const auto render = [&](float tone, float crush) {
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(kRate);
+        delay.SetFeedbackTone(tone);
+        delay.SetCrush(crush);
+        for (int i = 0; i < 4800; ++i) {  // Wet/dry at 0 hands back the dry signal itself.
+            const dsp::DelayWetPair wet = delay.Process(input[i], p);
+            REQUIRE_TRUE(delay.ToStereo(input[i], wet, 0.0f).l == input[i]);
+        }
+        delay.Reset();
+        return Render(delay, input, p).l;
+    };
+    const std::vector<float> plain = render(1.0f, 0.0f);
+    const double plainHigh = SecondHalfDb(Above3kHz(plain));
+    const double half = SecondHalfDb(Above3kHz(render(0.5f, 0.0f))) - plainHigh;
+    const double floor = SecondHalfDb(Above3kHz(render(0.0f, 0.0f))) - plainHigh;
+    std::cout << "  [first repeat] above 3 kHz: Feedback tone 0.5 " << half << " dB, 0 " << floor << " dB\n";
+    REQUIRE_TRUE(half <= -3.0);
+    REQUIRE_TRUE(floor <= -9.0);
+    const auto change = [&](float crush) {
+        std::vector<float> out = render(1.0f, crush);
+        for (std::size_t i = 0; i < out.size(); ++i) out[i] -= plain[i];
+        return SecondHalfDb(out) - SecondHalfDb(plain);
+    };
+    const double crushHalf = change(0.5f), crushTop = change(1.0f);
+    std::cout << "  [first repeat] change Crush makes: 0.5 " << crushHalf << " dB, 1 " << crushTop << " dB\n";
+    REQUIRE_TRUE(crushHalf >= -18.0);
+    REQUIRE_TRUE(crushTop >= -3.0);
+}
+
+// What still dips is below the centre: quiet repeats growing take dry level
+// with them through the wet/dry follower, and repeats cancel the dry sound at
+// some pitches.
+TEST_CASE(delay_feedback_drive_raises_the_page_above_its_centre) {
+    using namespace delay_knobs;
+    constexpr int kPitches = 12, kDrives = 5;
+    const float drives[kDrives] = {0.0f, 0.25f, 0.5f, 0.75f, 1.0f};
+    struct Setting { float feedback, diffusion, level; };
+    std::vector<Setting> settings;
+    for (const float feedback : {0.0f, 0.5f, 0.8f})
+        for (const float diffusion : {0.0f, 0.5f})
+            for (const float level : {0.2f, 0.6f}) settings.push_back({feedback, diffusion, level});
+    const float mixes[2] = {0.5f, 1.0f};
+    // The page's output in dB, dry included: [setting][pitch][drive][mix].
+    std::vector<std::array<std::array<std::array<double, 2>, kDrives>, kPitches>> db(settings.size());
+    RunAll(settings.size() * kPitches * kDrives, [&](std::size_t n) {
+        const std::size_t drive = n % kDrives, pitch = n / kDrives % kPitches, s = n / kDrives / kPitches;
+        const std::vector<float> input = Plucks(65.4 * std::pow(2.0, static_cast<double>(pitch) / 6.0), settings[s].level, 4.0);
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(kRate);
+        delay.SetFeedbackDrive(drives[drive]);
+        dsp::DelayParams p = Params(settings[s].feedback);
+        p.ddif = settings[s].diffusion;
+        std::vector<float> out[2];
+        for (const float x : input) {
+            const dsp::DelayWetPair wet = delay.Process(x, p);
+            for (int m = 0; m < 2; ++m) out[m].push_back(delay.ToStereo(x, wet, mixes[m]).l);
+        }
+        for (int m = 0; m < 2; ++m) db[s][pitch][drive][m] = SecondHalfDb(out[m]);
+    });
+    double deepest = 0.0, smallestRise = 1.0e9;
+    for (std::size_t s = 0; s < settings.size(); ++s) {
+        for (int m = 0; m < 2; ++m) {
+            double rise = 0.0;
+            for (int pitch = 0; pitch < kPitches; ++pitch) {
+                for (int d = 1; d < kDrives; ++d) deepest = std::min(deepest, db[s][pitch][d][m] - db[s][pitch][d - 1][m]);
+                rise += (db[s][pitch][4][m] - db[s][pitch][2][m]) / kPitches;
+            }
+            smallestRise = std::min(smallestRise, rise);
+            std::cout << "  [drive level] feedback " << settings[s].feedback << ", diffusion " << settings[s].diffusion
+                      << ", level " << settings[s].level << ", Wet/dry " << mixes[m] << ": centre to top " << rise << " dB\n";
+        }
+    }
+    std::cout << "  [drive level] largest step down " << deepest << " dB, smallest rise centre to top " << smallestRise << " dB\n";
+    REQUIRE_TRUE(deepest >= -1.2);
+    REQUIRE_TRUE(smallestRise >= 3.0);
+}
+
+TEST_CASE(delay_freeze_lengthens_before_it_holds) {
+    using namespace delay_knobs;
+    const std::vector<float> input = Plucks(110.0, 0.4f, 12.0);
+    for (const float feedback : {0.0f, 0.5f, 0.9f}) {
+        double level[4];
+        for (int step = 0; step < 4; ++step) {
+            dsp::StereoDelay delay;
+            delay.SetSampleRate(kRate);
+            dsp::DelayParams p = Params(feedback);
+            p.dfrz = 0.25f * static_cast<float>(step);
+            level[step] = SecondHalfDb(Render(delay, input, p).l);
+        }
+        std::cout << "  [freeze level] feedback " << feedback << ": against Freeze 0, 0.25 " << level[1] - level[0] << " dB, 0.5 "
+                  << level[2] - level[0] << " dB, 0.75 " << level[3] - level[0] << " dB\n";
+        for (int step = 1; step < 4; ++step) REQUIRE_TRUE(level[step] - level[0] >= -0.5);
+    }
+    // At the top: nothing new gets in, and what is already there stays.
+    dsp::StereoDelay delay;
+    delay.SetSampleRate(kRate);
+    dsp::DelayParams p = Params(0.5f);
+    p.dfrz = 1.0f;
+    for (int i = 0; i < 48000; ++i) {
+        const dsp::DelayWetPair wet = delay.Process(0.4f * std::sin(0.03f * static_cast<float>(i)), p);
+        REQUIRE_TRUE(wet.l == 0.0f && wet.r == 0.0f);
+    }
+    delay.Reset();
+    const int period = static_cast<int>(std::lround(dsp::ExpMapCompute(0.001f, 2.0f, p.dtim) * kRate));
+    float first = 0.0f, tenth = 0.0f;
+    for (int i = 0; i < 11 * period; ++i) {
+        p.dfrz = i < period ? 0.0f : 1.0f;  // quiet enough that the loop's saturator stays linear
+        const float in = i < period ? 0.01f * std::sin(0.03f * static_cast<float>(i)) : 0.0f;
+        const float size = std::fabs(delay.Process(in, p).l);
+        if (i >= period && i < 2 * period) first = std::max(first, size);
+        if (i >= 10 * period) tenth = std::max(tenth, size);
+    }
+    std::cout << "  [freeze hold] first lap " << first << ", tenth " << tenth << "\n";
+    REQUIRE_TRUE(first > 0.005f);
+    REQUIRE_TRUE(std::fabs(tenth - first) <= 0.01f * first);
+}
+
+TEST_CASE(delay_diffusion_holds_its_level_across_its_travel) {
+    using namespace delay_knobs;
+    std::uint32_t lcg = 20261219u;
+    std::vector<float> noise(static_cast<std::size_t>(5.0f * kRate));
+    for (float& v : noise) {
+        lcg = lcg * 1664525u + 1013904223u;
+        v = 0.5f * (static_cast<float>(lcg >> 8) / 16777216.0f - 0.5f);
+    }
+    const dsp::DelayParams plainParams = Params(0.5f);
+    dsp::StereoDelay plainDelay;
+    plainDelay.SetSampleRate(kRate);
+    const std::vector<float> plain = Render(plainDelay, noise, plainParams).l;
+    double level[9], linear[9];
+    for (int step = 0; step <= 8; ++step) {
+        const float knob = static_cast<float>(step) / 8.0f;
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(kRate);
+        dsp::DelayParams p = plainParams;
+        p.ddif = knob;
+        level[step] = SecondHalfDb(Render(delay, noise, p).l);
+        // The same smear blended linearly here, to show the rig can see the dip.
+        dsp::DelayDiffuser diffuser;
+        diffuser.SetSampleRate(kRate);
+        std::vector<float> blended;
+        for (const float x : plain) {
+            blended.push_back(x * (1.0f - knob) + diffuser.Process(x, knob * dsp::StereoDelay::kDiffusionCoeffScale) * knob);
+        }
+        linear[step] = SecondHalfDb(blended);
+    }
+    const double dip = std::min(level[0], level[8]) - *std::min_element(level, level + 9);
+    const double linearDip = std::min(linear[0], linear[8]) - *std::min_element(linear, linear + 9);
+    std::cout << "  [diffusion level] dip below the lower end: " << dip << " dB, linear " << linearDip << " dB\n";
+    REQUIRE_TRUE(dip < 1.0);
+    REQUIRE_TRUE(linearDip > 2.0);
 }
 
 TEST_CASE(fuego_preserves_within_cell_errors_across_every_mask_and_supported_row) {

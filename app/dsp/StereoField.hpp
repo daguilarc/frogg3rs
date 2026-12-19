@@ -3,10 +3,9 @@
 // synth_froggers::dsp -- the stereo-field primitives `dsp::StereoDelay`
 // (dsp/Delay.hpp) and `dsp::Reverb` (dsp/Reverb.hpp) both build on:
 //
-//   - CrossFeedPair: one weighted cross-feed shared by
-//     `dsp::StereoDelay::Process` and `dsp::Reverb::Process`. Both stages
-//     compute the same weighted average of two channel reads and its
-//     mirror -- `a*(1-cross) + b*cross` and `b*(1-cross) + a*cross`.
+//   - CrossFeedPair: the weighted cross-feed `dsp::Reverb::Process` wires its
+//     tank with, a weighted average of two channel reads and its mirror --
+//     `a*(1-cross) + b*cross` and `b*(1-cross) + a*cross`.
 //   - SchroederAllpassSection and DelayDiffuser: the per-channel allpass
 //     cascade `dsp::StereoDelay`'s own Diffusion control drives (moved here
 //     from dsp/Delay.hpp so this header does not depend back on it -- see
