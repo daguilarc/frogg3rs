@@ -387,8 +387,9 @@ Unless a step says otherwise, **Start** is the default patch, running, with the 
   Turning left delays the right side, turning right delays the left, and left/right correlation falls
   either way. Near the top of Delay time the offset shrinks.
 - **DLY-05** `[SWEEP]` (A:DLY-05; B:DE-05) Freeze (slot 5). **Result:** ordinary feedback at 0. Up to
-  0.75 the repeats last longer and what you play is as loud as at 0; over the last quarter new sound fades
-  out, and at the top the loop is lossless and takes in nothing new.
+  0.75 the repeats last longer and what you play is as loud as at 0. At the top a held sound fades very
+  slowly, and new playing comes in faintly and takes its place. It never gets quiet while you play. The
+  Freeze button instead holds what the delay caught, unchanged, until you press it again.
 - **DLY-06** `[UX]` (A:DLY-06; B:DE-06) Shift. **Start:** Feedback raised. **Result:** at 0 the repeats keep
   their pitch; at the top each one is higher than the last by Harmony's ratio. Freeze stops the climb and holds the
   pitch.

@@ -7276,9 +7276,8 @@ TEST_CASE(stereo_delay_reverse_blend_does_not_raise_wet_output_beyond_limiter_ce
 // loop gain (dsp/Delay.hpp DelayParams::dfrz/dfrzLatched,
 // StereoDelay::Process). drev/ddif (slots 7/8) stay untouched here.
 //
-// Two matched claims: the clamp (freeze==1, unlatched) HOLDS the
-// loop-gain product at unity, and dfrzLatched (the override hook, wired
-// separately) can EXCEED that hold. Verified
+// Two matched claims: the knob's top returns a little less than it is given,
+// so it always fades, and dfrzLatched (the button) returns all of it. Verified
 // two ways below: a pure-formula sweep of the freezeEff/fbEff mapping
 // itself (bit-exact claims, no simulation needed -- but also NOT sensitive
 // to a bug in the real Process(), since it never calls it; see the very
@@ -7299,8 +7298,7 @@ TEST_CASE(stereo_delay_reverse_blend_does_not_raise_wet_output_beyond_limiter_ce
 // 0 -- FilterFx.hpp).
 // =========================================================================
 
-// Reused by 5 TEST_CASEs below (freeze==0 at max drive, freeze==1 swept,
-// latched above centre, latched below centre, release-after-latch) --
+// Reused by the TEST_CASEs below that measure a loop's gain --
 // isolates the one "inject, then measure round-trip growth/decay"
 // transformation stage every one of them needs.
 //
@@ -7839,12 +7837,15 @@ TEST_CASE(stereo_delay_freeze_feedback_is_monotonically_non_decreasing_across_it
     float worstFbk = -1.0f;
     float minSeen = 1.0e9f;
     float maxSeen = -1.0e9f;
+    for (const float seconds : {0.001f, 0.1f, 0.5f, 2.0f}) {
+    const float ceiling = dsp::StereoDelay::FreezeCeiling(seconds);
+    REQUIRE_TRUE(ceiling > dsp::StereoDelay::kMaxFeedback && ceiling < 1.0f);
     for (int fbkStep = 0; fbkStep <= 10; ++fbkStep) {
         const float fbk = 0.098f * static_cast<float>(fbkStep);  // 0.0 .. 0.98, dfbk's own clamped range.
         float previous = -1.0e9f;
         for (int i = 0; i <= 100; ++i) {
             const float freeze = static_cast<float>(i) / 100.0f;
-            const float value = dsp::StereoDelay::FreezeFeedback(fbk, freeze, /*latched=*/false);
+            const float value = dsp::StereoDelay::FreezeFeedback(fbk, freeze, ceiling);
             REQUIRE_TRUE(std::isfinite(value));
             if (i > 0) {
                 const float step = value - previous;
@@ -7858,155 +7859,27 @@ TEST_CASE(stereo_delay_freeze_feedback_is_monotonically_non_decreasing_across_it
             minSeen = std::min(minSeen, value);
             maxSeen = std::max(maxSeen, value);
         }
-        // The ceiling, at every fbk: lossless recirculation, never self-gain.
-        REQUIRE_NEAR(dsp::StereoDelay::FreezeFeedback(fbk, 1.0f, false), 1.0, 1.0e-6);
+        // The knob's ceiling, at every fbk: long, and still short of permanent.
+        REQUIRE_NEAR(dsp::StereoDelay::FreezeFeedback(fbk, 1.0f, ceiling), ceiling, 1.0e-6);
         // Bit-exact passthrough at zero -- the invariant that keeps the
         // default, and the accidental sustain behaviour, untouched.
-        REQUIRE_TRUE(dsp::StereoDelay::FreezeFeedback(fbk, 0.0f, false) == fbk);
+        REQUIRE_TRUE(dsp::StereoDelay::FreezeFeedback(fbk, 0.0f, ceiling) == fbk);
+    }
     }
 
     // Positive control: report the swept ranges and the smallest observed
     // step, so a run that swept nothing is visible as such rather than
     // reading as a pass.
-    std::cout << "  [monotonicity] swept fbk 0.00..0.98 (11 steps) x freeze 0.00..1.00 (101 steps); "
+    std::cout << "  [monotonicity] swept fbk 0.00..0.98 (11 steps) x freeze 0.00..1.00 (101 steps) x 4 Delay times; "
               << "value range [" << minSeen << ", " << maxSeen << "]; smallest step " << minStep
               << " at fbk=" << worstFbk << "\n";
     REQUIRE_TRUE(maxSeen > minSeen);  // the sweep actually moved the quantity under test.
 }
 
-TEST_CASE(stereo_delay_freeze_latch_exceeds_every_value_the_encoder_can_reach) {
-    // Replacing the retired "full freeze holds the PRODUCT at unity"
-    // test. The encoder's ceiling is now unity feedback (lossless), and the
-    // latch's whole purpose is to exceed it -- operator, 2026-08-13: "when
-    // toggled, the freeze button should override the freeze encoder
-    // parameter and take it to the maximum above the clamp -- period."
-    // kFreezeLatchOverdrive is a BY-EAR constant, so this pins the RELATION
-    // (strictly greater, at every reachable encoder position) rather than
-    // its numeric value, which the operator may retune freely.
-    const float latched = dsp::StereoDelay::FreezeFeedback(0.0f, 0.0f, /*latched=*/true);
-    REQUIRE_TRUE(latched > 1.0f);  // above unity: the loop adds energy of its own.
-
-    float maxEncoder = -1.0e9f;
-    for (int fbkStep = 0; fbkStep <= 10; ++fbkStep) {
-        const float fbk = 0.098f * static_cast<float>(fbkStep);
-        for (int i = 0; i <= 100; ++i) {
-            const float freeze = static_cast<float>(i) / 100.0f;
-            maxEncoder = std::max(maxEncoder, dsp::StereoDelay::FreezeFeedback(fbk, freeze, false));
-        }
-    }
-    std::cout << "  [latch-exceeds-encoder] latched=" << latched
-              << "  max reachable by encoder across fbk 0.00..0.98 x freeze 0.00..1.00 = " << maxEncoder << "\n";
-    REQUIRE_TRUE(latched > maxEncoder);  // the gate: the knob cannot reach it.
-    // The latch ignores the encoder entirely -- same value whatever dfrz is.
-    REQUIRE_TRUE(dsp::StereoDelay::FreezeFeedback(0.98f, 1.0f, true) == latched);
-}
-TEST_CASE(stereo_delay_freeze_latched_grows_the_loop_measurably_beyond_unlatched_full_freeze) {
-    // Distinguishes the override from the hold. dfrzLatched bypasses the
-    // clamp outright (fbEff := kFreezeLatchOverdrive, 1.05) rather than
-    // driving dfrz past its own clamp, which by construction could never
-    // exceed the freeze==1 hold measured just above -- so this test's own
-    // claim can ONLY be true if dfrzLatched is honoured as its own branch,
-    // not folded into dfrz (a trap two earlier attempts fell into). Feedback
-    // Drive is above centre (knob 1.0 -> fbDrive==4.0); there
-    // StereoDelay::FeedbackLoopTerm adds no gain to an fbEff at or above 1,
-    // so the override's gain (1.05) is compared with the hold's (1.0) alone.
-    const float sr = 48000.0f;
-    constexpr int kRoundTripSamples = 48;
-    constexpr float kBurstAmplitude = 1.0e-4f;
-
-    dsp::StereoDelay delayLatched;
-    delayLatched.SetSampleRate(sr);
-    delayLatched.SetFeedbackDrive(1.0f);  // -> fbDrive == 4.0, above centre.
-
-    dsp::DelayParams pLatched;
-    pLatched.dtim = 0.0f;
-    pLatched.dsnd = 1.0f;
-    pLatched.dfbk = 0.6f;
-    pLatched.dwid = 0.5f;
-    pLatched.dfrz = 1.0f;          // per the trap warning: dfrz alone, even at its own max, cannot exceed the hold.
-    pLatched.dfrzLatched = true;   // the override -- this field is what must do the work.
-
-    dsp::StereoDelay delayUnlatched;
-    delayUnlatched.SetSampleRate(sr);
-    delayUnlatched.SetFeedbackDrive(1.0f);  // identical fbDrive -- isolates dfrzLatched as the only difference.
-
-    dsp::DelayParams pUnlatched = pLatched;
-    pUnlatched.dfrzLatched = false;  // same patch, latch released -- the freeze encoder's hold applies instead.
-
-    const std::vector<float> peaksLatched =
-        MeasureFreezeRoundTripPeaks(delayLatched, pLatched, kBurstAmplitude, kRoundTripSamples, 2);
-    const std::vector<float> peaksUnlatched =
-        MeasureFreezeRoundTripPeaks(delayUnlatched, pUnlatched, kBurstAmplitude, kRoundTripSamples, 2);
-
-    REQUIRE_TRUE(peaksLatched[0] > 0.0f);
-    REQUIRE_TRUE(peaksUnlatched[0] > 0.0f);
-    // Retuned here. Under the retired product-clamp mapping these were
-    // ~4.0 (latched) vs ~1.0 (the hold), so a `> 2x` threshold read as
-    // "measurably greater". That ratio was an artifact of fbDrive living
-    // inside Freeze's mapping. It no longer does: Feedback drive treats both
-    // branches alike (FeedbackLoopTerm), so the ratio between them is
-    // exactly kFreezeLatchOverdrive / 1.0 == 1.05 at every Drive setting.
-    // Asserting `> 2x` here would be asserting the old coupling back into
-    // existence. The relation -- latched strictly and repeatably greater --
-    // is what matters, and the 1.05 itself is a BY-EAR constant the operator
-    // may retune, so this pins the relation and reports the ratio rather
-    // than pinning a number that is not derived from anything.
-    const float gainLatched = peaksLatched[1] / peaksLatched[0];      // per-round-trip, ~1.05 (the latch).
-    const float gainUnlatched = peaksUnlatched[1] / peaksUnlatched[0];  // per-round-trip, ~1.00 (full Freeze).
-
-    std::cout << "  [latched-grows] fbDrive=4.0 (max) latched per-round-trip gain=" << gainLatched
-              << "  unlatched (freeze==1) per-round-trip gain=" << gainUnlatched
-              << "  ratio=" << (gainLatched / gainUnlatched) << "\n";
-
-    REQUIRE_TRUE(gainLatched > gainUnlatched);          // the gate: the latch exceeds the encoder's ceiling.
-    REQUIRE_TRUE(gainLatched / gainUnlatched > 1.02f);  // by a real margin, not float noise.
-    REQUIRE_TRUE(gainLatched > gainUnlatched * 1.0f);   // restated as a strict relation, no magic multiple.
-}
-
-TEST_CASE(stereo_delay_freeze_latched_below_centre_feedback_drive_does_not_grow) {
-    // "Expected behaviour, not a defect" -- pinned here so nobody "fixes"
-    // it later. dfrzLatched sets fbEff to kFreezeLatchOverdrive (1.05)
-    // regardless of dfbk, and BELOW centre (fbDrive < 1, knob < 0.5)
-    // StereoDelay::FeedbackLoopTerm multiplies the loop by that fbDrive, so
-    // the override's own gain is 1.05 * fbDrive < 1 -- it decays, exactly
-    // like an ordinary sub-unity feedback loop; nothing floors fbDrive at 1.
-    const float sr = 48000.0f;
-    dsp::StereoDelay delay;
-    delay.SetSampleRate(sr);
-    delay.SetFeedbackDrive(0.0f);  // -> fbDrive == 0.25 (minimum), below the setter's own 0.5-knob centre.
-
-    dsp::DelayParams p;
-    p.dtim = 0.0f;
-    p.dsnd = 1.0f;
-    p.dfbk = 0.6f;
-    p.dwid = 0.5f;
-    p.dfrz = 1.0f;
-    p.dfrzLatched = true;
-
-    constexpr int kRoundTripSamples = 48;
-    constexpr float kBurstAmplitude = 0.01f;
-    const std::vector<float> peaks = MeasureFreezeRoundTripPeaks(delay, p, kBurstAmplitude, kRoundTripSamples, 2);
-
-    REQUIRE_TRUE(peaks[0] > 0.0f);
-    const float gain = peaks[1] / peaks[0];
-
-    std::cout << "  [latched-below-centre] fbDrive=0.25 (min) latched per-round-trip gain=" << gain << "\n";
-
-    REQUIRE_TRUE(gain < 0.9f);  // clearly does not grow -- decays, matching fbDrive itself (~0.25).
-    REQUIRE_NEAR(gain, 0.25, 0.05);
-}
-
+// The button can never leave a runaway behind it: hold a loud sound with it,
+// then release, with Feedback drive at its top and Feedback's own loop gain
+// below 1 (0.15 * 4).
 TEST_CASE(stereo_delay_freeze_releasing_the_latch_after_running_hot_decays_toward_silence) {
-    // Spec invariant: the control can never leave a runaway behind it. Run
-    // dfrzLatched==true, Feedback Drive above centre (same 4.0x as the
-    // latched-grows test above) for enough round trips to get "hot" (a
-    // clearly-grown, non-trivial recirculating level -- Saturate's own
-    // hard +-1 clamp bounds it once latching zeroes freezeEff's new-input
-    // term and pushes fbEff above 1.0, so "hot" here means "against that
-    // ceiling", not unbounded), then release the latch AND return dfrz to
-    // its own default (0.0f), at a dfbk whose released loop gain sits below
-    // unity: fbk*fbDrive == 0.15*4.0 == 0.6, under kMaxFeedback, so
-    // StereoDelay::FeedbackLoopTerm applies the whole drive as gain.
     const float sr = 48000.0f;
     dsp::StereoDelay delay;
     delay.SetSampleRate(sr);
@@ -8021,8 +7894,6 @@ TEST_CASE(stereo_delay_freeze_releasing_the_latch_after_running_hot_decays_towar
     p.dfrzLatched = true;
 
     constexpr int kRoundTripSamples = 48;
-    // The latch's own gain, 1.05 per round trip (FeedbackLoopTerm leaves the
-    // drive no room above it), takes a 0.01 burst past 0.5 in about 80.
     constexpr int kHotRoundTrips = 100;
 
     // Reuses MeasureFreezeRoundTripPeaks for its own seed phase too -- p
@@ -8030,12 +7901,12 @@ TEST_CASE(stereo_delay_freeze_releasing_the_latch_after_running_hot_decays_towar
     // burst under THESE params directly
     // would hit the exact same "frozen input never enters the line" trap
     // the helper's own header comment exists to avoid.
-    const std::vector<float> hotPeaks = MeasureFreezeRoundTripPeaks(delay, p, 0.01f, kRoundTripSamples, kHotRoundTrips);
+    const std::vector<float> hotPeaks = MeasureFreezeRoundTripPeaks(delay, p, 0.7f, kRoundTripSamples, kHotRoundTrips);
     for (float peak : hotPeaks) {
         REQUIRE_TRUE(std::isfinite(peak));
     }
     const float peakDuringLatch = *std::max_element(hotPeaks.begin(), hotPeaks.end());
-    REQUIRE_TRUE(peakDuringLatch > 0.5f);  // positive control -- genuinely "hot" before release, not still quiet.
+    REQUIRE_TRUE(hotPeaks.back() > 0.5f);  // still loud after a hundred laps, so there is something to release.
 
     p.dfrzLatched = false;  // release.
     p.dfrz = 0.0f;          // back to Freeze's own default.
@@ -10891,6 +10762,7 @@ TEST_CASE(delay_clear_and_rate_change_return_the_shifter_to_its_initial_state) {
 TEST_CASE(delay_loop_stays_bounded_at_full_drive_with_shift_raised) {
     const float sr = 48000.0f;
     const int lap = static_cast<int>(dsp::StereoDelay::LineLengthForSampleRate(sr));
+    const int kLatchFade = static_cast<int>(dsp::StereoDelay::kFreezeLatchFadeSeconds * sr) + 2;
     float largest = 0.0f;
     for (const float shift : {0.0f, 0.5f, 1.0f}) {
         for (const float harmony : {0.0f, 0.5f, 1.0f}) {
@@ -10905,16 +10777,16 @@ TEST_CASE(delay_loop_stays_bounded_at_full_drive_with_shift_raised) {
                 p.dfbk = 1.0f;
                 p.dshf = shift;
                 float bound = 1.0f + 0.98f;
-                for (int i = 0; i < 24000 + lap + 24000; ++i) {
+                for (int i = 0; i < 24000 + lap + kLatchFade + 24000; ++i) {
                     if (i == 24000 && hold > 0) {
                         p.dfrz = hold == 1 ? 0.5f : 1.0f;
                         p.dfrzLatched = hold == 3;
-                        bound = hold == 1 ? 1.0f + 0.99f : (hold == 2 ? 1.0f : 1.05f);
+                        bound = hold == 1 ? 1.0f + 0.99f : (hold == 2 ? 2.0f : 1.0f);
                     }
                     delay.Process(1.0f, p);
                     // After Freeze moves, wait for a lap to replace what was
-                    // written before it.
-                    if (i % 4001 == 0 && (i < 24000 || i > 24000 + lap)) {
+                    // written before it and while the button was closing.
+                    if (i % 4001 == 0 && (i < 24000 || i > 24000 + lap + kLatchFade)) {
                         delay.diffuserL.Reset();
                         delay.diffuserR.Reset();
                         const float held = delay.StateMagnitude();
@@ -11263,28 +11135,120 @@ TEST_CASE(delay_freeze_lengthens_before_it_holds) {
                   << level[2] - level[0] << " dB, 0.75 " << level[3] - level[0] << " dB\n";
         for (int step = 1; step < 4; ++step) REQUIRE_TRUE(level[step] - level[0] >= -0.5);
     }
-    // At the top: nothing new gets in, and what is already there stays.
-    dsp::StereoDelay delay;
-    delay.SetSampleRate(kRate);
-    dsp::DelayParams p = Params(0.5f);
-    p.dfrz = 1.0f;
-    for (int i = 0; i < 48000; ++i) {
-        const dsp::DelayWetPair wet = delay.Process(0.4f * std::sin(0.03f * static_cast<float>(i)), p);
-        REQUIRE_TRUE(wet.l == 0.0f && wet.r == 0.0f);
+}
+
+// The knob's top is a very long repeat and the button a permanent hold. Loud
+// notes, then Freeze by one or the other, then silence for 30 s: the knob's
+// fades about 6 dB, the button's not at all, whatever else is turned.
+TEST_CASE(delay_freeze_button_holds_for_good_and_the_knob_does_not) {
+    using namespace delay_knobs;
+    struct Setting { const char* name; float time, drive, tone, crush, reverse; };
+    const Setting settings[] = {{"0.6 s", 0.841f, 0.5f, 1.0f, 0.0f, 0.0f}, {"0.05 s", 0.515f, 0.5f, 1.0f, 0.0f, 0.0f},
+                                {"0.01 s", 0.303f, 0.5f, 1.0f, 0.0f, 0.0f}, {"FB drive 0", 0.697f, 0.0f, 1.0f, 0.0f, 0.0f},
+                                {"FB drive 1", 0.697f, 1.0f, 1.0f, 0.0f, 0.0f}, {"FB tone 0.3, Crush 0.6", 0.697f, 0.5f, 0.3f, 0.6f, 0.0f},
+                                {"Reverse 0.5", 0.697f, 0.5f, 1.0f, 0.0f, 0.5f}};
+    const std::vector<float> notes = Plucks(110.0, 0.6f, 4.0);
+    std::vector<double> lost(2 * std::size(settings));
+    std::vector<float> leaked(lost.size(), 0.0f);
+    RunAll(lost.size(), [&](std::size_t n) {
+        const Setting& s = settings[n / 2];
+        const bool button = n % 2 == 1;
+        // Two delays fed alike until Freeze closes; then only one hears more notes.
+        // Levels over an even number of whole laps, about 30 s apart.
+        const int lap = static_cast<int>(std::lround(dsp::ExpMapCompute(0.001f, 2.0f, s.time) * kRate));
+        const int window = 2 * lap * static_cast<int>(std::ceil(kRate / static_cast<float>(lap)));
+        const int earlyFrom = static_cast<int>(5.0f * kRate);
+        const int lateFrom = earlyFrom + 2 * lap * static_cast<int>(std::lround(15.0f * kRate / static_cast<float>(lap)));
+        double early = 0.0, late = 0.0;
+        dsp::StereoDelay held, played;
+        for (dsp::StereoDelay* delay : {&held, &played}) {
+            delay->SetSampleRate(kRate);
+            delay->SetFeedbackDrive(s.drive);
+            delay->SetFeedbackTone(s.tone);
+            delay->SetCrush(s.crush);
+        }
+        dsp::DelayParams p = Params(0.5f);
+        p.dtim = s.time;
+        p.drev = s.reverse;
+        for (int i = 0; i < lateFrom + window; ++i) {
+            const float t = static_cast<float>(i) / kRate;
+            p.dfrzLatched = button && t >= 4.0f;
+            p.dfrz = button ? 0.0f : std::clamp((t - 4.0f) / 0.005f, 0.0f, 1.0f);
+            const float note = notes[static_cast<std::size_t>(i) % notes.size()];
+            const bool closed = t >= 4.01f;
+            const dsp::DelayWetPair wet = held.Process(closed ? 0.0f : note, p);
+            if (i >= earlyFrom && i < earlyFrom + window) early += static_cast<double>(wet.l) * wet.l;
+            if (i >= lateFrom) late += static_cast<double>(wet.l) * wet.l;
+            if (t < 12.0f) leaked[n] = std::max(leaked[n], std::fabs(played.Process(note, p).l - wet.l));
+        }
+        lost[n] = 10.0 * std::log10(early / late);
+    });
+    for (std::size_t n = 0; n < lost.size(); ++n) {
+        std::cout << "  [freeze hold] " << settings[n / 2].name << (n % 2 ? ", button" : ", knob at its top") << ": lost " << lost[n]
+                  << " dB in 30 s, new notes change it by " << leaked[n] << "\n";
     }
-    delay.Reset();
-    const int period = static_cast<int>(std::lround(dsp::ExpMapCompute(0.001f, 2.0f, p.dtim) * kRate));
-    float first = 0.0f, tenth = 0.0f;
-    for (int i = 0; i < 11 * period; ++i) {
-        p.dfrz = i < period ? 0.0f : 1.0f;  // quiet enough that the loop's saturator stays linear
-        const float in = i < period ? 0.01f * std::sin(0.03f * static_cast<float>(i)) : 0.0f;
-        const float size = std::fabs(delay.Process(in, p).l);
-        if (i >= period && i < 2 * period) first = std::max(first, size);
-        if (i >= 10 * period) tenth = std::max(tenth, size);
+    for (std::size_t n = 0; n < lost.size(); ++n) {
+        if (n % 2 == 1) {
+            REQUIRE_TRUE(std::fabs(lost[n]) < 0.5);
+            REQUIRE_TRUE(leaked[n] == 0.0f);
+        } else {
+            REQUIRE_TRUE(lost[n] > 2.0 && lost[n] < 8.0);
+            REQUIRE_TRUE(leaked[n] > 1.0e-3f);
+        }
     }
-    std::cout << "  [freeze hold] first lap " << first << ", tenth " << tenth << "\n";
-    REQUIRE_TRUE(first > 0.005f);
-    REQUIRE_TRUE(std::fabs(tenth - first) <= 0.01f * first);
+}
+
+// Freeze turned up in the middle of loud playing, and left there while the
+// playing goes on. Nothing in the loop may wear the held sound down, and the
+// stretch just below the top may not sag either.
+TEST_CASE(delay_freeze_keeps_loud_playing_at_its_level) {
+    using namespace delay_knobs;
+    struct Setting { const char* name; float time, feedback, drive, tone, crush, reverse, pong; };
+    const Setting settings[] = {
+        {"defaults, 0.6 s", 0.841f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f}, {"0.2 s", 0.697f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f},
+        {"0.05 s", 0.515f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f},          {"Feedback 0", 0.697f, 0.0f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f},
+        {"Feedback 0.9", 0.697f, 0.9f, 0.5f, 1.0f, 0.0f, 0.0f, 0.0f},    {"FB drive 0", 0.697f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f},
+        {"FB drive 1", 0.697f, 0.5f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f},      {"FB tone 0.3", 0.697f, 0.5f, 0.5f, 0.3f, 0.0f, 0.0f, 0.0f},
+        {"Crush 0.6", 0.697f, 0.5f, 0.5f, 1.0f, 0.6f, 0.0f, 0.0f},       {"Reverse 0.5", 0.697f, 0.5f, 0.5f, 1.0f, 0.0f, 0.5f, 0.0f},
+        {"Ping-pong 0.5", 0.697f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 0.5f},   {"Ping-pong 1", 0.697f, 0.5f, 0.5f, 1.0f, 0.0f, 0.0f, 1.0f}};
+    const float tops[] = {0.85f, 0.95f, 1.0f};
+    constexpr std::size_t kSettings = std::size(settings), kTops = std::size(tops);
+    // Level over the 2 s before the turn, over the 2 s from 1 s after it, and over the last 2 s.
+    std::vector<std::array<double, 3>> levels(kSettings * kTops);
+    RunAll(levels.size(), [&](std::size_t n) {
+        const Setting& s = settings[n / kTops];
+        dsp::StereoDelay delay;
+        delay.SetSampleRate(kRate);
+        delay.SetFeedbackDrive(s.drive);
+        delay.SetFeedbackTone(s.tone);
+        delay.SetCrush(s.crush);
+        delay.SetPong(s.pong);
+        dsp::DelayParams p = Params(s.feedback);
+        p.dtim = s.time;
+        p.drev = s.reverse;
+        std::array<double, 3> sum{};
+        for (int i = 0; i < static_cast<int>(16.0f * kRate); ++i) {
+            const double t = static_cast<double>(i) / kRate;
+            const double cycles = t * 110.0 * std::pow(2.0, (static_cast<int>(t / 0.25) * 5 % 12) / 12.0);
+            const float in = 0.6f * static_cast<float>((2.0 * (cycles - std::floor(cycles)) - 1.0) * std::exp(-6.0 * std::fmod(t, 0.25)));
+            p.dfrz = tops[n % kTops] * static_cast<float>(std::clamp((t - 4.0) / 0.3, 0.0, 1.0));
+            const dsp::DelayWetPair wet = delay.Process(in, p);
+            const double power = 0.5 * (static_cast<double>(wet.l) * wet.l + static_cast<double>(wet.r) * wet.r);
+            if (t >= 2.0 && t < 4.0) sum[0] += power;
+            if (t >= 5.3 && t < 7.3) sum[1] += power;
+            if (t >= 14.0) sum[2] += power;
+        }
+        for (int w = 0; w < 3; ++w) levels[n][w] = 10.0 * std::log10(sum[w] / (2.0 * kRate) + 1.0e-30);
+    });
+    for (std::size_t n = 0; n < levels.size(); ++n) {
+        const auto& [before, after, late] = levels[n];
+        std::cout << "  [freeze while playing] " << settings[n / kTops].name << ", Freeze " << tops[n % kTops] << ": " << after - before
+                  << " dB a second after the turn, " << late - before << " dB ten seconds after\n";
+    }
+    for (std::size_t n = 0; n < levels.size(); ++n) {
+        const auto& [before, after, late] = levels[n];
+        REQUIRE_TRUE(late - before >= -3.0);
+    }
 }
 
 TEST_CASE(delay_diffusion_holds_its_level_across_its_travel) {

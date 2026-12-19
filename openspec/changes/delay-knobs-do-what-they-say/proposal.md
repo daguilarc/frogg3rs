@@ -14,7 +14,8 @@ in the browser. `design.md` holds the causes and the measurements.
 - **Ping-pong** sends the second repeat to the right at full level, so one sound at Feedback 0 gives left then right, and
   both sides carry the same level of a held sound at the top.
 - **Freeze** keeps new sound at full level for the first three quarters of its travel and fades it out over the last
-  quarter. Its top still holds the loop and takes in nothing new.
+  quarter. Its top is a very long repeat that fades about 6 dB in 30 s and lets new playing in slowly. The Freeze button goes
+  further: it holds what the delay recorded, untouched, until released.
 - **Shift** counts toward the loop's 0.98 limit, so repeats always die away.
 - **Diffusion** blends at equal power, so it holds its level on noise. On real notes the smeared copy can still cancel or add
   to the plain one; `design.md` has the whole-app figures.

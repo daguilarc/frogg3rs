@@ -77,7 +77,7 @@ mean of the three VCO pitch controls in semitones, relative to middle C (261.6 H
 - **Delay time** (slot 2) — Base delay length, ~1 ms–2 s.
 - **Feedback** (slot 3) — Repeat feedback, capped below 98%.
 - **Spread** (slot 4) — Bipolar: at noon (default) both sides read at the Delay time; left of noon delays the right side and moves the image left, right of noon the reverse, by up to 0.35 of the Delay time at either end. The offset is the whole of the widening. Near the top of Delay time the offset is reduced automatically so the read stays within the 2 s maximum, to none at 2 s.
-- **Freeze** (slot 5) — Raises the loop from the Feedback level to full, lossless recirculation. New sound goes in at full level up to 0.75 of the travel, then fades to none at the top; at 0 the loop runs at the Feedback level.
+- **Freeze** (slot 5) — Lengthens the repeats, up to a slow fade of about 6 dB in 30 s at the top. New sound goes in at full level up to 0.75 of the travel, then less and less; at 0 the loop runs at the Feedback level. Only the Freeze button holds for good.
 - **Shift** (slot 6) — How much of each repeat is raised in pitch by Harmony's ratio; with Feedback up, repeats climb. 0 = off (default). No effect at full Freeze.
 - **Reverse blend** (`Reverse`, slot 7) — Blends in a backward-travelling read of the delay line against the forward tap, in chunks one delay time long; 0 = off, 1 = fully reversed, so repeats alternate reversed and forward.
 - **Diffusion** (slot 8) — Smears each repeat through a short allpass cascade, after the feedback write; exact bypass at 0. Same cascade as Reverb's Density (slot 7), applied to the repeats instead of the tank's own feed.

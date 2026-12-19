@@ -2376,7 +2376,7 @@ private:
             // (FroggersAppCore's `setGate(gateOpen || FreezeLatched())`),
             // so starting the transport with the latch still engaged would
             // run the sequencer while every voice was pinned sustaining,
-            // and leave the delay frozen at its latch overdrive -- Play
+            // and leave the delay holding what it caught -- Play
             // would not actually return the instrument to playing. See
             // LatchThenTransport's own comment for the happens-before
             // ordering this relies on.

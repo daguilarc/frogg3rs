@@ -2957,9 +2957,9 @@ TEST_CASE(play_and_stop_controls_exist_and_gate_the_transport) {
 
 // --- Freeze button ----------------------------------------------------
 //
-// A third Draw node beside Stop. Latching it OVERRIDES the Freeze encoder's
-// own clamp rather than merely shortcutting the encoder to its
-// clamped maximum -- see dsp/Delay.hpp's DelayParams::dfrzLatched comment
+// A third Draw node beside Stop. Latching it OVERRIDES the Freeze encoder
+// and holds past its ceiling rather than merely shortcutting the encoder to
+// its maximum -- see dsp/Delay.hpp's DelayParams::dfrzLatched comment
 // and FroggersAppCore.hpp's own wiring comment for the full mapping.
 
 TEST_CASE(transport_row_has_freeze_as_third_child_beside_play_and_stop) {
@@ -3040,7 +3040,7 @@ TEST_CASE(freeze_draw_commands_genuinely_invert_plate_and_glyph_colours) {
     REQUIRE_TRUE(unlatched[0].color != unlatched[1].color);  // the two colours are genuinely distinct to begin with.
 }
 
-// Reused by freeze_latched_grows_the_recirculating_level_beyond_unlatched_end_to_end
+// Reused by freeze_button_holds_what_the_delay_caught_end_to_end
 // below at every measurement point (called repeatedly,
 // isolates a distinct transformation stage, prevents repeating the same
 // per-block sampling loop). Deliberately NOT dsp::StereoDelay::StateMagnitude()
@@ -3069,7 +3069,7 @@ float PeakDelayWetMagnitude(synth_rig::SynthRig<synth_froggers::FroggersApp>& ri
     return peak;
 }
 
-// Reused by freeze_latched_grows_the_recirculating_level_beyond_unlatched_end_to_end
+// Reused by freeze_button_holds_what_the_delay_caught_end_to_end
 // below for BOTH its rigs (2 uses, isolates the "apply
 // a real patch and build up real recirculating energy" transformation stage)
 // -- so the only thing that can differ between the two rigs afterward is
@@ -3111,12 +3111,11 @@ float ApplyFreezeEndToEndPatchAndPrime(synth_rig::SynthRig<synth_froggers::Frogg
 // "This is the test that proves the override reached the DSP through the
 // real path rather than the DSP behaving correctly in isolation"
 // -- unlike FroggersDspParityTests.cpp's own freeze-latch tests
-// (e.g. stereo_delay_freeze_latched_grows_the_loop_measurably_beyond_unlatched_full_freeze,
-// which drives a bare dsp::StereoDelay/DelayParams by hand), this drives
+// (e.g. delay_freeze_button_holds_for_good_and_the_knob_does_not, which drives a bare dsp::StereoDelay/DelayParams by hand), this drives
 // audio through the real FroggersAppCore::ProcessBlock/RouteAudioSample
 // path via two independent, identically-primed rigs that diverge only in
 // whether SetFreezeLatched(true) was called.
-TEST_CASE(freeze_latched_grows_the_recirculating_level_beyond_unlatched_end_to_end) {
+TEST_CASE(freeze_button_holds_what_the_delay_caught_end_to_end) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> latchedRig(
         /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("freeze_e2e_latched"));
     synth_rig::SynthRig<synth_froggers::FroggersApp> unlatchedRig(
@@ -3131,54 +3130,32 @@ TEST_CASE(freeze_latched_grows_the_recirculating_level_beyond_unlatched_end_to_e
     REQUIRE_TRUE(primedLatched > 1.0e-4f);
     REQUIRE_TRUE(primedUnlatched > 1.0e-4f);
 
-    // Divergence: BOTH rigs get the SAME driving quantities -- Feedback
-    // Drive above centre and the Freeze encoder at maximum (this test's own
-    // required setting) -- applied identically to
-    // both. Only the BUTTON differs: latchedRig's is pressed, unlatchedRig's
-    // never is (stays false, the default).
-    synth_froggers::FroggersParameterModel& latchedModel = latchedRig.Application().Parameters();
-    latchedModel.PageParameter(synth_froggers::FroggersBankId::Delay, 9).SceneCenter(0) =
-        1.0f;  // Feedback Drive -> 4.0, above centre.
-    latchedModel.PageParameter(synth_froggers::FroggersBankId::Delay, 5).SceneCenter(0) = 1.0f;  // Freeze encoder, max.
-    latchedRig.Application().SetFreezeLatched(true);  // the override under test.
+    // Both rigs get Feedback drive at its bottom, which makes an ordinary loop
+    // die away fastest, and both keep playing. Only one gets the button.
+    for (auto* rig : {&latchedRig, &unlatchedRig}) {
+        rig->Application().Parameters().PageParameter(synth_froggers::FroggersBankId::Delay, 9).SceneCenter(0) = 0.0f;
+    }
+    latchedRig.Application().SetFreezeLatched(true);  // the button under test.
 
-    synth_froggers::FroggersParameterModel& unlatchedModel = unlatchedRig.Application().Parameters();
-    unlatchedModel.PageParameter(synth_froggers::FroggersBankId::Delay, 9).SceneCenter(0) =
-        1.0f;  // SAME Feedback Drive.
-    unlatchedModel.PageParameter(synth_froggers::FroggersBankId::Delay, 5).SceneCenter(0) =
-        1.0f;  // SAME Freeze encoder.
-    // unlatchedRig.Application().SetFreezeLatched(...) is never called --
-    // The clamped encoder value prevails instead.
-
-    constexpr std::size_t kMeasureBlocks = 16;
-    const float latchedLevel = PeakDelayWetMagnitude(latchedRig, kMeasureBlocks);
-    const float unlatchedLevel = PeakDelayWetMagnitude(unlatchedRig, kMeasureBlocks);
+    // One reading a block lands on a different point of the 1 ms loop each time;
+    // this many cover every point of it, so a held loop reads the same peak twice.
+    constexpr std::size_t kMeasureBlocks = 400;
+    const auto levels = [&](synth_rig::SynthRig<synth_froggers::FroggersApp>& rig) {
+        rig.RunBlocks(30);  // the knob change settles
+        const float early = PeakDelayWetMagnitude(rig, kMeasureBlocks);
+        rig.RunBlocks(400);
+        return std::pair<float, float>{early, PeakDelayWetMagnitude(rig, kMeasureBlocks)};
+    };
+    const auto [latchedEarly, latchedLate] = levels(latchedRig);
+    const auto [unlatchedEarly, unlatchedLate] = levels(unlatchedRig);
 
     REQUIRE_TRUE(!latchedRig.SawNaN());
     REQUIRE_TRUE(!unlatchedRig.SawNaN());
-    REQUIRE_TRUE(std::isfinite(latchedLevel) && std::isfinite(unlatchedLevel));
-
-    std::cout << "  [OBSERVED] Feedback Drive knob=1.0 (fbDrive=4.0), Freeze encoder=1.0 (max) in both "
-                 "rigs; primed recirculating level latched-rig="
-              << primedLatched << " unlatched-rig=" << primedUnlatched << "; swept to, after " << kMeasureBlocks
-              << " post-divergence blocks: latched=" << latchedLevel << " unlatched=" << unlatchedLevel << "\n";
-
-    // Retuned here. This asserted `> 2x`, a threshold that only made sense
-    // under the retired product-clamp mapping (latched 4.0 vs unlatched
-    // 1.0). Freeze's mapping no longer mentions fbDrive
-    // (dsp::StereoDelay::FreezeFeedback), so both branches are multiplied by
-    // the SAME fbDrive afterward and the ratio between them is
-    // kFreezeLatchOverdrive / 1.0 -- 1.05 -- at every Drive setting.
-    // Keeping `> 2x` would assert the old coupling back into existence.
-    //
-    // What this test is FOR is the end-to-end wire: that the transport
-    // latch reaches the DSP through the real path at all. That is a
-    // strictly-greater relation, and the level difference compounds over
-    // the measured blocks, so the margin is comfortably above float noise
-    // without pinning a ratio the operator may retune by ear.
-    REQUIRE_TRUE(latchedLevel > unlatchedLevel);
-    std::cout << "  [OBSERVED] latched/unlatched level ratio="
-              << (latchedLevel / unlatchedLevel) << "\n";
+    std::cout << "  [OBSERVED] primed " << primedLatched << " and " << primedUnlatched << "; button: " << latchedEarly
+              << " then, 2 s later, " << latchedLate << "; no button: " << unlatchedEarly << " then " << unlatchedLate << "\n";
+    REQUIRE_TRUE(latchedEarly > 1.0e-3f);
+    REQUIRE_TRUE(std::fabs(latchedLate - latchedEarly) <= 0.01f * latchedEarly);      // held, note for note.
+    REQUIRE_TRUE(std::fabs(unlatchedLate - unlatchedEarly) > 0.05f * unlatchedEarly);  // still following the playing.
 }
 
 // -----------------------------------------------------------------------

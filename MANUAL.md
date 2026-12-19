@@ -955,12 +955,14 @@ path changes. Near the top of Delay time (slot 2) the offset is reduced automati
 side's read stays within the 2 s maximum; at the longest Delay time there is no room left, and both
 sides read at 2 s.
 
-**Freeze** (slot 5) — lengthens the repeats, then holds them. At 0 the loop runs at the ordinary
-Feedback (slot 3) level. Raising it lets more of each repeat feed back, up to lossless recirculation at
-the top. What you play keeps going in at full level for the first three quarters of the travel; over the
-last quarter it fades out, so at the top the loop holds whatever was already inside it and takes in
-nothing new. Set to the top before you play, it holds silence. The held sound keeps its pitch: at full
-Freeze, and while the Freeze button is down, Shift (slot 6) and Harmony (slot 11) do nothing.
+**Freeze** (slot 5) — makes the repeats last longer and longer. At 0 the loop runs at the ordinary
+Feedback (slot 3) level. Raising it lets more of each repeat feed back; at the top a held sound takes
+about half a minute to fade to half its level, and what you play goes in only faintly, so it slowly takes the
+held sound's place. What you play goes in at full level for the first three quarters of the travel. Toward
+the top, Feedback drive, Feedback tone, Crush and Reverse still change how the held sound sounds, but stop
+building up from one repeat to the next, and Shift (slot 6) and Harmony (slot 11) fade out, so it keeps its
+pitch. The knob never freezes the delay for good. The Freeze button does: while it is down, the delay holds
+exactly what it had caught and takes in nothing new, wherever this knob is set.
 
 **Shift** (slot 6) — how much of each repeat is raised in pitch. At 0, the default, the repeats keep
 their pitch. At the top every repeat is raised by the ratio Harmony (slot 11) sets, and because the

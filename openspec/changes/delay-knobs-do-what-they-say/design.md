@@ -12,8 +12,10 @@
 | R8 | 2026-12-19 | "oh yeah ok sounds good", then "Message it" (relayed from a side chat: fix the endless repeats with Shift part way up, as its own item: task 2.1, D5). On its side effect, repeats fading sooner with Shift half way up and Feedback above about 0.69: "huh? why do i need to rule on this?" (it follows from the fix; the manual describes it) |
 | R9 | 2026-12-19 | "use lean as needed" (relayed from a side chat; the whole change, wherever a claim is pure arithmetic and must hold for every input) |
 | R10 | 2026-12-19 | "commit and push once the tests and review pass" |
+| R11 | 2026-12-19 | "Freeze still gets very quiet at the top. what the fuck" (D6's hold, after the first version shipped) |
+| R12 | 2026-12-19 | "would this fix not be better than the 5% thing on the button"; "the top of the knob =/= the button, right? [...] BEYOND the knob's scope, where it is a full permanent freeze so the top of the knob needs a ceiling?" (the knob stops short of permanent, the button holds for good) |
 
-To listen for, not questions: how strong Feedback drive is on the first repeat (D2), where Freeze starts fading the input (D6), and
+To listen for, not questions: how strong Feedback drive is on the first repeat (D2), how slowly the Freeze knob's top fades (D6), and
 that D3 also strengthens three Drive page knobs in the native app.
 
 ## Causes
@@ -78,11 +80,20 @@ included), `0 <= k <= c`. If `|L| <= c * m` and `|R| <= m`, then
 `(1 - q) * A * |L| + q * k * A * |R| <= c * (c * m)` and `q * |L| + (1 - q) * A * |R| <= c * m`.
 So each pass leaves the pair at most 0.98 times what it was, at every Ping-pong setting. Proved in `PingPong.lean`.
 
-**D6. Freeze.** Feedback rises as today. The input's gain is 1 up to 0.75, then `1 - s(u)` with `u = (freeze - 0.75) / 0.25` and
-`s(u) = u * u * (3 - 2 * u)`, reaching exactly 0 at the top and never
-leaving 0 to 1 (`WetDriveAndFreeze.lean`). Shift's own fade keeps today's `1 - freeze`, and the latch is
-unchanged. At Feedback 0.5 the level rises 6.1 dB by 0.75, then falls as the input closes, to 4.8 dB below Freeze 0 at 0.95.
-Starting at the top before playing is still silent, as in the surveyed delays; the manual should say so.
+**D6. Freeze: the knob lengthens, the button holds (R11, R12).**
+- **The loop.** From 0.75 up it moves, in step with `u = (freeze - 0.75) / 0.25`, from the processed repeat to the line's own sound,
+  read on whole samples ahead of Reverse, Shift, Crush, Feedback tone and the saturator, and held within full scale. Through the
+  old loop a loud held sound lost 3 to 15 dB in 8 s (delay times 0.6 to 0.01 s), and all of it with Feedback drive at 0.2; Reverse
+  at half cost about 15 dB. Those controls now shape only what is heard of a held sound. Ping-pong still crosses it.
+- **The knob's ceiling.** Feedback rises from its own value to `c = max(0.985, 2 ^ (-seconds / 30))`, with `seconds` the Delay time,
+  so at the top a held sound loses 6 dB every 30 s at Delay times up to about 0.65 s, and less above. It is never permanent.
+- **The knob's input.** Its gain is 1 up to 0.75, then `sqrt((1 - k * k) / (1 - k0 * k0))`, with `k` the feedback Freeze has reached
+  and `k0` what it was at 0.75 (`WetDriveAndFreeze.lean`: always within 0 and 1). Repeats of gain `k` settle at a power of
+  `1 / (1 - k * k)`, so steady playing stays level, and slowly replaces what is held, where a plain fade to nothing let it sag.
+- **The button** goes past the ceiling: it returns everything, takes in nothing and loops the line's own sound alone, wherever the
+  knob is, closing over 5 ms so the cut is not caught as a click. This replaces its old gain of 1.05 through the saturator, which
+  crept up, dipped with Reverse, and died with Feedback drive below its centre.
+- Shift's own fade keeps today's `1 - freeze`, and is closed while the button is down.
 
 **D7. Diffusion.** `cos` and `sin` of a quarter turn times the knob, with exact branches at 0 and 1. Worst dip: -0.5 dB on
 noise, -1.2 dB on held notes.

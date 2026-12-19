@@ -31,8 +31,24 @@ and measure level as the mean square over the second half of a 4 s run.
 
 - **WHEN** Freeze is set before the first note, at 0.25, 0.5 and 0.75, at Feedback 0, 0.5 and 0.9, over a 12 s run
 - **THEN** the wet level is never more than 0.5 dB below its level at Freeze 0
-- **AND** at Freeze's top nothing new enters the lines, and a sound already in them repeats without loss
 - Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_lengthens_before_it_holds`.
+
+#### Scenario: The Freeze button holds for good and the knob does not
+
+- **WHEN** loud notes play, Freeze is closed by the button, or by the knob at its top, and the notes stop, at Delay times of 0.6,
+  0.2, 0.05 and 0.01 s and with Feedback drive 0 and 1, Feedback tone 0.3 with Crush 0.6, and Reverse 0.5 each in turn
+- **THEN** 30 s later the button's sound is within 0.5 dB of what it was, and notes played on meanwhile change it by exactly nothing
+- **AND** the knob's has faded by 2 to 8 dB, and notes played on do enter it
+- Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_button_holds_for_good_and_the_knob_does_not`;
+  `app/FroggersSurfaceTests.cpp`, `freeze_button_holds_what_the_delay_caught_end_to_end`.
+
+#### Scenario: Freeze keeps loud playing at its level
+
+- **WHEN** loud notes play at Freeze 0, Freeze is turned to 0.85, 0.95 or its top within 0.3 s, and the notes go on, at Delay
+  times of 0.6, 0.2 and 0.05 s, Feedback 0, 0.5 and 0.9, and with Feedback drive 0 and 1, Feedback tone 0.3, Crush 0.6, Reverse
+  0.5 and Ping-pong 0.5 and 1 each in turn
+- **THEN** ten seconds later the wet level is no more than 3 dB below what it was before the turn
+- Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_keeps_loud_playing_at_its_level`.
 
 #### Scenario: Diffusion holds its level across its travel
 
@@ -164,11 +180,16 @@ Shift SHALL act ahead of the in-loop saturator, so that the value written to the
 every Shift, Harmony, Feedback, Feedback drive and Freeze setting with Ping-pong at 0. Raised, Ping-pong adds to the right
 line a copy of the left line's repeat held within full scale, so the right line's bound grows by at most 1 and stays finite.
 
+<!-- RESTATES-EXCEPT
+alone once the button is latched
+  keeps: every value written to the line stays within the input level plus the effective feedback gain
+-->
+
 #### Scenario: Full Shift cannot run away
 
 - **WHEN** a constant full-scale input runs with Feedback and Feedback drive at their tops, across Shift's and Harmony's
   travel, with Freeze at 0, at half and at its top, and with the Freeze button latched
-- **THEN** every value written to the line stays within the input level plus the effective feedback gain, and within 1.05
+- **THEN** every value written to the line stays within the input level plus the effective feedback gain, and within 1
   alone once the button is latched
 - **AND** a copy that blends after the saturator exceeds that bound with Shift at half and Harmony at its floor
 - Check: `app/FroggersDspParityTests.cpp`, `delay_loop_stays_bounded_at_full_drive_with_shift_raised`.

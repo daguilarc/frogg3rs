@@ -161,13 +161,12 @@ struct DelayParams
     // end delays the later channel by 0.35 of the Delay time
     // (StereoDelay::Process).
     float dwid = 0.5f;
-    float dfrz = 0.0f;  // Freeze (slot 5, was Detune/ddet). Raises the loop's
-                        // feedback to a lossless hold, fading new input out over its last quarter --
+    float dfrz = 0.0f;  // Freeze (slot 5, was Detune/ddet). Lengthens the
+                        // repeats toward a slow fade, easing new input down over its last quarter --
                         // see StereoDelay::FreezeFeedback and FreezeInputGain below.
-    bool dfrzLatched = false;  // Freeze override, meant to be set by the transport-button latch --
-                                // NOT part of the row -> DelayParams mapping below. Inert as a SOURCE for
-                                // now (nothing sets it yet; a future change wires the transport button to it), but
-                                // honoured as a SINK the moment it is true -- see StereoDelay::Process() below.
+    bool dfrzLatched = false;  // The Freeze button: a permanent hold, past the knob's own
+                                // ceiling. NOT part of the row -> DelayParams mapping below;
+                                // FroggersAppCore sets it from the button.
     float dshf = 0.0f;  // Shift (slot 6). How far StereoDelay's DelayShifter
                         // replaces the tap with its raised copy -- see StereoDelay::Process() below.
     float dmix = 0.0f;
@@ -482,6 +481,9 @@ struct StereoDelay
     // no crossing and both lines fed alike.
     float pong = 0.0f;
 
+    // The Freeze button's fade, 0 released to 1 held (Process).
+    float latchPosition = 0.0f;
+
     // (Delay slot 13, "Crush" / "Crsh"): crushes the delayed sound, ahead of
     // both the wet output and the loop (Process), with dsp::SampleRateReducer
     // AS-IS (Drive.hpp) rather than a hand-rolled copy. Default freq 1.0f -- SampleRateReducer::Process's own
@@ -545,16 +547,9 @@ struct StereoDelay
     // in floating point, reaches one.
     static constexpr float kReverseOvershootSamples = 8.0f;
 
-    // The feedback the Freeze transport LATCH applies, overriding the
-    // Freeze encoder's own unity ceiling so the latch reaches a state the
-    // knob cannot. Strictly above 1.0, so
-    // the loop amplifies rather than merely recirculating losslessly.
-    //
-    // BY-EAR CONSTANT, NOT DERIVED. Nothing measures or justifies 1.05 --
-    // it is a starting value, meant to be tuned by ear, recorded as such so
-    // no later reader mistakes it for a computed bound the way this file's
-    // own history warns about. Its only hard requirement is `> 1.0f`.
-    static constexpr float kFreezeLatchOverdrive = 1.05f;
+    // How fast the Freeze button closes over the knobs. Pressed mid-note without
+    // a fade, the cut would be caught in the line and click on every lap.
+    static constexpr float kFreezeLatchFadeSeconds = 0.005f;
 
     // Feedback's cap, and the most a pass may return once Feedback drive is
     // past its centre (FeedbackLoopTerm). One value for both, so turning
@@ -583,8 +578,8 @@ struct StereoDelay
     //     the same level. Saturate and the clamp both return no more than
     //     their input in size, so a pass returns at most k * t * gain times what
     //     went into the line: never more than kMaxFeedback while Feedback alone sets k.
-    //     Freeze taking k to 1, or the latch above it, leaves gain at 1, so
-    //     Freeze's own gain is untouched and the knob only shapes the curve.
+    //     Freeze taking k above kMaxFeedback leaves gain at 1, so Freeze's own
+    //     gain is untouched and the knob only shapes the curve.
     // Saturate's +-1 ceiling bounds the term by k at every setting, so the
     // line still never takes more than `|inSignal| + k`.
     static float FeedbackLoopTerm(float k, float g, float x, float t)
@@ -611,35 +606,54 @@ struct StereoDelay
         return (1.0f - b) * x + b * PadeSaturator::Saturate(g * x) / PadeSaturator::Saturate(g);
     }
 
-    // How much of the incoming sound the lines take at `freezeEff`: all of it up
-    // to kFreezeInputFadeStart, then a smooth fade to exactly none at the top, so
-    // most of Freeze's travel lengthens the repeats and only its end stops
-    // listening. A latched Freeze is a `freezeEff` of 1.
-    static constexpr float kFreezeInputFadeStart = 0.75f;
-    static float FreezeInputGain(float freezeEff)
+    // How far Freeze has gone from lengthening the repeats to holding them, 0 to
+    // 1: nothing up to kFreezeHoldStart, everything at the top. Process() moves
+    // the loop from the processed repeat to the line's own sound by this much, so
+    // a held sound is not worn down by the saturator, Feedback drive, Feedback
+    // tone, Crush or Reverse on every pass; they then shape only what is heard.
+    static constexpr float kFreezeHoldStart = 0.75f;
+    static float FreezeHold(float freeze)
     {
-        const float u = std::max(0.0f, (freezeEff - kFreezeInputFadeStart) / (1.0f - kFreezeInputFadeStart));
-        return 1.0f - u * u * (3.0f - 2.0f * u);
+        return std::max(0.0f, (freeze - kFreezeHoldStart) / (1.0f - kFreezeHoldStart));
     }
 
-    // Freeze's whole feedback mapping, in one place, so Process() below and
-    // the regression tests exercise the SAME arithmetic rather than a test
-    // re-deriving it (which would assert the formula against itself and
-    // prove nothing). Static and pure -- it reads no member state, and
-    // deliberately takes no fbDrive: see Process()'s own comment for why
-    // Feedback Drive must not appear in this mapping.
-    //
-    // Properties this function is required to have, each pinned by a test:
-    //   - monotonically non-decreasing in `freeze` over [0,1], at any `fbk`
-    //   - `FreezeFeedback(fbk, 0.0f, false) == fbk` bit-exactly
-    //   - ceiling of exactly 1.0f at freeze==1 (lossless, no self-gain)
-    //   - latched value strictly greater than any unlatched value
-    static float FreezeFeedback(float fbk, float freeze, bool latched)
+    // The most the Freeze KNOB lets a pass return, for repeats `seconds` apart.
+    // The knob is a very long repeat, not a permanent one: at its top a held
+    // sound loses 6 dB every kFreezeHalvingSeconds at Delay times up to about 0.65 s,
+    // however short, and less above.
+    // Only the Freeze button holds for good (Process). The floor keeps the top
+    // above Feedback's own cap at the longest ones.
+    static constexpr float kFreezeHalvingSeconds = 30.0f;
+    static constexpr float kFreezeCeilingFloor = 0.985f;
+    static float FreezeCeiling(float seconds)
     {
-        if (latched) {
-            return kFreezeLatchOverdrive;
+        return std::max(kFreezeCeilingFloor, std::exp2(-seconds / kFreezeHalvingSeconds));
+    }
+
+    // The Freeze knob's whole feedback mapping, in one place, so Process() below
+    // and the tests exercise the SAME arithmetic. `ceiling` is FreezeCeiling's.
+    // It takes no fbDrive: turning Freeze up raises the feedback at every
+    // Feedback drive setting. Each property is pinned by a test:
+    //   - never falls as `freeze` rises over [0,1], at any `fbk`
+    //   - exactly `fbk` at freeze == 0
+    //   - reaches `ceiling`, below 1, at freeze == 1
+    static float FreezeFeedback(float fbk, float freeze, float ceiling)
+    {
+        return fbk + (ceiling - fbk) * freeze;
+    }
+
+    // How much of the incoming sound the lines take: all of it up to
+    // kFreezeHoldStart. Past it, it falls just as fast as the rising feedback
+    // `fbEff` piles repeats up (repeats of gain k settle at a power of
+    // 1 / (1 - k * k)), so what you play stays level to the end of the travel and
+    // slowly replaces what is held. `fbk` is Feedback's own value.
+    static float FreezeInputGain(float fbk, float freeze, float ceiling, float fbEff)
+    {
+        if (freeze <= kFreezeHoldStart) {
+            return 1.0f;
         }
-        return fbk + (1.0f - fbk) * freeze;
+        const float start = FreezeFeedback(fbk, kFreezeHoldStart, ceiling);
+        return std::sqrt((1.0f - fbEff * fbEff) / (1.0f - start * start));
     }
 
     // f236915^:sim/StereoDelay.hpp:33-40 (clearBuffers).
@@ -656,6 +670,7 @@ struct StereoDelay
         // WetAuthorityFollower::Reset's own comment (Limiter.hpp) for why that
         // default differs for `dsp::Reverb`.
         wetAuthority.Reset();
+        latchPosition = 0.0f;
         // The wet limiters carry their own per-sample `envelope` state
         // (dsp::OutputLimiter::Process), so a buffer clear -- whether the
         // Stop-transport reset or Tier 1 fault recovery via Reset() below --
@@ -937,6 +952,10 @@ struct StereoDelay
 
         float dL = ReadAt(timeL, lineL);
         float dR = ReadAt(timeR, lineR);
+        // What Freeze loops (FreezeHold): the line's own sound, on whole
+        // samples, because interpolating again on every pass would dull it.
+        const float heldL = std::max(-1.0f, std::min(1.0f, ReadAt(std::round(timeL * sampleRate) / sampleRate, lineL)));
+        const float heldR = std::max(-1.0f, std::min(1.0f, ReadAt(std::round(timeR * sampleRate) / sampleRate, lineR)));
 
         // (Reverse Blend, Delay slot 7): a second, backward-
         // travelling read, one sweep shared by both channels (`reverser`,
@@ -969,12 +988,16 @@ struct StereoDelay
         // reversed or not, so the feedback path and the wet output both carry
         // the raised repeat and the next pass raises it again. Ahead of the
         // in-loop saturator, whose bound on the write below therefore still
-        // holds. Freeze fades the stage out (`freezeEff`, explained at the
-        // write), so a held loop keeps its pitch instead of climbing.
+        // holds. Freeze, by knob or button, fades the stage out, so a held loop keeps its pitch instead of climbing.
         const float freeze = std::min(std::max(p.dfrz, 0.0f), 1.0f);
-        const float freezeEff = p.dfrzLatched ? 1.0f : freeze;
+        // The Freeze button overrides the knob and goes past its ceiling. `latch`
+        // runs from the knob's own state, 0, to the button's, 1.
+        const float latchStep = 1.0f / (kFreezeLatchFadeSeconds * sampleRate);
+        latchPosition += std::min(latchStep, std::max(-latchStep, (p.dfrzLatched ? 1.0f : 0.0f) - latchPosition));
+        const float latch = latchPosition;
+        const float shiftFade = (1.0f - freeze) * (1.0f - latch);
         const float shiftPeak =
-            shifter.Process(dL, dR, std::min(timeL, timeR) * sampleRate, harmonyRatio, p.dshf * (1.0f - freezeEff));
+            shifter.Process(dL, dR, std::min(timeL, timeR) * sampleRate, harmonyRatio, p.dshf * shiftFade);
 
         // (Crush, slot 13, then Feedback tone, slot 10): on the delayed sound
         // itself, so the wet output carries both from the first repeat, at any
@@ -1009,34 +1032,16 @@ struct StereoDelay
         // how much of the input the lines take (FreezeInputGain, above, an
         // exact 1.0f at freeze==0), and fbk's own effective value.
         //
-        // Supersedes an earlier product-clamp approach: Freeze is specified
-        // in Freeze's OWN terms and this
-        // mapping deliberately does not mention `fbDrive`.
+        // The knob never mentions `fbDrive`: what Feedback drive does to the loop
+        // afterwards is its own business, as for every other value in it.
         //
-        // The knob runs fbk -> 1.0 monotonically UPWARD, so turning Freeze
-        // up always increases feedback at every Feedback Drive setting. It
-        // tops out at unity: lossless recirculation, no self-amplification.
-        // That ceiling IS the clamp -- expressed as a property of the
-        // mapping rather than a min() applied afterward.
-        //
-        // The PRIOR mapping was `fbk + (1/fbDrive - fbk) * freeze`, which
-        // clamped the fbEff*fbDrive PRODUCT to unity. That form is
-        // NON-MONOTONIC: at fbDrive 4.0 it runs 0.98 -> 0.25, so raising
-        // Freeze LOWERED loop gain (3.92 -> 1.00). A knob that goes down as
-        // it turns up violates the requirement that a control move "in the
-        // direction its name implies". What `fbDrive` multiplies
-        // afterward is Feedback Drive's business, exactly as it is for every
-        // other value in this loop.
-        //
-        // At freeze==0, `fbk + (1.0f - fbk) * 0.0f` is bit-exact `fbk` (the
-        // zero multiply is what makes it exact), so Freeze at 0 hands the
-        // loop exactly the Feedback knob's value.
-        //
-        // dfrzLatched overrides the ceiling outright with an above-unity
-        // value, so the loop amplifies and the latch reaches a state the
-        // encoder cannot -- the override is reachable only through
-        // dfrzLatched, never through dfrz.
-        const float fbEff = FreezeFeedback(fbk, freeze, p.dfrzLatched);
+        // The button is not the knob at its top. The knob stops at
+        // FreezeCeiling, so its repeats still fade and still let new sound in;
+        // the button returns everything, takes in nothing, and loops the line's
+        // own sound alone, so what it caught stays until it is released.
+        const float ceiling = FreezeCeiling(std::min(timeL, timeR));
+        const float knobFeedback = FreezeFeedback(fbk, freeze, ceiling);
+        const float fbEff = knobFeedback + (1.0f - knobFeedback) * latch;
         const float loopFeedback = FeedbackCountingShift(fbEff, shiftPeak);
         const float loopL = FeedbackLoopTerm(loopFeedback, fbDrive, dL, shiftPeak);
         const float loopR = FeedbackLoopTerm(loopFeedback, fbDrive, dR, shiftPeak);
@@ -1054,12 +1059,18 @@ struct StereoDelay
         // At 0 every added term is an exact zero and every factor an exact 1.0f,
         // and each write stays one expression, so the compiler fuses the input's
         // multiply the same way at every setting.
-        const float inputGain = FreezeInputGain(freezeEff);
+        const float inputGain = FreezeInputGain(fbk, freeze, ceiling, knobFeedback) * (1.0f - latch);
         const float stay = 1.0f - pong;
-        WriteSample(inSignal * inputGain + stay * loopL + pong * fbEff * loopR, lineL);
-        WriteSample(inSignal * (inputGain * std::sqrt(1.0f - pong * pong)) + stay * loopR +
-                        pong * std::max(-1.0f, std::min(1.0f, dL / shiftPeak)),
-                    lineR);
+        float backL = stay * loopL + pong * fbEff * loopR;
+        float backR = stay * loopR + pong * std::max(-1.0f, std::min(1.0f, dL / shiftPeak));
+        const float knobHold = FreezeHold(freeze);
+        const float hold = knobHold + (1.0f - knobHold) * latch;
+        if (hold > 0.0f) {
+            backL += hold * (fbEff * (stay * heldL + pong * heldR) - backL);
+            backR += hold * (fbEff * (stay * heldR + pong * heldL) - backR);
+        }
+        WriteSample(inSignal * inputGain + backL, lineL);
+        WriteSample(inSignal * (inputGain * std::sqrt(1.0f - pong * pong)) + backR, lineR);
         AdvanceWrite();
 
         // The loop write above already committed using the

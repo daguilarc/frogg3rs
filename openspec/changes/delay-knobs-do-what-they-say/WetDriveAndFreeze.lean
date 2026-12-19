@@ -7,8 +7,9 @@ def sat (y : Rat) : Rat := if y ≤ 3 then y * (27 + y * y) / (27 + 9 * (y * y))
 /-- JUDGMENT (design D2): the wet output for a drive gain g above 1 and a blend b in [0, 1]. -/
 def driveWet (g b x : Rat) : Rat := (1 - b) * x + b * (sat (g * x) / sat g)
 
-/-- JUDGMENT (design D6): the input's gain, with u the last quarter of Freeze's travel. -/
-def freezeInputGain (u : Rat) : Rat := 1 - u * u * (3 - 2 * u)
+/-- JUDGMENT (design D6): the square of the input's gain past Freeze's hold start, with k the
+    feedback Freeze has reached and k0 the one it had at the start. -/
+def freezeInputPower (k0 k : Rat) : Rat := (1 - k * k) / (1 - k0 * k0)
 
 theorem le_div_iff {a b c : Rat} (hc : 0 < c) : a ≤ b / c ↔ a * c ≤ b := by
   rw [← Rat.not_lt, ← Rat.not_lt, Rat.div_lt_iff hc]
@@ -73,14 +74,21 @@ theorem drive_never_turns_down (g b x : Rat) (hg : 1 < g) (hb0 : 0 ≤ b) (hx0 :
   unfold driveWet
   grind
 
-/-- D6: the input's gain stays within 0 and 1, all of it at the fade's start, none at the top. -/
-theorem freeze_gain_in_range (u : Rat) (h0 : 0 ≤ u) (h1 : u ≤ 1) :
-    0 ≤ freezeInputGain u ∧ freezeInputGain u ≤ 1 ∧ freezeInputGain 0 = 1 ∧ freezeInputGain 1 = 0 := by
-  have a := Rat.mul_nonneg (Rat.mul_nonneg h0 h0) (show 0 ≤ 3 - 2 * u by grind)
-  have d : 0 ≤ 1 - u := by grind
-  have b := Rat.mul_nonneg (Rat.mul_nonneg d d) (show 0 ≤ 1 + 2 * u by grind)
-  unfold freezeInputGain
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> grind
+/-- D6: the input's gain stays within 0 and 1, all of it where the hold starts, none if the
+    feedback reached 1. -/
+theorem freeze_gain_in_range (k0 k : Rat) (h0 : 0 ≤ k0) (h1 : k0 < 1) (hk : k0 ≤ k) (ht : k ≤ 1) :
+    0 ≤ freezeInputPower k0 k ∧ freezeInputPower k0 k ≤ 1 ∧
+    freezeInputPower k0 k0 = 1 ∧ freezeInputPower k0 1 = 0 := by
+  have hk0 : 0 ≤ k := Rat.le_trans h0 hk
+  have a : k0 * k0 ≤ k * k :=
+    Rat.le_trans (Rat.mul_le_mul_of_nonneg_right hk h0) (Rat.mul_le_mul_of_nonneg_left hk hk0)
+  have b : k * k ≤ 1 := by have := Rat.mul_le_mul_of_nonneg_left ht hk0; grind
+  have c : 0 < 1 - k0 * k0 := by
+    have := Rat.mul_le_mul_of_nonneg_left (Rat.le_of_lt h1) h0; grind
+  unfold freezeInputPower
+  refine ⟨(le_div_iff c).2 (by grind), (div_le_iff c).2 (by grind), ?_, ?_⟩
+  · rw [Rat.div_def]; exact Rat.mul_inv_cancel _ (by grind)
+  · rw [Rat.div_def]; grind
 
 #print axioms drive_never_turns_down
 #print axioms freeze_gain_in_range

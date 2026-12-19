@@ -2042,11 +2042,9 @@ private:
     // The Freeze KNOB (Delay bank slot 5, dsp::DelayParams::dfrz) goes
     // through stoppedKnob too -- kStopFreezeKnob (0.0f) while stopped,
     // regardless of the commanded knob -- distinct from the Freeze
-    // BUTTON's latch (dfrzLatched, set just below: that latch stays a no-op
-    // on the audio while stopped, since this override already zeroes dfrz
-    // and every voice is forced into Release, so FreezeFeedback's
-    // above-unity overdrive has nothing
-    // left feeding it). lastDelayFreezeKnobEffective_ records the
+    // BUTTON's latch (dfrzLatched, set just below), which is off whenever
+    // this override is on: TransportTeardownActive is false while the button
+    // holds. lastDelayFreezeKnobEffective_ records the
     // resolved value for TestLastDelayFreezeKnobEffective() -- dfrz has
     // no other test-readable home since `delayParams` is local to this
     // function, freshly constructed every sample (this file's own

@@ -2909,7 +2909,7 @@ TEST_CASE(no_freeze_stop_press_sequence_leaves_the_instrument_sounding_after_sto
 // open unconditionally (FroggersAppCore's `setGate(gateOpen ||
 // FreezeLatched())`). Starting the transport with the latch still engaged
 // would run the sequencer with every voice pinned sustaining and the delay
-// still at its latch overdrive, so Play would not actually return the
+// still holding what it caught, so Play would not actually return the
 // instrument to playing.
 //
 // This was the single behaviour the Freeze-stops-the-transport and
