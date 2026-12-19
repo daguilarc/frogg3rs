@@ -403,3 +403,28 @@ test("mobile carousel has equal visible gaps and working page buttons", async ({
     await expect.poll(() => button.evaluate((el) => Boolean(el.synthNode?.selected))).toBe(true);
   }
 });
+
+// Page tabs: the drawn words themselves, not the buttons' declared sizes. A
+// word wider than its button paints across the border and its neighbour.
+test("every page button's name sits centred inside its border on phones", async ({ page }) => {
+  await page.goto("/");
+  await waitForSurfaceReady(page);
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    const spills = () => page.locator('[data-synth-node-id^="froggers.bank."]').evaluateAll((buttons) =>
+      buttons.filter((button) => button.tagName === "BUTTON").map((button) => {
+        const range = document.createRange();
+        range.selectNodeContents(button);
+        const word = range.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return { name: button.textContent, left: word.left - box.left, right: box.right - word.right };
+      }));
+    await expect.poll(async () => {
+      const root = await page.locator("#synth-root").boundingBox();
+      const buttons = await spills();
+      return buttons.length === 6 && root.width <= width;
+    }).toBe(true);
+    await expect.poll(async () => (await spills()).filter(({ left, right }) => left < 1 || right < 1 || Math.abs(left - right) > 1),
+      { message: `words off-centre or crossing their button's border at ${width}px`, timeout: 5_000 }).toEqual([]);
+  }
+});

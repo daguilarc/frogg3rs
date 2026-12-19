@@ -1788,7 +1788,11 @@ private:
                 const auto bankIx = FroggersBankAtDisplayPosition(position);
                 synth::ui::ControlStyle style{};
                 style.selected = PageSelected(bankIx);
-                style.layout.main = synth::ui::Extent::Weight(1.0f);
+                // On a phone an equal share is narrower than "Envelope", which
+                // then paints over its own border, so each button's share
+                // follows its name there. Wider layouts have room for every name.
+                style.layout.main = synth::ui::Extent::Weight(
+                    IsNarrowViewport() ? synth::ui::metrics::TextWidth(layouts[bankIx].name, synth::ui::TextStyle{}) : 1.0f);
                 style.layout.cross = synth::ui::Extent::Intrinsic();
                 b.Button(FroggersNodeIds::PageButton(bankIx), layouts[bankIx].name,
                          synth::ui::Action::WithValue(FroggersActions::kPageSelect, std::to_string(bankIx)), style);

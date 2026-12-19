@@ -62,6 +62,13 @@ body {
   touch-action: none;
 }
 
+/* Page buttons. On a phone six of them share one row, and the stylesheet's
+   side padding leaves less room than the word needs, which pushes the word
+   right of centre. The button's own width already leaves the word its margin. */
+#synth-root [data-synth-node-id^="froggers.bank."] {
+  padding: 0;
+}
+
 /* Shown only when site-boot.mjs's `fail()` replaces the surface: a blank
    frame tells a visitor nothing, and told the operator nothing either. */
 .boot-error {
