@@ -137,7 +137,7 @@ test.describe("mobile stacking (phone-width layout)", () => {
     // and carry the whole encoder grid off the first screen -- the same
     // cost that got an earlier attempt at this layout turned down. The
     // surface declares a shorter chrome block when narrow
-    // (FroggersCellMap::kLeftBlockCrossWeightNarrow) to hold this.
+    // (FroggersPageLayout::kNarrowChromeHeight) to hold this.
     const viewport = page.viewportSize();
     const row = await page.locator(ENCODER_ROW_SELECTORS[0]).boundingBox();
     expect(row.y).toBeGreaterThan(0);
@@ -177,7 +177,7 @@ test.describe("mobile stacking (phone-width layout)", () => {
 
   test("controls below the fold are reachable by scrolling", async ({ page }) => {
     // The stacked layout is taller than a phone viewport by construction, so
-    // the last encoder row starts below the fold. Bringing it into view is
+    // the last encoder row ends below the fold. Bringing all of it into view is
     // the end-to-end version of the scroll assertion above: it fails both if
     // the page cannot scroll and if the mount clips the row away once it is
     // scrolled to.
@@ -188,9 +188,10 @@ test.describe("mobile stacking (phone-width layout)", () => {
     const viewport = page.viewportSize();
     const target = page.locator(ENCODER_ROW_SELECTORS[3]);
     const before = await target.boundingBox();
-    expect(before.y).toBeGreaterThan(viewport.height); // positive control: it really is below the fold
+    // Positive control: part of it really is below the fold.
+    expect(before.y + before.height).toBeGreaterThan(viewport.height);
     await target.scrollIntoViewIfNeeded();
-    await expect(target).toBeInViewport({ timeout: 5_000 });
+    await expect(target).toBeInViewport({ ratio: 0.99, timeout: 5_000 });
   });
 
   test("the runtime page buttons sit beside the sliders, under Randomize/Reset", async ({ page }) => {
@@ -439,5 +440,5 @@ test("dragging the scene slider to its end reaches scene 2", async ({ page }) =>
   await page.mouse.down();
   await page.mouse.move(box.x + box.width + 20, box.y + box.height / 2, { steps: 8 });
   await page.mouse.up();
-  await expect(slider.locator("output")).toHaveText("2.000");
+  await expect(slider.locator("output")).toHaveText("2.000 Scene blend");
 });

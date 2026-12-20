@@ -549,12 +549,11 @@ TEST_CASE(the_three_labelled_sliders_stack_at_the_same_width) {
         // x means they genuinely occupy the same horizontal span -- not two
         // equal-width sliders sitting in different places.
         REQUIRE_TRUE(std::fabs(sceneBlend.x - bpm.x) < 0.5f);
-        // Swing sits directly under BPM's label, in the same span.
+        // Swing sits under BPM, in the same span.
         const synth::ui::Bounds swing = AbsoluteBounds(tree, synth_froggers::FroggersNodeIds::kSwing);
-        const synth::ui::Bounds bpmLabel = AbsoluteBounds(tree, synth_froggers::FroggersNodeIds::kBpmLabel);
         REQUIRE_TRUE(std::fabs(swing.width - bpm.width) < 0.5f);
         REQUIRE_TRUE(std::fabs(swing.x - bpm.x) < 0.5f);
-        REQUIRE_TRUE(swing.y >= bpmLabel.y + bpmLabel.height);
+        REQUIRE_TRUE(swing.y >= bpm.y + bpm.height);
     }
 }
 
@@ -2085,60 +2084,6 @@ TEST_CASE(scene_buttons_push_scene_blend_to_the_correct_extremes) {
     REQUIRE_TRUE(std::fabs(rig.UIState().sceneBlend.load() - 0.0f) < 0.001f);
 }
 
-// The Scene blend label sits BELOW its slider. This supersedes an earlier
-// caption for scene-blend: a `ControlStyle::caption` can only lead, so
-// scene-blend uses a hand-rolled label, placed under the slider.
-//
-// `NodeKind::Slider` routes `node.label` to `juce::Slider::setName()` only
-// (`CreateControlForNode`,
-// External/Sheaf/projects/synth/juce/PortableJuceBackend.hpp) -- no `juce::Label` is attached, so
-// nothing ever draws it; some adjacent Label node is required regardless of
-// which mechanism produces it. That mechanism was once
-// `ControlStyle::caption` (a sibling Label BEFORE the control); scene-blend
-// now uses a hand-rolled Label node
-// (`FroggersNodeIds::kSceneBlendLabel`) placed AFTER the slider, because a
-// caption can only lead and the operator wants it below/trailing here.
-//
-// NOTE: an earlier test enumeration classified this test as
-// UNAFFECTED, which does not hold once the CELL MAP amendment is applied --
-// see FroggersUiSurface.hpp's `AppendSceneBlendGroup()` comment for the same
-// note. The amendment is the more specific, more recently affirmed
-// instruction and governs; this rewrite corrects a place the traced table
-// was wrong.
-//
-// This test asserts the Label NODE exists, carries the expected text, and
-// sits immediately AFTER the Slider in `tree.nodes` order. It does NOT and
-// CANNOT prove the text is actually painted on screen -- that requires a
-// human looking at the running app; a previous fix was closed on exactly
-// that false equivalence (asserting the label field was set) and this
-// comment exists so it isn't repeated.
-TEST_CASE(scene_blend_slider_has_an_adjacent_label_node_carrying_its_text) {
-    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
-        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("scene_blend_label"));
-    rig.RunBlocks(4);
-
-    synth::ui::Surface& surface = rig.Application().PortableSurface();
-    const synth::ui::NodeTree tree = surface.BuildTree();
-
-    const synth::ui::Node* labelNode = FindNodeById(tree, synth_froggers::FroggersNodeIds::kSceneBlendLabel);
-    REQUIRE_TRUE(labelNode != nullptr);
-    REQUIRE_TRUE(labelNode->kind == synth::ui::NodeKind::Label);
-    REQUIRE_TRUE(labelNode->text == "Scene blend");
-
-    const std::optional<std::size_t> labelIx =
-        FindNodeIndexById(tree, synth_froggers::FroggersNodeIds::kSceneBlendLabel);
-    const std::optional<std::size_t> sliderIx =
-        FindNodeIndexById(tree, synth_froggers::FroggersNodeIds::kSceneBlend);
-    REQUIRE_TRUE(labelIx.has_value());
-    REQUIRE_TRUE(sliderIx.has_value());
-    // The label FOLLOWS its slider in node order, which in the Column both
-    // rows now use (AppendLabelledSlider()) renders it BELOW the
-    // slider -- the opposite order from the retired caption, which
-    // always led. Row 6 asserts the identical relationship; the two rows are
-    // deliberately the same shape now.
-    REQUIRE_TRUE(*labelIx == *sliderIx + 1);
-}
-
 // Operator follow-up (2026-08-17): the scene-blend slider must PRESENT
 // 1.0-2.0 to match the "Scene 1"/"Scene 2" buttons (unchanged),
 // while Sheaf's own `SceneState.blend` stays 0..1 -- see
@@ -2269,6 +2214,28 @@ TEST_CASE(bpm_slider_is_read_only_and_shows_recovered_tempo_while_externally_clo
     REQUIRE_TRUE(foundStatusText);
 }
 
+// Each slider's number and its name are one text, "120 BPM", drawn by the
+// slider, so no name sits apart from its number and none is drawn twice.
+TEST_CASE(the_left_sliders_name_themselves_beside_their_numbers) {
+    using namespace synth_froggers;
+    synth_rig::SynthRig<FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("slider_names"));
+    rig.RunBlocks(4);
+    const synth::ui::NodeTree tree = rig.Application().PortableSurface().BuildTree();
+    for (const auto& [id, suffix] : {std::pair{FroggersNodeIds::kSceneBlend, " Scene blend"},
+                                     std::pair{FroggersNodeIds::kBpm, " BPM"},
+                                     std::pair{FroggersNodeIds::kSwing, "% SWING"}}) {
+        const synth::ui::Node* slider = FindNodeById(tree, id);
+        REQUIRE_TRUE(slider != nullptr && slider->kind == synth::ui::NodeKind::Slider);
+        REQUIRE_TRUE(slider->text == suffix);
+    }
+    for (const synth::ui::Node& node : tree.nodes) {
+        if (node.kind == synth::ui::NodeKind::Label) {
+            REQUIRE_TRUE(node.text != "Scene blend" && node.text != "BPM" && node.text != "SWING %");
+        }
+    }
+}
+
 TEST_CASE(swing_slider_starts_at_zero_and_moves_whatever_sets_the_tempo) {
     using namespace synth_froggers;
     synth_rig::SynthRig<FroggersApp> rig(
@@ -2278,11 +2245,9 @@ TEST_CASE(swing_slider_starts_at_zero_and_moves_whatever_sets_the_tempo) {
     const auto requireShown = [&surface](float percent) {
         const synth::ui::NodeTree tree = surface.BuildTree();
         const synth::ui::Node* slider = FindNodeById(tree, FroggersNodeIds::kSwing);
-        const synth::ui::Node* label = FindNodeById(tree, FroggersNodeIds::kSwingLabel);
         REQUIRE_TRUE(slider != nullptr && slider->kind == synth::ui::NodeKind::Slider);
         REQUIRE_TRUE(slider->value == percent);
         REQUIRE_TRUE(slider->minValue == 0.0f && slider->maxValue == 50.0f && slider->step == 1.0f);
-        REQUIRE_TRUE(label != nullptr && label->text == "SWING %");
     };
     requireShown(0.0f);
 
@@ -2399,82 +2364,6 @@ TEST_CASE(bpm_label_is_constant_across_transport_state) {
         REQUIRE_TRUE(bpmNode != nullptr);
         REQUIRE_TRUE(bpmNode->label == "BPM");
     }
-}
-
-// Label-visibility fix (2026-07-28), BPM half -- see
-// `scene_blend_slider_has_an_adjacent_label_node_carrying_its_text`'s
-// comment for the full trace of why the Slider's own label never draws and
-// what an adjacent Label node does/doesn't prove. This asserts the caption
-// Label node exists and reads the constant "BPM" text in both transport
-// states (the "(no effect while stopped)"
-// annotation this test used to track is gone, see
-// `bpm_label_is_constant_across_transport_state`'s comment for why).
-//
-// NEITHER this pair NOR its scene-blend neighbour is a `ControlStyle::
-// caption`, and for the same single reason: `Builder::FinishControl`
-// (External/Sheaf/projects/synth/include/synth/PortableUIBuilders.hpp) always emits a caption BEFORE its control
-// with no option to place it after, and since that change BOTH
-// labels sit BELOW their slider. Filed upstream (caption
-// placement); when it lands, both collapse into captions together.
-//
-// THE HISTORY HERE IS THE POINT, because this comment has twice asserted the
-// opposite. An earlier change converted scene-blend to a caption and left
-// this one hand-rolled, citing the standing trailing-label instruction as a
-// second live cause; an implementer following that change literally flipped
-// this label's order and flagged it rather than absorbing it, and the flip
-// was reverted. Then the cell-map rewrite moved scene-blend's label BELOW its slider,
-// and a later change moved this one below to match, retiring it outright.
-//
-// That instruction's stated reason was that a LEADING label sat between the two sliders
-// and read as labelling the wrong control; trailing was merely the only
-// alternative available while both labels shared a horizontal band. A label
-// directly beneath its own control cannot be misread that way, so both-below
-// serves that concern better than trailing did. The asymmetry it protected
-// was a means, not the goal -- and an earlier draft of that change missed exactly
-// that, keeping trailing and inventing a placement parameter to honour its
-// literal words. An instruction's rationale is part of the instruction: when
-// the rationale dies, the instruction is up for re-derivation rather than
-// mechanical preservation.
-TEST_CASE(bpm_slider_has_an_adjacent_label_node_with_the_constant_bpm_text) {
-    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
-        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("bpm_adjacent_label"));
-    rig.RunBlocks(4);
-
-    synth::ui::Surface& surface = rig.Application().PortableSurface();
-
-    auto checkAdjacentLabel = [&](const std::string& expectedText) {
-        const synth::ui::NodeTree tree = surface.BuildTree();
-        const synth::ui::Node* labelNode =
-            FindNodeById(tree, synth_froggers::FroggersNodeIds::kBpmLabel);
-        REQUIRE_TRUE(labelNode != nullptr);
-        REQUIRE_TRUE(labelNode->kind == synth::ui::NodeKind::Label);
-        REQUIRE_TRUE(labelNode->text == expectedText);
-
-        const std::optional<std::size_t> labelIx =
-            FindNodeIndexById(tree, synth_froggers::FroggersNodeIds::kBpmLabel);
-        const std::optional<std::size_t> sliderIx =
-            FindNodeIndexById(tree, synth_froggers::FroggersNodeIds::kBpm);
-        REQUIRE_TRUE(labelIx.has_value());
-        REQUIRE_TRUE(sliderIx.has_value());
-        // The label FOLLOWS its slider in node order, which inside the Column
-        // AppendLabelledSlider() emits renders it BELOW the slider -- the
-        // same relationship the scene-blend row asserts. Keep this pinned to
-        // the ORDER, not merely to the label's existence: an ordering
-        // assertion is what caught an earlier change silently moving this label once
-        // already, and order is what distinguishes "labels its own control"
-        // from "labels its neighbour's."
-        REQUIRE_TRUE(*labelIx == *sliderIx + 1);
-    };
-
-    // Stopped by default -- the Label must already read the plain constant.
-    REQUIRE_TRUE(!synth_froggers::FroggersTransportIsRunning(&rig.Engine().Context()));
-    checkAdjacentLabel("BPM");
-
-    // Running -- unchanged.
-    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
-    rig.RunBlocks(8);
-    REQUIRE_TRUE(synth_froggers::FroggersTransportIsRunning(&rig.Engine().Context()));
-    checkAdjacentLabel("BPM");
 }
 
 // --- Exactly two randomize controls; neither retired control ------
@@ -2715,14 +2604,18 @@ TEST_CASE(narrow_layout_stacks_chrome_above_the_grid) {
         REQUIRE_TRUE(std::fabs(chrome.width - expectedBlockWidth) < 0.01f);
         REQUIRE_TRUE(std::fabs(grid.width - expectedBlockWidth) < 0.01f);
 
-        // Every labelled slider keeps its own height and stays inside the
-        // chrome block.
+        // The sliders sit close together, close under the scene buttons and
+        // close above the page buttons, at their full height.
+        synth::ui::Bounds above = AbsoluteBounds(tree, synth_froggers::FroggersNodeIds::SceneButton(0));
         for (const char* id : {synth_froggers::FroggersNodeIds::kSceneBlend, synth_froggers::FroggersNodeIds::kBpm,
-                               synth_froggers::FroggersNodeIds::kSwing, synth_froggers::FroggersNodeIds::kSwingLabel}) {
+                               synth_froggers::FroggersNodeIds::kSwing}) {
             const synth::ui::Bounds box = AbsoluteBounds(tree, id);
-            REQUIRE_TRUE(box.height >= 22.0f);
+            REQUIRE_TRUE(box.height >= 28.0f);
             REQUIRE_TRUE(FullyInside(box, chrome));
+            REQUIRE_TRUE(std::fabs(box.y - (above.y + above.height) - 6.0f) < 0.01f);
+            above = box;
         }
+        REQUIRE_TRUE(std::fabs(grid.y - (above.y + above.height) - 6.0f) < 0.01f);
 
         // One node per Randomize/Reset button.
         for (const synth_froggers::FroggersCellMap::ButtonCell& button :

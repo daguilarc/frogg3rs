@@ -31,4 +31,4 @@ Pairs are counted from where the transport started. In a DAW started partway thr
 
 ## Controls
 
-The slider uses the BPM slider's shared labelled form and width. A slider with its label needs 64 px, and six equal rows would leave 54 px in a 640x480 window, so the room comes from the scope and from empty space around the scene buttons. Its range is stated once and read by the slider, the label and the controller catalog. A shifted detent moves it 1%, stopping at each end.
+The slider uses the BPM slider's shared labelled form and width. The transport row needs 64 px when Record's notice shows, and six equal rows would leave 54 px in a 640x480 window, so the room comes from the scope and from empty space around the scene buttons. On a phone each row is exactly as tall as what it holds and the scope takes the rest; the block is as tall as the buttons beside it need. Its range is stated once and read by the slider, the label and the controller catalog. A shifted detent moves it 1%, stopping at each end.

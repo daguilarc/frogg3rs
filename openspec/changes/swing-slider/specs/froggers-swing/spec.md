@@ -19,14 +19,31 @@ Swing SHALL delay the second quarter note of each pair, counted from the transpo
 - Check: `app/FroggersMarblesClockTests.cpp: moving_swing_while_playing_loses_and_doubles_no_beat` on the position the envelopes read; proved for every position in `openspec/changes/swing-slider/SwingLaw.lean`
 
 ### Requirement: A Swing slider sits under the BPM slider
-The surface SHALL show a Swing slider directly under the BPM slider, the same width, from 0% to 50% in steps of 1%, fully left at launch, with its number in the slider's readout and `SWING %` as its label, the way the BPM slider shows its own. It SHALL stay editable while the tempo is external. It SHALL be mappable to a controller. It SHALL NOT be stored in patches, randomized or changed by Reset. In the plugin it SHALL be a host parameter with a stable id.
+The surface SHALL show a Swing slider directly under the BPM slider, the same width, from 0% to 50% in steps of 1%, fully left at launch, reading as one text such as `33% SWING`. It SHALL stay editable while the tempo is external. It SHALL be mappable to a controller. It SHALL NOT be stored in patches, randomized or changed by Reset. In the plugin it SHALL be a host parameter with a stable id.
 
 #### Scenario: The readout follows Swing
 - **WHEN** Swing is set to 33%
-- **THEN** the slider reads 33 and its label reads `SWING %`
+- **THEN** the slider reads `33% SWING`
 - Check: `app/FroggersSurfaceTests.cpp: swing_slider_starts_at_zero_and_moves_whatever_sets_the_tempo`
 
 #### Scenario: External tempo leaves Swing editable
 - **WHEN** the app follows an external MIDI clock
 - **THEN** the BPM control is read-only and the Swing slider still moves
 - Check: `app/FroggersSurfaceTests.cpp: swing_slider_starts_at_zero_and_moves_whatever_sets_the_tempo`, `bpm_slider_is_read_only_and_shows_recovered_tempo_while_externally_clocked`
+
+### Requirement: The left sliders name themselves beside their numbers
+The Scene blend, BPM and Swing sliders SHALL each show their number and their name as one text directly under the track, on every host, with no separate label.
+
+#### Scenario: One text per slider
+- **WHEN** the surface is built with the app's own tempo at 120 BPM
+- **THEN** the sliders read `1.000 Scene blend`, `120 BPM` and `0% SWING`
+- **THEN** no separate label repeats those names
+- Check: `app/FroggersSurfaceTests.cpp: the_left_sliders_name_themselves_beside_their_numbers`
+
+### Requirement: The phone layout packs the sliders tightly
+WHILE the narrow layout is active, the three sliders SHALL sit 6 px from each other, from the scene buttons above and from the page buttons below, before the host scales the surface. The rows SHALL be as tall as what they hold, and the scope SHALL take the rest of the block. Record's notice appearing SHALL move nothing.
+
+#### Scenario: Spacing at phone widths
+- **WHEN** the surface is built at reported widths of 320, 390, 412 and 720
+- **THEN** each of those gaps is 6 px and every slider keeps its full height
+- Check: `app/FroggersSurfaceTests.cpp: narrow_layout_stacks_chrome_above_the_grid`

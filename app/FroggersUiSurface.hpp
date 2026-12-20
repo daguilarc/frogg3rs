@@ -142,7 +142,7 @@ inline constexpr const char* kTransportNotice = "froggers.transport.notice";
 // otherwise renders. Naming convention: sibling label id under the SAME
 // dotted namespace as the control it labels
 // (froggers.transport.freeze -> froggers.transport.freeze.label), mirroring
-// kBpmLabel's own "<control>.label" suffix off kBpm above.
+// the "<control>.label" form.
 inline constexpr const char* kFreezeLabel = "froggers.transport.freeze.label";
 // The plugin's own input-channel selection control -- a single Button, its
 // own label TEXT the currently selected option (e.g. "IN: NONE"), that
@@ -189,31 +189,15 @@ inline constexpr const char* kPageNextArrow = "froggers.bank.next";
 inline constexpr const char* kModulationHeaderTitle = "froggers.layout.right.header.title";
 
 inline constexpr const char* kSceneBlend = "froggers.scene.blend";
-// Row 5 of the left block: the Scene-blend slider with its label BELOW it,
-// a hand-rolled Label rather than a `ControlStyle::caption` -- see
-// AppendSceneBlendGroup()'s own comment for why.
+// Rows 5 to 7 of the left block: the Scene blend, BPM and Swing sliders. Each
+// names itself in its own readout, beside the number.
 inline constexpr const char* kSceneBlendGroup = "froggers.scene.blend.group";
-inline constexpr const char* kSceneBlendLabel = "froggers.scene.blend.label";
 
 inline constexpr const char* kBpm = "froggers.bpm";
-// Row 6 of the left block: the BPM slider with its label BELOW it, the same
-// shape as row 5 -- see AppendLabelledSlider()'s own comment for why both
-// labels sit below rather than trailing their sliders.
 inline constexpr const char* kBpmGroup = "froggers.bpm.group";
-// A hand-rolled Label node rather than `ControlStyle::caption`, exactly like
-// scene-blend's (kSceneBlendLabel above). Both sit BELOW their slider.
-// `Builder::FinishControl` (External/Sheaf/projects/synth/include/synth/PortableUIBuilders.hpp) always wraps a
-// caption and its control together in one implicit `Row`;
-// `CaptionPlacement::After` only reorders the caption after the control
-// inside that row -- it never stacks them, so a label sitting below its
-// slider cannot be a caption. Both stay hand-rolled TOGETHER.
-inline constexpr const char* kBpmLabel = "froggers.bpm.label";
 
-// Row 7 of the left block: the Swing slider with its label below it, the same
-// shape as rows 5 and 6.
 inline constexpr const char* kSwing = "froggers.swing";
 inline constexpr const char* kSwingGroup = "froggers.swing.group";
-inline constexpr const char* kSwingLabel = "froggers.swing.label";
 
 inline constexpr const char* kVcoScope = "froggers.scope.vco";
 
@@ -346,7 +330,7 @@ struct FroggersPageLayout {
     // block, while a Row sizes its MAIN axis (horizontal) so an undeclared
     // width splits with the label instead -- two different default widths
     // for the same-looking control. Declaring one width here, read once in
-    // AppendLabelledSlider(), makes width a property of the control rather
+    // AppendNamedSlider(), makes width a property of the control rather
     // than a side effect of which container emits it.
     //
     // Deliberately a FRACTION, not a pixel count. `Extent::Fraction(f)`
@@ -357,7 +341,7 @@ struct FroggersPageLayout {
     // would have to be re-tuned for each.
     //
     // Sliders are equal to each other BY CONSTRUCTION because this is the
-    // single definition site, read once in AppendLabelledSlider(). Do not add
+    // single definition site, read once in AppendNamedSlider(). Do not add
     // a second per-control width: two values kept in agreement by hand is the
     // same defect `uiHeight`'s hand-sync with `kDefaultHeight` (above)
     // already carries.
@@ -396,14 +380,15 @@ struct FroggersPageLayout {
     // is this app's one derivation of "keeping today's narrow aspect
     // ratio" (ComputeNarrowBlockHeights() below).
     static constexpr float kNarrowGridAspectRatio = kNarrowOldHalfBlockWidth / kNarrowOldContentHeight;
-    // The chrome block's height in the stack, as this fraction of the grid
-    // block's. The side-by-side split already shrinks the chrome block's
-    // CROSS extent to this same fraction of the row's full height while
-    // widening it, so its rows keep the density they are drawn for instead
-    // of spreading over the extra room a plain equal split would give
-    // them; stacking preserves that same relationship instead of
-    // reinventing it.
-    static constexpr float kNarrowChromeHeightFraction = 2.0f / 3.0f;
+    // The chrome block's height in the stack: what its right-hand column needs,
+    // the four Randomize/Reset buttons and their gaps over the runtime
+    // sidebar's 200 px. The left-hand rows have fixed heights
+    // (FroggersUiSurface::LeftRowHeight()) and the scope takes the rest.
+    static constexpr float kNarrowChromeHeight = 4.0f * 28.0f + 4.0f * kGap + 200.0f;
+    // The narrow stack's spacing: between the chrome block's rows and between
+    // the two blocks, and between the transport plates and Record's notice.
+    static constexpr float kNarrowRowGap = 6.0f;
+    static constexpr float kNarrowNoticeGap = 2.0f;
 
     // The chrome and grid blocks' own heights in the narrow, stacked
     // layout, derived from the reported (clamped) root width -- the ONE
@@ -416,10 +401,10 @@ struct FroggersPageLayout {
         float grid;
     };
     static constexpr float kModulationHeaderRowHeight = 26.0f;
-    static float PageButtonHeight() {
-        synth::ui::Node button;
-        button.kind = synth::ui::NodeKind::Button;
-        return synth::ui::metrics::IntrinsicFor(button).height;
+    static float IntrinsicHeight(synth::ui::NodeKind kind) {
+        synth::ui::Node node;
+        node.kind = kind;
+        return synth::ui::metrics::IntrinsicFor(node).height;
     }
     static NarrowBlockHeights ComputeNarrowBlockHeights(float rootWidth, bool mobileWeb = false);
 
@@ -442,7 +427,7 @@ struct FroggersPageLayout {
         }
         const float rootWidth = std::max(reportedWidth, kNarrowMinWidth);
         const NarrowBlockHeights heights = ComputeNarrowBlockHeights(rootWidth, mobileWeb);
-        const float rootHeight = 2.0f * kMargin + heights.chrome + kGap + heights.grid;
+        const float rootHeight = 2.0f * kMargin + heights.chrome + kNarrowRowGap + heights.grid;
         return {0.0f, 0.0f, rootWidth, rootHeight};
     }
 };
@@ -508,9 +493,9 @@ inline FroggersPageLayout::NarrowBlockHeights FroggersPageLayout::ComputeNarrowB
         const float tabs = available * FroggersEncoderGridLayout::kUnchangedRowHeight /
             (FroggersEncoderGridLayout::kUnchangedRowHeight +
              FroggersEncoderGridLayout::kRows * FroggersEncoderGridLayout::kGrownRowHeight);
-        grid -= tabs - PageButtonHeight();
+        grid -= tabs - IntrinsicHeight(synth::ui::NodeKind::Button);
     }
-    return {originalGrid * kNarrowChromeHeightFraction, grid};
+    return {kNarrowChromeHeight, grid};
 }
 
 static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
@@ -542,11 +527,11 @@ static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
 //   1 | Scope (weight 1.4)
 //   2 | Play | Stop
 //   3 | Scene 1 | Scene 2 (weight 0.5)
-//   4 | Scene blend (label below)
-//   5 | BPM (label below)
-//   6 | Swing (label below)
-//   Rows 4 to 6 are the same shape on purpose: every label
-//   below, every slider one declared width -- see AppendLabelledSlider() for
+//   4 | Scene blend
+//   5 | BPM
+//   6 | Swing
+//   Rows 4 to 6 are the same shape on purpose: every slider names itself
+//   in its readout, at one declared width -- see AppendNamedSlider() for
 //   why.
 //
 //   RIGHT (E1-E4, 7 rows -- the header row added row 2, all others renumbered
@@ -595,9 +580,10 @@ struct FroggersCellMap {
         const char* action;
     };
 
-    // A labelled slider needs 64 px, so at the 640x480 probe size, where the
-    // rows share 378 px, the weights can sum to at most 5.9. The Scenes row
-    // takes half a unit because its buttons are 28 px tall at any size.
+    // The Transport row needs 64 px when Record's notice shows, so at the
+    // 640x480 probe size, where the rows share 378 px, the weights can sum to
+    // at most 5.9 times its own. The Scenes row takes half a unit because its
+    // buttons are 28 px tall at any size.
     static constexpr std::array<LeftRow, 6> kLeftRows = {{
         {LeftKind::Scope, 1.4f},
         {LeftKind::Transport, 1.0f},
@@ -1122,12 +1108,12 @@ public:
         // AppendRightBlock() below read `narrow` to declare their own
         // height along whichever axis is now the container's main one.
         // Outer padding/gap are this file's own design tokens
-        // (FroggersPageLayout::kMargin/kGap), not upstream defaults.
+        // (FroggersPageLayout), not upstream defaults.
         synth::ui::LayoutOptions outerLayout;
         outerLayout.main = synth::ui::Extent::Weight(1.0f);
         outerLayout.cross = synth::ui::Extent::Weight(1.0f);
         outerLayout.padding = FroggersPageLayout::kMargin;
-        outerLayout.gap = FroggersPageLayout::kGap;
+        outerLayout.gap = narrow ? FroggersPageLayout::kNarrowRowGap : FroggersPageLayout::kGap;
         const synth::ui::Builder::Children appendBlocks = [this, narrow, heights](synth::ui::Builder& b) {
             AppendLeftBlock(b, narrow, heights.chrome);
             AppendRightBlock(b, narrow, heights.grid);
@@ -1211,8 +1197,8 @@ private:
         blockLayout.padding = 0.0f;
         blockLayout.gap = FroggersPageLayout::kGap;
         if (!narrow) {
-            builder.Column(FroggersNodeIds::kLeftBlock, blockLayout, [this](synth::ui::Builder& b) {
-                AppendLeftRows(b);
+            builder.Column(FroggersNodeIds::kLeftBlock, blockLayout, [this, narrow](synth::ui::Builder& b) {
+                AppendLeftRows(b, narrow);
             });
             return;
         }
@@ -1226,9 +1212,9 @@ private:
             stackLayout.main = synth::ui::Extent::Weight(1.0f);
             stackLayout.cross = synth::ui::Extent::Weight(1.0f);
             stackLayout.padding = 0.0f;
-            stackLayout.gap = FroggersPageLayout::kGap;
+            stackLayout.gap = FroggersPageLayout::kNarrowRowGap;
             b.Column(FroggersNodeIds::kLeftStack, stackLayout, [this](synth::ui::Builder& c) {
-                AppendLeftRows(c);
+                AppendLeftRows(c, /*narrow=*/true);
             });
             AppendNarrowButtonColumn(b);
         });
@@ -1237,10 +1223,35 @@ private:
     // The kLeftRows stack, emitted into whichever Column carries it: the
     // chrome block itself when wide, the block's left-hand inner column
     // when narrow.
-    void AppendLeftRows(synth::ui::Builder& builder) const {
+    void AppendLeftRows(synth::ui::Builder& builder, bool narrow) const {
         for (const FroggersCellMap::LeftRow& row : FroggersCellMap::kLeftRows) {
-            AppendLeftRow(builder, row);
+            AppendLeftRow(builder, row.kind, LeftRowHeight(row, narrow));
         }
+    }
+
+    // Wide, the rows share the column by weight. Narrow, each row is exactly
+    // as tall as what it holds and the scope takes the rest, so no row has
+    // empty space under it. The transport row always has room for Record's
+    // notice, so the notice appearing moves nothing.
+    static synth::ui::Extent LeftRowHeight(const FroggersCellMap::LeftRow& row, bool narrow) {
+        using Layout = FroggersPageLayout;
+        if (!narrow) {
+            return synth::ui::Extent::Weight(row.rowWeight);
+        }
+        switch (row.kind) {
+            case FroggersCellMap::LeftKind::Scope:
+                break;
+            case FroggersCellMap::LeftKind::Transport:
+                return synth::ui::Extent::Px(kTransportPlateSize + Layout::kNarrowNoticeGap +
+                                             Layout::IntrinsicHeight(synth::ui::NodeKind::Label));
+            case FroggersCellMap::LeftKind::Scenes:
+                return synth::ui::Extent::Px(Layout::IntrinsicHeight(synth::ui::NodeKind::Button));
+            case FroggersCellMap::LeftKind::SceneBlend:
+            case FroggersCellMap::LeftKind::Bpm:
+            case FroggersCellMap::LeftKind::Swing:
+                return synth::ui::Extent::Px(Layout::IntrinsicHeight(synth::ui::NodeKind::Slider));
+        }
+        return synth::ui::Extent::Weight(1.0f);
     }
 
     // The narrow chrome block's second column: the same four buttons the
@@ -1322,25 +1333,25 @@ private:
         });
     }
 
-    void AppendLeftRow(synth::ui::Builder& builder, const FroggersCellMap::LeftRow& row) const {
-        switch (row.kind) {
+    void AppendLeftRow(synth::ui::Builder& builder, FroggersCellMap::LeftKind kind, synth::ui::Extent height) const {
+        switch (kind) {
             case FroggersCellMap::LeftKind::Scope:
-                AppendScopeCell(builder, row.rowWeight);
+                AppendScopeCell(builder, height);
                 return;
             case FroggersCellMap::LeftKind::Transport:
-                AppendTransportRow(builder, row.rowWeight);
+                AppendTransportRow(builder, height);
                 return;
             case FroggersCellMap::LeftKind::Scenes:
-                AppendScenesRow(builder, row.rowWeight);
+                AppendScenesRow(builder, height);
                 return;
             case FroggersCellMap::LeftKind::SceneBlend:
-                AppendSceneBlendGroup(builder, row.rowWeight);
+                AppendSceneBlendGroup(builder, height);
                 return;
             case FroggersCellMap::LeftKind::Bpm:
-                AppendBpmGroup(builder, row.rowWeight);
+                AppendBpmGroup(builder, height);
                 return;
             case FroggersCellMap::LeftKind::Swing:
-                AppendSwingGroup(builder, row.rowWeight);
+                AppendSwingGroup(builder, height);
                 return;
         }
     }
@@ -1377,9 +1388,9 @@ private:
     // or cell. This node (kVcoScope) and the Target/Back encoder cell both
     // keep no copy of this text: the drill level renders in exactly one
     // place.
-    void AppendScopeCell(synth::ui::Builder& builder, float rowWeight) const {
+    void AppendScopeCell(synth::ui::Builder& builder, synth::ui::Extent height) const {
         synth::ui::LayoutOptions layout;
-        layout.main = synth::ui::Extent::Weight(rowWeight);
+        layout.main = height;
         layout.cross = synth::ui::Extent::Weight(1.0f);
         // The cell is always emitted (matching Braid4UI.hpp's own scope-cell
         // idiom, `EmitScopeCell`): only the DATA depends on `app_`, not
@@ -1420,19 +1431,19 @@ private:
         return label;
     }
 
-    void AppendTransportRow(synth::ui::Builder& builder, float rowWeight) const {
+    void AppendTransportRow(synth::ui::Builder& builder, synth::ui::Extent height) const {
         // The transport cell is a Column: the plates Row on top, sized to
         // its own fixed plate height (Px(kTransportPlateSize)) rather than
         // filling the cell, with Record's refusal notice appended below it
         // as a second child only when non-empty -- see
         // FroggersNodeIds::kTransportStack's own comment. The cell's own
-        // layout (main = Weight(rowWeight)) sits on this outer stack, not on
+        // layout (main = height) sits on this outer stack, not on
         // the plates Row.
         synth::ui::LayoutOptions stackLayout;
-        stackLayout.main = synth::ui::Extent::Weight(rowWeight);
+        stackLayout.main = height;
         stackLayout.cross = synth::ui::Extent::Weight(1.0f);
         stackLayout.padding = 0.0f;
-        stackLayout.gap = FroggersPageLayout::kGap;
+        stackLayout.gap = IsNarrowViewport() ? FroggersPageLayout::kNarrowNoticeGap : FroggersPageLayout::kGap;
 
         // The plates Row's own layout inside the stack -- sized to the
         // fixed plate height rather than the cell's full weighted share,
@@ -1533,12 +1544,7 @@ private:
 
             if (pluginHostMode) {
                 // The "FREEZE" text label, beside the Freeze plate, in the
-                // row space Play/Stop/Record no longer occupy -- same
-                // hand-rolled Label idiom kBpmLabel/
-                // kSceneBlendLabel use (AppendBpmControl() above,
-                // `builder.Label(id, text, ControlStyle{})`), just placed
-                // beside its control (a Row's in-flow next child) instead
-                // of below it (those two sit in a Column).
+                // row space Play/Stop/Record no longer occupy.
                 b.Label(FroggersNodeIds::kFreezeLabel, "FREEZE", synth::ui::ControlStyle{});
 
                 // The input-channel selection control: a plain Button (not
@@ -1590,9 +1596,9 @@ private:
     // "Scene 1"/"Scene 2" are a TOGGLE between the scene-blend extremes, not
     // a re-assignment of which stored scene occupies the less-weighted
     // endpoint -- see HandleAction() below for the full trace.
-    void AppendScenesRow(synth::ui::Builder& builder, float rowWeight) const {
+    void AppendScenesRow(synth::ui::Builder& builder, synth::ui::Extent height) const {
         synth::ui::LayoutOptions rowLayout;
-        rowLayout.main = synth::ui::Extent::Weight(rowWeight);
+        rowLayout.main = height;
         rowLayout.cross = synth::ui::Extent::Weight(1.0f);
         rowLayout.padding = 0.0f;
         rowLayout.gap = FroggersPageLayout::kGap;
@@ -1608,40 +1614,24 @@ private:
         });
     }
 
-    // Row 5: the Scene-blend slider with its label BELOW it -- a hand-rolled
-    // Label rather than a `ControlStyle::caption`, since caption can only
-    // lead. Row 6 (BPM) has the identical shape: its label sits below too.
-    // ROWS 5, 6 AND 7 (SWING) SHARE THIS ONE EMITTER.
-    //
-    // One container kind (`Column`), one declared slider width, called three
-    // times.
-    // There is deliberately **no placement parameter and no branch on
-    // container kind**: both labels sit BELOW their slider. Two separate
-    // emitters would let the sliders drift into different containers (a
-    // Column vs. a Row) with different default widths, so "how wide is this
-    // slider" would be answered by which container it happened to live in
-    // rather than by a declared property.
-    //
-    // The labels are visually symmetric (all below) on purpose -- do
-    // not make BPM's label trail its slider while scene-blend's stays below;
-    // a trailing label reads as belonging to whichever control sits next to
-    // it, which is why each is placed directly beneath its own slider
-    // instead.
+    // Rows 5 to 7 (Scene blend, BPM, Swing) share this one emitter: one
+    // container kind (`Column`) and one declared slider width, so the three
+    // sliders cannot drift apart. Each slider's readout carries its name after
+    // the number ("120 BPM"), so no separate label node exists.
     //
     // `emitControl` receives the shared slider style, so the width is read
     // from its single definition site exactly once, here, while each caller
     // keeps its own control logic -- BPM has a read-only StatusText state
     // this row must not flatten away.
-    void AppendLabelledSlider(
+    void AppendNamedSlider(
         synth::ui::Builder& builder,
-        float rowWeight,
+        synth::ui::Extent height,
         const char* groupId,
         const std::function<void(synth::ui::Builder&, const synth::ui::ControlStyle&)>& emitControl) const {
         synth::ui::LayoutOptions groupLayout;
-        groupLayout.main = synth::ui::Extent::Weight(rowWeight);
+        groupLayout.main = height;
         groupLayout.cross = synth::ui::Extent::Weight(1.0f);
         groupLayout.padding = 0.0f;
-        groupLayout.gap = FroggersPageLayout::kGap;
 
         // In a Column the CROSS axis is the horizontal one, so this is where
         // the shared width lands. See kSliderWidthFraction's own comment for
@@ -1654,12 +1644,12 @@ private:
         });
     }
 
-    void AppendSceneBlendGroup(synth::ui::Builder& builder, float rowWeight) const {
+    void AppendSceneBlendGroup(synth::ui::Builder& builder, synth::ui::Extent height) const {
         const float sceneBlend = context_ != nullptr && context_->uiState != nullptr
                                       ? context_->uiState->sceneBlend.load(std::memory_order_relaxed)
                                       : 0.0f;
-        AppendLabelledSlider(
-            builder, rowWeight, FroggersNodeIds::kSceneBlendGroup,
+        AppendNamedSlider(
+            builder, height, FroggersNodeIds::kSceneBlendGroup,
             [sceneBlend](synth::ui::Builder& b, const synth::ui::ControlStyle& sliderStyle) {
                 // Presented value/range are the blend shifted by
                 // kSceneBlendDisplayOffset (this class's own display-only
@@ -1670,23 +1660,14 @@ private:
                 // out.
                 b.Slider(FroggersNodeIds::kSceneBlend, "Scene blend", sceneBlend + kSceneBlendDisplayOffset,
                          kSceneBlendDisplayOffset, 1.0f + kSceneBlendDisplayOffset, 0.001f,
-                         synth::ui::Action::Named(FroggersActions::kSceneBlend), sliderStyle);
-                // `NodeKind::Slider` routes
-                // `node.label` to `juce::Slider::setName()` only, inside
-                // `CreateControlForNode`
-                // (External/Sheaf/projects/synth/juce/PortableJuceBackend.hpp) -- no `juce::Label` is
-                // attached, so the slider's own label argument never draws;
-                // this adjacent Label node is what actually renders the text.
-                b.Label(FroggersNodeIds::kSceneBlendLabel, "Scene blend", synth::ui::ControlStyle{});
+                         synth::ui::Action::Named(FroggersActions::kSceneBlend), sliderStyle, " Scene blend");
             });
     }
 
-    // Row 6: the BPM slider with its label BELOW it, exactly like row 5 --
-    // see AppendLabelledSlider()'s trailing-label supersession note. Still a
-    // read-only
-    // StatusText while slaved to external MIDI clock.
-    void AppendBpmGroup(synth::ui::Builder& builder, float rowWeight) const {
-        AppendLabelledSlider(builder, rowWeight, FroggersNodeIds::kBpmGroup,
+    // Row 6: the BPM slider, a read-only StatusText while slaved to external
+    // MIDI clock.
+    void AppendBpmGroup(synth::ui::Builder& builder, synth::ui::Extent height) const {
+        AppendNamedSlider(builder, height, FroggersNodeIds::kBpmGroup,
                              [this](synth::ui::Builder& b, const synth::ui::ControlStyle& sliderStyle) {
                                  AppendBpmControl(b, sliderStyle);
                              });
@@ -1695,15 +1676,14 @@ private:
     // Row 7: the Swing slider. Editable whatever sets the tempo: an outside
     // clock says when beats fall, and Swing still delays the second of each
     // pair.
-    void AppendSwingGroup(synth::ui::Builder& builder, float rowWeight) const {
+    void AppendSwingGroup(synth::ui::Builder& builder, synth::ui::Extent height) const {
         const float percent = app_ != nullptr ? app_->SwingPercent() : kFroggersSwingMin;
-        AppendLabelledSlider(
-            builder, rowWeight, FroggersNodeIds::kSwingGroup,
+        AppendNamedSlider(
+            builder, height, FroggersNodeIds::kSwingGroup,
             [percent](synth::ui::Builder& b, const synth::ui::ControlStyle& sliderStyle) {
-                constexpr const char* kLabel = "SWING %";
-                b.Slider(FroggersNodeIds::kSwing, kLabel, percent, kFroggersSwingMin, kFroggersSwingMax,
-                         kFroggersSwingPerDetent, synth::ui::Action::Named(FroggersActions::kSwing), sliderStyle);
-                b.Label(FroggersNodeIds::kSwingLabel, kLabel, synth::ui::ControlStyle{});
+                b.Slider(FroggersNodeIds::kSwing, "Swing", percent, kFroggersSwingMin, kFroggersSwingMax,
+                         kFroggersSwingPerDetent, synth::ui::Action::Named(FroggersActions::kSwing), sliderStyle,
+                         "% SWING");
             });
     }
 
@@ -1722,8 +1702,7 @@ private:
         if (externallyClocked) {
             // Takes the same declared width as the interactive slider it
             // replaces, so the row does not change shape when the clock is
-            // slaved. There is no adjacent Label in this state -- the status
-            // text names itself.
+            // slaved.
             builder.StatusText(FroggersNodeIds::kBpm, "BPM " + FormatFroggersBpm(tempoBpm) + " (external clock)",
                                sliderStyle);
             return;
@@ -1733,17 +1712,9 @@ private:
         // was never requested and is not to be reintroduced without asking
         // first.
         constexpr const char* kLabel = "BPM";
-        // Still a hand-rolled adjacent Label rather than
-        // `ControlStyle::caption`, for the same reason as scene-blend's:
-        // `Builder::FinishControl` (External/Sheaf/projects/synth/include/synth/PortableUIBuilders.hpp) always
-        // wraps a caption and its control together in one implicit `Row`;
-        // `CaptionPlacement::After` only reorders the caption after
-        // the control inside that row -- it never stacks them, and both
-        // labels now sit BELOW theirs. They stay hand-rolled TOGETHER,
-        // which is the point.
         builder.Slider(FroggersNodeIds::kBpm, kLabel, static_cast<float>(tempoBpm), kFroggersBpmMin,
-                       kFroggersBpmMax, 1.0f, synth::ui::Action::Named(FroggersActions::kBpm), sliderStyle);
-        builder.Label(FroggersNodeIds::kBpmLabel, kLabel, synth::ui::ControlStyle{});
+                       kFroggersBpmMax, 1.0f, synth::ui::Action::Named(FroggersActions::kBpm), sliderStyle,
+                       " BPM");
     }
 
     // -- Right block (FroggersCellMap, columns E1-E4) -----------------
@@ -1810,7 +1781,7 @@ private:
         // FroggersEncoderGridLayout's own comment for the exact-division
         // property this relies on.
         rowLayout.main = viewportMobileWeb_ && IsNarrowViewport()
-            ? synth::ui::Extent::Px(FroggersPageLayout::PageButtonHeight())
+            ? synth::ui::Extent::Px(FroggersPageLayout::IntrinsicHeight(synth::ui::NodeKind::Button))
             : synth::ui::Extent::Weight(FroggersEncoderGridLayout::kUnchangedRowHeight);
         rowLayout.cross = synth::ui::Extent::Weight(1.0f);
         rowLayout.padding = 0.0f;

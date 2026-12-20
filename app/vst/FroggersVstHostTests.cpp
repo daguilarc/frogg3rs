@@ -1511,12 +1511,10 @@ TEST_CASE(production_processor_surface_is_plugin_mode_with_bpm_display_only_whil
 
     // -- BPM display-only while host-tempo-slaved (the governing explicit
     // requirement) -- AppendBpmControl() emits a StatusText (not a Slider)
-    // and no adjacent kBpmLabel while the context's sync configuration
-    // reads receiveClock true.
+    // while the context's sync configuration reads receiveClock true.
     const synth::ui::Node* bpm = FindNodeById(tree, synth_froggers::FroggersNodeIds::kBpm);
     REQUIRE_TRUE(bpm != nullptr);
     REQUIRE_TRUE(bpm->kind == synth::ui::NodeKind::StatusText);
-    REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kBpmLabel) == nullptr);
 
     fixture.processor.releaseResources();
     fixture.processor.setPlayHead(nullptr);

@@ -8,7 +8,7 @@ The instrument plays every beat exactly evenly. Swing makes every second beat la
 
 ## What changes
 
-A **Swing** slider sits directly under the BPM slider, fully left by default. It shows its number above its name, the way BPM does, from 0 to 50:
+A **Swing** slider sits directly under the BPM slider, fully left by default. It goes from 0 to 50 and reads as one text, such as "33% SWING". BPM and Scene blend read the same way, "120 BPM" and "1.000 Scene blend":
 
 | SWING % | Feel |
 |---|---|
@@ -41,12 +41,14 @@ The number is how late the second beat of each pair arrives, as a share of one b
 | R5 | 2026-12-19 | "yes" to building in the order of `tasks.md`, mockup first, and to these defaults: 0% to 50% in steps of 1%; like BPM, not stored in patches, randomized or changed by Reset; a host parameter in the plugin; working under an external clock and the DAW's tempo |
 | R6 | 2026-12-19 | "use lean and subagents as needed" |
 | R7 | 2026-12-19 | "swing works great. [...] swing is a success!" (after playing the desktop build with the final layout) |
+| R8 | 2026-12-19 | "on phone view, sliders need to be closer together, less space between their labels and the sliders, less space between sliders and buttons above and below them" |
+| R9 | 2026-12-19 | "there doesnt need to be any horizontal space between the label "scene blend" and the number showing the value of the slider, same for bpm and swing %" and "those two lines can be the same line" |
 
 ## Impact
 
 - **App:** clock reads, left column layout, controller catalog, Twister preset, plugin host parameters.
-- **Sheaf:** `EncoderShiftedJob::TempoBpm` is the last of three shifted jobs a knob turn can have; Swing needs one that drives an app action.
-- **Layout:** the left column gains a row. The scope gives up about a third of its height and the scene buttons' row loses its empty space; every other row, and the page's size on a phone, stays the same.
+- **Sheaf:** a shifted knob turn that drives an app action, and a slider readout that carries a name after its number.
+- **Layout:** on a phone the sliders sit close together and the page gets about 90 px shorter. On a wide screen the left column gains a row. The scope gives up about a third of its height and the scene buttons' row loses its empty space; every other row stays the same.
 - **Docs:** MANUAL.md, QUICK_DICT.md and both Twister diagrams.
 
 ## Order with LooP
