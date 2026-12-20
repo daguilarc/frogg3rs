@@ -25,18 +25,20 @@ The Drive and Reverb scenarios carry edits beyond the slots this change moves, a
 Every promoted clause this requirement does not carry forward word for word is named below. The list is checked mechanically: a clause dropped without appearing here fails the build, and an entry here that matches no dropped clause fails it too, so neither the omission nor the stale declaration can sit reading as deliberate.
 
 <!-- RESTATES-EXCEPT
-slot 12 is Width Balance
-  keeps: slot 12 is Ping-pong
-the cross-feed weight this balance produces
+slot 9 is Feedback Drive
+  keeps: cannot sustain itself without input
+slot 10 is Feedback Tone
+  keeps: one-pole lowpass
+slot 12 is Ping-pong
+  keeps: the repeats of a single input alternate left, right, left
+the cross-feed weight Ping-pong sets
   keeps: stays within 0 to 1 inclusive at every knob position
-**THEN** the time-offset spread this balance produces
-  keeps: never lengthens a read tap beyond the delay
-DELIVERED for the slot-12 scaling clause
-  keeps: none
+slot 13 is Crush
+  keeps: slot 13 is Crush (short name `Crsh`)
 -->
 
-Width balance is removed and slot 12 is Ping-pong (delay-spread-and-pong R3, R4); its clauses move to Spread and
-Ping-pong, and its Check line named a field that no longer exists.
+Feedback tone and Crush move from the feedback path onto the delayed sound, Feedback drive also drives what is heard, and
+Ping-pong's second repeat reaches the right at full level (delay-knobs-do-what-they-say).
 
 #### Scenario: Page identity is preserved
 - **WHEN** the banks are enumerated
@@ -140,26 +142,28 @@ Ping-pong, and its Check line named a field that no longer exists.
   and slot 1 is Send, the page's feed into its wet path
 - **THEN** slots 2-5, 7 and 8 carry six of the bank's original nine parameters, in their established order
 - **THEN** slot 6 is Shift (short name `Shft`, default 0), the amount of the repeat that is pitch-shifted
-- **THEN** slot 9 is Feedback Drive (short name `FbDr`). At and below its centre default it is a pre-gain applied to the
-  input of the feedback loop's own in-loop saturator, never to that saturator's output. Above the centre it raises that
-  pre-gain only while Feedback times the pre-gain stays at or below 0.98, the cap Feedback itself carries; any travel left
-  past that point moves the saturator's curve toward a hard clip, at most halfway there, so with Freeze at 0 the loop cannot
-  sustain itself without input
-- **THEN** slot 10 is Feedback Tone (short name `FbTn`), a one-pole lowpass damping the feedback tap
-  ahead of the same in-loop saturator
+- **THEN** slot 9 is Feedback Drive (short name `FbDr`). Inside the loop, at and below its centre default, it is a pre-gain
+  applied to the input of the feedback loop's own in-loop saturator, never to that saturator's output. Above the centre it
+  raises that pre-gain only while Feedback, the pre-gain and Shift's peak gain together stay at or below 0.98, the cap
+  Feedback itself carries; any travel left past that point moves the saturator's curve toward a hard clip, at most halfway
+  there, so with Freeze at 0 the loop cannot sustain itself without input. Above the centre it also drives the wet output,
+  after the loop's write, so the first repeat carries it at any Feedback
+- **THEN** slot 10 is Feedback Tone (short name `FbTn`), a one-pole lowpass on the delayed sound, ahead of both the wet
+  output and the in-loop saturator, so every repeat carries it, the first included, and each pass compounds it
 - **THEN** slot 11 is Harmony (short name `Harm`, default 0.5), the ratio Shift raises the repeat by
 - **THEN** no parameter named Mod depth or Mod rate exists in this bank
 - **THEN** slot 4 is Spread (short name `Sprd`, default at its centre), bipolar: at the centre both channels read at
   the Delay time; below it the right channel reads later, so the image leans left, and above it the left channel reads
   later, so it leans right. The later channel's extra time is the distance from the centre, as a fraction of half the
   travel, times 0.35 of the Delay time, never reaching past the forward reach
-- **THEN** slot 12 is Ping-pong (short name `PONG`, default 0), which crosses each repeat toward the other channel by its
-  knob value on the way back into the delay lines, and feeds the right line one minus its knob value of the fresh input;
-  at its top the repeats of a single input alternate left, right, left
-- **THEN** the cross-feed weight Ping-pong sets stays within 0 to 1 inclusive at every knob position, so the left/right
-  feedback pair stays a convex combination of the two delay-line reads
+- **THEN** slot 12 is Ping-pong (short name `PONG`, default 0). At 0 each line feeds only itself. Raising it sends the left
+  line's repeat into the right line at full level and the right line's back into the left at Feedback's level, and keeps
+  the fresh input off the right line; at its top the repeats of a single input alternate left, right, left
+- **THEN** the crossing weight Ping-pong sets stays within 0 to 1 inclusive at every knob position, and no setting of it lets
+  the loop return more than 0.98 of what entered it with Freeze at 0
 - **THEN** the time offset Spread produces never lengthens a read tap beyond the delay's forward reach
-- **THEN** slot 13 is Crush (short name `Crsh`), a bitcrush stage applied to the feedback tap's repeats
+- **THEN** slot 13 is Crush (short name `Crsh`), a sample-rate reducer on the delayed sound, ahead of both the wet output and
+  the feedback path, so every repeat carries it, the first included, and the dry signal never does
 - Check: `app/FroggersDspParityTests.cpp`, `delay_spread_delays_the_side_its_knob_turns_away_from`, `delay_ping_pong_alternates_repeats_at_its_top`, and the capacity tests named under "Reverse blend reads only audio the line still holds" and in the delay capacity checkers.
 
 #### Scenario: The Reverb bank holds fourteen parameters, complete
@@ -470,6 +474,25 @@ control's travel, and most randomized patches, behind a filter that removes the
 signal rather than shaping it. The floor SHALL be chosen so that the geometric
 mean of the range is a cutoff a driven signal can still be heard through.
 
+The coefficient SHALL be corrected for the engine's sample rate, so a knob position is one cutoff in hertz at every rate,
+equal to the one the mapping gives at 48 kHz. Every sample-rate reducer -- Crush, SRR 1 and SRR 2 -- SHALL be corrected the
+same way, so a knob position is one hold rate in hertz, and SHALL stay an exact bypass at 0.
+
+<!-- RESTATES-EXCEPT
+either tone control is at its midpoint
+  keeps: either tone control is at its midpoint
+-->
+
+#### Scenario: A knob position sounds the same at every engine rate
+
+- **WHEN** Feedback tone, the Drive Tone, Crush, SRR 1 and SRR 2 are each set to 0.25, 0.5, 0.75 and their strongest end at
+  engine rates of 44.1, 48, 96 and 192 kHz
+- **THEN** each tone's cutoff and each reducer's hold rate in hertz is within 1 % of its value at 48 kHz wherever that hold
+  rate is below the engine rate
+- **AND** the same comparison on a copy without the correction differs by a factor of about 4 between 48 and 192 kHz
+- Check: `app/FroggersDspParityTests.cpp`, `tone_and_rate_reducers_hold_their_hertz_at_every_engine_rate`. The app hands over its engine rate:
+  `app/FroggersAudioRoutingTests.cpp`, `tone_and_rate_reducers_are_converted_to_the_engine_rate`.
+
 #### Scenario: The darkest setting is still a tone
 
 - **WHEN** either tone control is at its minimum
@@ -482,7 +505,7 @@ mean of the range is a cutoff a driven signal can still be heard through.
 
 #### Scenario: The mapping is geometric across its whole travel
 
-- **WHEN** either tone control is at its midpoint
+- **WHEN** either tone control is at its midpoint at a 48 kHz sample rate
 - **THEN** the resulting coefficient is the geometric mean of the coefficients
   at that control's two ends
 
@@ -1173,22 +1196,30 @@ Stereo width is now the bipolar Spread and Width balance is removed (R1, R3), so
 ### Requirement: The Delay loop stays bounded with Shift raised
 
 Shift SHALL act ahead of the in-loop saturator, so that the value written to the delay line keeps its existing bound at
-every Shift, Harmony, Feedback, Feedback drive and Freeze setting.
+every Shift, Harmony, Feedback, Feedback drive and Freeze setting with Ping-pong at 0. Raised, Ping-pong adds to the right
+line a copy of the left line's repeat held within full scale, so the right line's bound grows by at most 1 and stays finite.
+
+<!-- RESTATES-EXCEPT
+alone once the button is latched
+  keeps: every value written to the line stays within the input level plus the effective feedback gain
+-->
 
 #### Scenario: Full Shift cannot run away
 
 - **WHEN** a constant full-scale input runs with Feedback and Feedback drive at their tops, across Shift's and Harmony's
   travel, with Freeze at 0, at half and at its top, and with the Freeze button latched
-- **THEN** every value written to the line stays within the input level plus the effective feedback gain, and within 1.05
+- **THEN** every value written to the line stays within the input level plus the effective feedback gain, and within 1
   alone once the button is latched
 - **AND** a copy that blends after the saturator exceeds that bound with Shift at half and Harmony at its floor
 - Check: `app/FroggersDspParityTests.cpp`, `delay_loop_stays_bounded_at_full_drive_with_shift_raised`.
 
 ### Requirement: Feedback drive cannot make the Delay loop sustain itself
 
-With Freeze at 0, no Feedback and Feedback drive setting SHALL let the Delay's feedback loop return more than 0.98 times
-what entered it on any pass, so a repeat always dies away once the input stops. Feedback drive at and below its centre
-SHALL leave the loop exactly as it was before this requirement. Above the centre it SHALL still lengthen the repeats
+With Freeze at 0, no setting of Feedback, Feedback drive, Shift, Harmony, Reverse blend or Ping-pong SHALL let the Delay's
+feedback loop return more than 0.98 times what entered it, so a repeat always dies away once the input stops. Shift's
+equal-power blend can return up to `cos + sin` of its blend angle, at most the square root of 2, times what entered it, and
+that factor SHALL count toward the 0.98. Feedback drive at and below its centre SHALL leave the loop exactly as it was
+before this requirement wherever Feedback times that factor is at most 0.98. Above the centre it SHALL still lengthen the repeats
 wherever Feedback leaves room under that bound, and where it does not, it SHALL shape loud repeats without lowering
 their level.
 
@@ -1214,6 +1245,15 @@ their level.
   times the loudest repeat at the centre
 - **AND** the two outputs differ by more than 0.001 somewhere
 - Check: `app/FroggersDspParityTests.cpp`, `delay_feedback_drive_past_the_cap_shapes_loud_repeats_at_full_level`.
+
+#### Scenario: The loop dies away with Shift part way up
+
+- **WHEN** a 0.1 s full-scale 200 Hz burst feeds the delay at 48 kHz, Delay time knob 0.3, Feedback 0.8 and its top, with
+  each of Shift 0, 0.25, 0.5, 0.75 and 1, Harmony 0, 0.5 and 1, Reverse blend 0, 0.5 and 1, Feedback drive 0.5, 0.75 and
+  1, and Ping-pong 0, 0.5 and 1
+- **THEN** the wet output's peak between 11.5 and 12 s is below 0.001 at every one of the 810 settings
+- **AND** the same run on a copy whose limit leaves Shift out stays above 0.1 at Shift 0.5, Feedback 0.8
+- Check: `app/FroggersDspParityTests.cpp`, `delay_loop_dies_away_with_shift_part_way_up`.
 
 ### Requirement: Reverse blend reads only audio the line still holds, with left and right together
 
@@ -1269,15 +1309,27 @@ chunk SHALL be one Delay time long, at every Delay time up to the longest.
 
 Spread SHALL delay exactly one channel, by its distance from the centre times 0.35 of the Delay time at either end: the
 right channel below the centre, the left above it, neither at the centre. Ping-pong SHALL change nothing at 0, and at its
-top SHALL put each repeat of a single input on the channel the previous repeat was not on. No repeat SHALL be louder,
-both channels summed, than the same repeat with Ping-pong at 0.
+top SHALL put each repeat of a single input on the channel the previous repeat was not on. A single input SHALL be heard on
+the left and then on the right even at Feedback 0, and at the top a held sound SHALL carry the same level on both sides, so
+the control bounces the sound instead of panning it.
+
+<!-- RESTATES-EXCEPT
+at Feedback 0, outside Freeze, the right channel is exactly silent
+  keeps: the right channel is exactly silent until the left has sounded
+at Feedback 0.5 it carries the repeats the crossing brought over
+  keeps: after that it carries
+at Ping-pong p of 0.25, 0.5 and 0.75, the first repeat's right/left amplitude
+  keeps: the first repeat's right/left amplitude is
+with impulses of 0.1, 0.5 and 0.9, Feedback 0.5 and 0.9
+  keeps: none
+-->
 
 #### Scenario: Ping-pong works under every other Delay control
 
 - **WHEN** an impulse of 0.1 feeds the delay at Ping-pong's top, Delay time 0.1 s, with each of Spread 0.25 and 0.75,
   Reverse blend 1, Shift 1, Freeze 0.5 and the Freeze latch (pressed straight after the impulse) set in turn
-- **THEN** at Feedback 0, outside Freeze, the right channel is exactly silent
-- **AND** at Feedback 0.5 it carries the repeats the crossing brought over
+- **THEN** at Feedback 0 and at 0.5, the right channel is exactly silent until the left has sounded
+- **AND** after that it carries the sound the crossing brought over, peaking above 0.001
 - Check: `app/FroggersDspParityTests.cpp`, `delay_ping_pong_steers_and_crosses_under_every_other_delay_control`.
 
 #### Scenario: Spread's direction and size
@@ -1295,9 +1347,73 @@ both channels summed, than the same repeat with Ping-pong at 0.
 - **THEN** across the first six repeats, the odd repeats carry at least 10^6 times more energy on the left than on the
   right, and the even repeats the reverse
 - **AND** with Ping-pong at 0 every one of those repeats carries equal energy on both channels
-- **AND** at Ping-pong p of 0.25, 0.5 and 0.75, the first repeat's right/left amplitude is 1 - p and the second's is
-  (1 - p + p^2) / (1 - p^2), each within 2 %
-- **AND** with impulses of 0.1, 0.5 and 0.9, Feedback 0.5 and 0.9, and Feedback drive at its centre and its top, each of
-  the first six repeats' energy, both channels summed, at Ping-pong 0.5 and 1 is at most the same repeat's at Ping-pong 0
+- **AND** at Ping-pong p of 0.25, 0.5 and 0.75, the first repeat's right/left amplitude is `sqrt(1 - p^2)`, within 2 %
 - Check: `app/FroggersDspParityTests.cpp`, `delay_ping_pong_alternates_repeats_at_its_top`.
+
+#### Scenario: Ping-pong bounces rather than pans
+
+- **WHEN** a 110 Hz saw at level 0.4, held for 8 s, feeds the delay at 48 kHz, Delay time knob 0.7, Spread at its centre,
+  Ping-pong at its top, Feedback 0, 0.5 and 0.9
+- **THEN** over the last 4 s the left and right levels are within 0.5 dB of each other at every Feedback
+- **AND** their sum is within 2 dB of the same sound's at Ping-pong 0
+- **AND** an impulse at Feedback 0 gives one repeat on the left at the Delay time and one on the right at twice the Delay
+  time, whose energies are within 2 dB, and nothing else
+- Check: `app/FroggersDspParityTests.cpp`, `delay_ping_pong_bounces_instead_of_panning`.
+
+### Requirement: Every Delay knob is heard on its own, in the direction it turns
+
+Each Delay control that shapes the repeats SHALL change the first repeat as well as the later ones, at any Feedback setting.
+Feedback drive SHALL make the repeats louder above its centre, at any Feedback.
+Unless a scenario says otherwise, the checks here run at 48 kHz with Send and Wet/dry at their tops, Delay time knob 0.7 and
+every other control at its registered default, on a 110 Hz saw at level 0.4 that restarts its `exp(-8t)` decay every 0.5 s,
+and measure level as the mean square over the second half of a 4 s run.
+
+#### Scenario: Feedback tone and Crush reach the first repeat
+
+- **WHEN** Feedback is 0 and Feedback tone, then Crush, is swept across its travel
+- **THEN** the wet output's energy above 3 kHz is at least 3 dB lower at Feedback tone 0.5 than fully open, and at least
+  9 dB lower at 0
+- **AND** the change Crush makes to the wet output, relative to the output itself, is at least -18 dB at 0.5 and at least
+  -3 dB at its top
+- **AND** the dry signal never changes
+- Check: `app/FroggersDspParityTests.cpp`, `delay_tone_and_crush_reach_the_first_repeat`.
+
+#### Scenario: Feedback drive raises the page above its centre
+
+- **WHEN** Feedback drive is stepped through 0, 0.25, 0.5, 0.75 and 1 on the page's output, dry included, at Feedback 0, 0.5
+  and 0.8 and Diffusion 0 and 0.5, over twelve pitches a whole tone apart from 65.4 Hz, at levels 0.2 and 0.6 and
+  Wet/dry 0.5 and 1
+- **THEN** no step lowers the output by more than 1.2 dB at any pitch
+- **AND** averaged over the pitches, the top is at least 3 dB louder than the centre at every Feedback, 0 included
+- Check: `app/FroggersDspParityTests.cpp`, `delay_feedback_drive_raises_the_page_above_its_centre`.
+
+#### Scenario: Freeze lengthens before it holds
+
+- **WHEN** Freeze is set before the first note, at 0.25, 0.5 and 0.75, at Feedback 0, 0.5 and 0.9, over a 12 s run
+- **THEN** the wet level is never more than 0.5 dB below its level at Freeze 0
+- Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_lengthens_before_it_holds`.
+
+#### Scenario: The Freeze button holds for good and the knob does not
+
+- **WHEN** loud notes play, Freeze is closed by the button, or by the knob at its top, and the notes stop, at Delay times of 0.6,
+  0.2, 0.05 and 0.01 s and with Feedback drive 0 and 1, Feedback tone 0.3 with Crush 0.6, and Reverse 0.5 each in turn
+- **THEN** 30 s later the button's sound is within 0.5 dB of what it was, and notes played on meanwhile change it by exactly nothing
+- **AND** the knob's has faded by 2 to 8 dB, and notes played on do enter it
+- Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_button_holds_for_good_and_the_knob_does_not`;
+  `app/FroggersSurfaceTests.cpp`, `freeze_button_holds_what_the_delay_caught_end_to_end`.
+
+#### Scenario: Freeze keeps loud playing at its level
+
+- **WHEN** loud notes play at Freeze 0, Freeze is turned to 0.85, 0.95 or its top within 0.3 s, and the notes go on, at Delay
+  times of 0.6, 0.2 and 0.05 s, Feedback 0, 0.5 and 0.9, and with Feedback drive 0 and 1, Feedback tone 0.3, Crush 0.6, Reverse
+  0.5 and Ping-pong 0.5 and 1 each in turn
+- **THEN** ten seconds later the wet level is no more than 3 dB below what it was before the turn
+- Check: `app/FroggersDspParityTests.cpp`, `delay_freeze_keeps_loud_playing_at_its_level`.
+
+#### Scenario: Diffusion holds its level across its travel
+
+- **WHEN** white noise runs through the delay at Feedback 0.5 and Diffusion is swept from 0 to 1 in eighths
+- **THEN** the wet level never falls more than 1 dB below the lower of its two ends
+- **AND** the same sweep with a linear blend falls more than 2 dB below it
+- Check: `app/FroggersDspParityTests.cpp`, `delay_diffusion_holds_its_level_across_its_travel`.
 

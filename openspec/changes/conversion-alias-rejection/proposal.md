@@ -6,7 +6,7 @@ Diego needs unwanted conversion artifacts reduced without losing SRR1/2, Delay C
 
 Host input / engine modulation sources → independent fixed source low-pass histories → phase-zero editable matrix / Fuego seam → existing four-phase linear interpolation → independent low-pass root histories → bounded exact-static-target settlement → existing normalized DSP-cache setter → audio DSP → unchanged output FIR / output guard → host output.
 
-The engine/matrix ratio remains4:1:192k/48k with the preferred48k host. Source histories freeze when transport stops; matrix edits and root histories continue. Recursive depths, voice/scene semantics and mode-two modulation-source randomization are unchanged. SRR1/2 and feedback-only Delay Crush retain the accepted build's algorithms, mappings and processing positions.
+The engine/matrix ratio remains4:1:192k/48k with the preferred48k host. Source histories freeze when transport stops; matrix edits and root histories continue. Recursive depths, voice/scene semantics and mode-two modulation-source randomization are unchanged. This change leaves SRR1/2 and Delay Crush alone; `delay-knobs-do-what-they-say` later changed their rate mapping and Crush's position.
 
 ## Runtime design
 

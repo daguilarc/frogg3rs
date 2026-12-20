@@ -58,14 +58,14 @@ histories SHALL always advance without feedback from this correction.
 - **THEN** publication stays the clamped filter output
 - Check: `rate_separated_tiny_target_changes_revoke_settlement`
 
-### Requirement: Intentional reducers are unchanged
-SRR1, SRR2 and feedback-only Delay Crush SHALL keep their algorithms, mappings
-and processing positions; the converter SHALL NOT be applied inside them.
+### Requirement: Intentional reducers keep their aliasing
+The converter SHALL NOT be applied inside SRR1, SRR2 or Delay Crush: their aliasing is the effect. Their mappings and
+positions belong to `froggers-sheaf-parameter-model`.
 
-#### Scenario: Reducer code is untouched
-- **WHEN** this change is diffed against its base
-- **THEN** no SRR, Delay Crush or randomization source file differs
-- Check: operator step — `git diff` over app/dsp and the randomization sources is empty
+#### Scenario: No converter inside a reducer
+- **WHEN** `app/dsp/Drive.hpp` and `app/dsp/Delay.hpp` are read
+- **THEN** neither includes or names the rate converter
+- Check: operator step — read the includes of both files
 
 ### Requirement: Certificate bound to the shipped coefficients and constants
 The formal gate SHALL certify the exported binary32 coefficients over the
