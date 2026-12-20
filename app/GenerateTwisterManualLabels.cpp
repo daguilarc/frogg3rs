@@ -252,6 +252,16 @@ int main(int argc, char** argv) {
         } else {
             turnLabels[turn.position] = "Slot " + std::to_string(turn.position);
         }
+        if (turn.shiftedJob == synth::EncoderShiftedJob::AppAction) {
+            const auto actionIx = synth::FindMidiAppAction(catalog, turn.shiftedAppAction, "");
+            if (!actionIx) {
+                std::fprintf(stderr, "GenerateTwisterManualLabels: encoder turn at position %zu names no catalog action\n",
+                             turn.position);
+                return 1;
+            }
+            turnShiftedJobLabels[turn.position] = catalog.actions[*actionIx].label;
+            continue;
+        }
         const std::vector<std::string>& shiftedJobCatalog = synth::EncoderShiftedJobCatalog();
         const std::size_t shiftedJobIx = static_cast<std::size_t>(turn.shiftedJob);
         if (shiftedJobIx >= shiftedJobCatalog.size()) {

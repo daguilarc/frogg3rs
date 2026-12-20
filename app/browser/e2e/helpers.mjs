@@ -5,7 +5,7 @@
 // browser/src/ui.ts, `updateNode()`).
 import { expect } from "@playwright/test";
 
-// FroggersNodeIds::kLeftBlock -- scope, transport, scenes, scene-blend, bpm.
+// FroggersNodeIds::kLeftBlock -- scope, transport, scenes, scene-blend, bpm, swing.
 export const LEFT_BLOCK_SELECTOR = '[data-synth-node-id="froggers.layout.left"]';
 // FroggersNodeIds::kRightBlock -- the page chrome + 16-slot encoder grid
 // (FroggersUiSurface.hpp).
@@ -25,7 +25,7 @@ export const RANDOMIZE_RESET_SELECTORS = [
   "froggers.reset.page",
   "froggers.reset.all",
 ].map((id) => `[data-synth-node-id="${id}"]`);
-// FroggersNodeIds::kBpm -- the lowest of the chrome block's two sliders,
+// FroggersNodeIds::kBpm -- one of the chrome block's three sliders,
 // and the one the narrow button column has to sit to the right of.
 export const BPM_SELECTOR = '[data-synth-node-id="froggers.bpm"]';
 // FroggersNodeIds::kLeftButtons -- the narrow chrome block's Randomize/Reset

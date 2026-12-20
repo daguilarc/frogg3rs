@@ -615,7 +615,7 @@ TEST_CASE(plugin_mode_transport_row_thins_to_freeze_and_label_only) {
 
 // The expected ordered stable-ID list this plugin's construction order
 // produces: bank0.slot0..13, bank0.crispy, bank1.slot0..13, bank1.crispy,
-// ..., bank5.crispy, crunchy, freeze. Computed from the model's own
+// ..., bank5.crispy, crunchy, freeze, swing. Computed from the model's own
 // constants, never a hardcoded flat list -- see this section's own header
 // comment on why (a hardcoded 92-entry snapshot would duplicate
 // BuildHostParameterInventory()'s derivation and silently drift if the
@@ -630,6 +630,7 @@ std::vector<std::string> ExpectedHostParamIdsInOrder() {
     }
     ids.push_back("crunchy");
     ids.push_back("freeze");
+    ids.push_back("swing");
     return ids;
 }
 
@@ -649,20 +650,20 @@ juce::AudioProcessorParameter* FindHostParamById(frogg3rs_vst::FroggersPluginPro
 TEST_CASE(host_parameter_count_matches_the_models_own_enumeration) {
     // Computed from FroggersParameterModel's own constants (kFroggersPageCount
     // * kFroggersParamsPerBank page parameters + kFroggersPageCount Crispy +
-    // 1 shared Crunchy), never a hardcoded literal, plus 1 for Freeze (not a
-    // ParameterManager parameter at all -- see BuildHostParameterInventory()'s
+    // 1 shared Crunchy), never a hardcoded literal, plus 1 each for Freeze and Swing
+    // (not ParameterManager parameters at all -- see BuildHostParameterInventory()'s
     // own comment).
     const std::size_t expectedModelParamCount =
         synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank
         + synth_froggers::kFroggersPageCount + 1;
-    const std::size_t expectedHostParamCount = expectedModelParamCount + 1;
+    const std::size_t expectedHostParamCount = expectedModelParamCount + 2;
 
     frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("param_count"));
     REQUIRE_TRUE(static_cast<std::size_t>(processor.getParameters().size()) == expectedHostParamCount);
     REQUIRE_TRUE(ExpectedHostParamIdsInOrder().size() == expectedHostParamCount);
 
     std::cout << "  [7.2] exposed host parameter count = " << processor.getParameters().size()
-              << " (model enumeration: " << expectedModelParamCount << " + 1 Freeze = " << expectedHostParamCount
+              << " (model enumeration: " << expectedModelParamCount << " + Freeze + Swing = " << expectedHostParamCount
               << ").\n";
 }
 
@@ -694,9 +695,9 @@ TEST_CASE(host_parameter_ids_are_stable_structural_and_identical_across_construc
         REQUIRE_TRUE(idA == expectedIds[i]);
 
         // Structural invariant: every page-parameter/Crispy ID is qualified
-        // by its bank ("bankN." prefix); Crunchy/Freeze are not (exactly
+        // by its bank ("bankN." prefix); Crunchy/Freeze/Swing are not (exactly
         // one of each exists, globally).
-        if (idA != "crunchy" && idA != "freeze") {
+        if (idA != "crunchy" && idA != "freeze" && idA != "swing") {
             REQUIRE_TRUE(idA.rfind("bank", 0) == 0);
         }
         seen.push_back(idA);
@@ -2228,6 +2229,46 @@ TEST_CASE(state_information_round_trips_the_freeze_latch_when_engaged) {
 
     std::cout << "  [state] freeze latch engaged: survived getStateInformation() -> setStateInformation() on a "
                  "fresh processor, at the authority and the host readback.\n";
+}
+
+// Swing moves from the host parameter and from the surface, each side hears
+// the other once, and the DAW's saved state brings it back.
+TEST_CASE(swing_is_a_host_parameter_and_survives_the_saved_state) {
+    frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_swing_source"));
+    source.setRateAndBufferSizeDetails(48000.0, 256);
+    source.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+
+    juce::AudioProcessorParameter* hostSwing = FindHostParamById(source, "swing");
+    REQUIRE_TRUE(hostSwing != nullptr);
+    REQUIRE_TRUE(hostSwing->getValue() == 0.0f);
+
+    // Host to app. 0.333 of the range is 16.65%, and both sides settle on 17.
+    hostSwing->setValue(0.333f);
+    PumpAndSettle(source, buffer, midi);
+    REQUIRE_TRUE(source.ApplicationForTest().SwingPercent() == 17.0f);
+    REQUIRE_TRUE(std::fabs(hostSwing->getValue() - 0.34f) < 1.0e-5f);
+
+    // App to host.
+    source.ApplicationForTest().PortableSurface().DispatchAction(
+        synth::ui::Action::WithValue(synth_froggers::FroggersActions::kSwing, "40"));
+    PumpAndSettle(source, buffer, midi);
+    REQUIRE_TRUE(std::fabs(hostSwing->getValue() - 0.8f) < 1.0e-5f);
+
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    REQUIRE_TRUE(state.getSize() > 0);
+    source.releaseResources();
+
+    frogg3rs_vst::FroggersPluginProcessor fresh(ScratchDataPaths("state_swing_restore"));
+    fresh.setRateAndBufferSizeDetails(48000.0, 256);
+    fresh.prepareToPlay(48000.0, 256);
+    REQUIRE_TRUE(fresh.ApplicationForTest().SwingPercent() == 0.0f);
+    fresh.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    PumpAndSettle(fresh, buffer, midi);
+    REQUIRE_TRUE(fresh.ApplicationForTest().SwingPercent() == 40.0f);
+    fresh.releaseResources();
 }
 
 TEST_CASE(state_information_restore_disengages_the_latch_on_a_target_that_started_engaged) {

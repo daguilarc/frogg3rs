@@ -77,7 +77,7 @@ if (encoders.some((entry) => entry === null)) {
 // one this script has been taught to draw (via the resolved rows above) --
 // a field it does not recognize stops the script here rather than reaching
 // either diagram unlabelled.
-const KNOWN_ENCODER_MAPPING_FIELDS = new Set(["control", "slotIx", "position", "shiftedJob"]);
+const KNOWN_ENCODER_MAPPING_FIELDS = new Set(["control", "slotIx", "position", "shiftedJob", "shiftedAppAction"]);
 function checkKnownEncoderFields(mapping, kind, index) {
   for (const field of Object.keys(mapping)) {
     if (!KNOWN_ENCODER_MAPPING_FIELDS.has(field)) {

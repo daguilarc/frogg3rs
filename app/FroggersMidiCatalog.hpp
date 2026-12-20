@@ -28,7 +28,9 @@
 // kFroggersCrispySlot) carries a shifted job as well: while Shift is
 // held, turning it moves the tempo instead and Crispy does not move,
 // whichever parameter page is on screen; released, the same turn moves
-// Crispy again. No other Twister encoder has a shifted job.
+// Crispy again. The encoder left of Crispy's carries the third: while Shift
+// is held, turning it moves Swing instead, on every page. No other Twister
+// encoder has a shifted job.
 //
 // APC40 mkII (Generic): the unit's eight device knobs follow whichever
 // Track Select button is lit (track 1 = channel 0), so Track 1 must stay
@@ -130,12 +132,18 @@ inline synth::MidiAppDeviceDefault TwisterDeviceDefault() {
     // The loop does not break on the first match: Crispy (position 14)
     // comes before Crunchy (position 15) in turn order, so breaking early
     // would stop at Crispy and silently leave Crunchy's shifted job unset.
+    // The knob left of Crispy gets Swing, whichever parameter it holds.
+    constexpr std::size_t kSwingSlot = kFroggersCrispySlot - 1;
     for (synth::EncoderMidiMapping& turn : config.encoderInput->turns) {
         if (turn.position == kFroggersCrunchySlot) {
             turn.shiftedJob = synth::EncoderShiftedJob::SceneBlend;
         }
         if (turn.position == kFroggersCrispySlot) {
             turn.shiftedJob = synth::EncoderShiftedJob::TempoBpm;
+        }
+        if (turn.position == kSwingSlot) {
+            turn.shiftedJob = synth::EncoderShiftedJob::AppAction;
+            turn.shiftedAppAction = FroggersActions::kSwing;
         }
     }
     config.encoderOutput = synth::EncoderMidiOutConfig::TwisterDefault(0);
@@ -354,6 +362,8 @@ inline synth::MidiAppCatalog FroggersMidiCatalog() {
     catalog.actions.push_back({FroggersActions::kSceneSelect, "1", "Scene 2", std::nullopt});
     catalog.actions.push_back(
         {FroggersActions::kBpm, "", "BPM", std::make_pair(kFroggersBpmMin, kFroggersBpmMax)});
+    catalog.actions.push_back({FroggersActions::kSwing, "", "Swing",
+                               std::make_pair(kFroggersSwingMin, kFroggersSwingMax), FroggersActions::kSwingTurn});
 
     catalog.libraryKinds = {
         synth::UISystemMessage::ParamIncDec,

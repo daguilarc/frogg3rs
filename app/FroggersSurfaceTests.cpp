@@ -509,7 +509,7 @@ TEST_CASE(surface_resolves_without_overflow_at_a_large_window_size) {
     REQUIRE_TRUE(diagnostic.empty());
 }
 
-// --- the two labelled sliders resolve to the same width ----------------
+// --- the labelled sliders resolve to the same width ----------------
 
 // The guard for that defect. Operator, on the rebuilt layout: "the
 // scene slider is too wide and the bpm slider is too narrow. grid design
@@ -528,7 +528,7 @@ TEST_CASE(surface_resolves_without_overflow_at_a_large_window_size) {
 // Checked at three window sizes because the width is a FRACTION of the left
 // block: equality has to survive the block resizing, which is the property a
 // fraction buys over a pixel count.
-TEST_CASE(scene_blend_and_bpm_sliders_resolve_to_the_same_width) {
+TEST_CASE(the_three_labelled_sliders_stack_at_the_same_width) {
     const std::array<std::pair<float, float>, 3> sizes{{
         {synth_froggers::FroggersPageLayout::kDefaultWidth,
          synth_froggers::FroggersPageLayout::kDefaultHeight},
@@ -549,6 +549,12 @@ TEST_CASE(scene_blend_and_bpm_sliders_resolve_to_the_same_width) {
         // x means they genuinely occupy the same horizontal span -- not two
         // equal-width sliders sitting in different places.
         REQUIRE_TRUE(std::fabs(sceneBlend.x - bpm.x) < 0.5f);
+        // Swing sits directly under BPM's label, in the same span.
+        const synth::ui::Bounds swing = AbsoluteBounds(tree, synth_froggers::FroggersNodeIds::kSwing);
+        const synth::ui::Bounds bpmLabel = AbsoluteBounds(tree, synth_froggers::FroggersNodeIds::kBpmLabel);
+        REQUIRE_TRUE(std::fabs(swing.width - bpm.width) < 0.5f);
+        REQUIRE_TRUE(std::fabs(swing.x - bpm.x) < 0.5f);
+        REQUIRE_TRUE(swing.y >= bpmLabel.y + bpmLabel.height);
     }
 }
 
@@ -2263,6 +2269,39 @@ TEST_CASE(bpm_slider_is_read_only_and_shows_recovered_tempo_while_externally_clo
     REQUIRE_TRUE(foundStatusText);
 }
 
+TEST_CASE(swing_slider_starts_at_zero_and_moves_whatever_sets_the_tempo) {
+    using namespace synth_froggers;
+    synth_rig::SynthRig<FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("swing_slider"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    const auto requireShown = [&surface](float percent) {
+        const synth::ui::NodeTree tree = surface.BuildTree();
+        const synth::ui::Node* slider = FindNodeById(tree, FroggersNodeIds::kSwing);
+        const synth::ui::Node* label = FindNodeById(tree, FroggersNodeIds::kSwingLabel);
+        REQUIRE_TRUE(slider != nullptr && slider->kind == synth::ui::NodeKind::Slider);
+        REQUIRE_TRUE(slider->value == percent);
+        REQUIRE_TRUE(slider->minValue == 0.0f && slider->maxValue == 50.0f && slider->step == 1.0f);
+        REQUIRE_TRUE(label != nullptr && label->text == "SWING %");
+    };
+    requireShown(0.0f);
+
+    REQUIRE_TRUE(rig.Engine().RequestSyncConfiguration(synth::SyncConfig{.receiveClock = true}));
+    rig.RunBlocks(4);
+    surface.DispatchAction(synth::ui::Action::WithValue(FroggersActions::kSwing, "33"));
+    requireShown(33.0f);
+
+    // Not part of what Randomize or Reset changes.
+    for (const char* action : {FroggersActions::kRandomizeAll, FroggersActions::kRandomizePage,
+                               FroggersActions::kResetPage, FroggersActions::kResetAll}) {
+        surface.DispatchAction(synth::ui::Action::Named(action));
+        rig.RunBlocks(8);
+        requireShown(33.0f);
+    }
+    surface.DispatchAction(synth::ui::Action::WithValue(FroggersActions::kSwing, "80"));
+    requireShown(50.0f);
+}
+
 TEST_CASE(bpm_slider_push_reaches_the_clock_diagnostics_publication_and_is_gated_by_the_context_sync_config) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
         /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("bpm_clock_diagnostics"));
@@ -2675,6 +2714,15 @@ TEST_CASE(narrow_layout_stacks_chrome_above_the_grid) {
         const float expectedBlockWidth = expectedRoot.width - 2.0f * synth_froggers::FroggersPageLayout::kMargin;
         REQUIRE_TRUE(std::fabs(chrome.width - expectedBlockWidth) < 0.01f);
         REQUIRE_TRUE(std::fabs(grid.width - expectedBlockWidth) < 0.01f);
+
+        // Every labelled slider keeps its own height and stays inside the
+        // chrome block.
+        for (const char* id : {synth_froggers::FroggersNodeIds::kSceneBlend, synth_froggers::FroggersNodeIds::kBpm,
+                               synth_froggers::FroggersNodeIds::kSwing, synth_froggers::FroggersNodeIds::kSwingLabel}) {
+            const synth::ui::Bounds box = AbsoluteBounds(tree, id);
+            REQUIRE_TRUE(box.height >= 22.0f);
+            REQUIRE_TRUE(FullyInside(box, chrome));
+        }
 
         // One node per Randomize/Reset button.
         for (const synth_froggers::FroggersCellMap::ButtonCell& button :
@@ -3542,12 +3590,10 @@ TEST_CASE(record_action_refused_while_stopped_shows_the_transport_notice) {
     const synth::ui::NodeTree beforeTree = surface.BuildTree();
     REQUIRE_TRUE(FindNodeById(beforeTree, synth_froggers::FroggersNodeIds::kTransportNotice) == nullptr);
 
-    // With no notice, the four plates' resolved bounds are exactly what
-    // they were on `main` before AppendTransportRow's cell became a Column
-    // (froggers.layout.left.transport.stack) wrapping the plates Row over
-    // the notice line -- read from that pre-Column build at the same
-    // default 900x712 config SynthRig itself uses (FroggersAppCore::
-    // Config()), so the restructure moved nothing the operator can see.
+    // With no notice, the four plates sit directly under the scope, one gap
+    // down, at their fixed size.
+    const synth::ui::Bounds scope = AbsoluteBounds(beforeTree, synth_froggers::FroggersNodeIds::kVcoScope);
+    const float plateY = scope.y + scope.height + synth_froggers::FroggersPageLayout::kGap;
     const synth::ui::Bounds playBoundsBefore =
         AbsoluteBounds(beforeTree, synth_froggers::FroggersNodeIds::kPlay);
     const synth::ui::Bounds stopBoundsBefore =
@@ -3556,13 +3602,13 @@ TEST_CASE(record_action_refused_while_stopped_shows_the_transport_notice) {
         AbsoluteBounds(beforeTree, synth_froggers::FroggersNodeIds::kFreeze);
     const synth::ui::Bounds recordBoundsBefore =
         AbsoluteBounds(beforeTree, synth_froggers::FroggersNodeIds::kRecord);
-    REQUIRE_TRUE(playBoundsBefore.x == 16.0f && playBoundsBefore.y == 238.0f &&
+    REQUIRE_TRUE(playBoundsBefore.x == 16.0f && std::fabs(playBoundsBefore.y - plateY) < 0.01f &&
                  playBoundsBefore.width == 28.0f && playBoundsBefore.height == 28.0f);
-    REQUIRE_TRUE(stopBoundsBefore.x == 58.0f && stopBoundsBefore.y == 238.0f &&
+    REQUIRE_TRUE(stopBoundsBefore.x == 58.0f && std::fabs(stopBoundsBefore.y - plateY) < 0.01f &&
                  stopBoundsBefore.width == 28.0f && stopBoundsBefore.height == 28.0f);
-    REQUIRE_TRUE(freezeBoundsBefore.x == 100.0f && freezeBoundsBefore.y == 238.0f &&
+    REQUIRE_TRUE(freezeBoundsBefore.x == 100.0f && std::fabs(freezeBoundsBefore.y - plateY) < 0.01f &&
                  freezeBoundsBefore.width == 28.0f && freezeBoundsBefore.height == 28.0f);
-    REQUIRE_TRUE(recordBoundsBefore.x == 142.0f && recordBoundsBefore.y == 238.0f &&
+    REQUIRE_TRUE(recordBoundsBefore.x == 142.0f && std::fabs(recordBoundsBefore.y - plateY) < 0.01f &&
                  recordBoundsBefore.width == 28.0f && recordBoundsBefore.height == 28.0f);
 
     // Rig's own default state: transport stopped, never Played.

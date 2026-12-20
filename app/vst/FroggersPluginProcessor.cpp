@@ -63,6 +63,7 @@ juce::String HostParamStableIdCrispy(std::size_t bankIx) {
 
 constexpr const char* kHostParamStableIdCrunchy = "crunchy";
 constexpr const char* kHostParamStableIdFreeze = "freeze";
+constexpr const char* kHostParamStableIdSwing = "swing";
 
 // DAW session-state persistence (PumpStatePersistence()): the patchName
 // field of the shared "sheaf.synth.patch" envelope (BuildPatchJSON,
@@ -78,6 +79,9 @@ constexpr const char* kSessionStatePatchName = "daw-session";
 // at every read/write site so the two never drift apart.
 constexpr const char* kSessionExtrasKey = "sessionExtras";
 constexpr const char* kFreezeLatchedKey = "freezeLatched";
+// The Swing amount, a whole percentage, beside the Freeze latch for the same
+// reason: it is not part of a patch.
+constexpr const char* kSwingPercentKey = "swingPercent";
 // Second sessionExtras sibling key: the operator's visible page (the page
 // FroggersUiSurface::CurrentPageIndex() reports as selected), so reopening
 // a saved DAW project restores the page the operator was last on. Same
@@ -1065,9 +1069,9 @@ void FroggersPluginProcessor::BuildHostParameterInventory() {
     // Sized from the model's OWN enumeration constants, never a hardcoded
     // literal (the governing spec's own "Count" requirement) -- 6
     // banks * 14 page parameters + 6 per-bank Crispy + 1 shared Crunchy + 1
-    // Freeze.
+    // Freeze + 1 Swing.
     hostParams_.reserve(synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank
-                         + synth_froggers::kFroggersPageCount + 1 + 1);
+                         + synth_froggers::kFroggersPageCount + 1 + 1 + 1);
 
     // JUCE's own versionHint doc comment (juce_ParameterID.h): "Influences
     // parameter ordering in Audio Unit plugins" -- a monotonically
@@ -1204,14 +1208,31 @@ void FroggersPluginProcessor::BuildHostParameterInventory() {
         hostParams_.push_back(std::move(entry));
     }
 
+    // Swing: driven through DispatchAction and read back from
+    // FroggersAppCore::SwingPercent(), for the reasons Freeze is above.
+    {
+        HostParamEntry entry;
+        entry.kind = HostParamEntry::Kind::kSwing;
+        entry.shadowNormalized = 0.0f;
+
+        auto* juceParam = new juce::AudioParameterFloat(
+            juce::ParameterID(kHostParamStableIdSwing, versionHint++), "Swing",
+            juce::NormalisableRange<float>(synth_froggers::kFroggersSwingMin, synth_froggers::kFroggersSwingMax,
+                                           synth_froggers::kFroggersSwingPerDetent),
+            synth_froggers::kFroggersSwingMin);
+        entry.juceParam = juceParam;
+        addParameter(juceParam);
+        hostParams_.push_back(std::move(entry));
+    }
+
     // Seed every entry's rawKnobValue with the value it was just registered
     // at (entry.shadowNormalized, set per-branch above), so the FIRST
     // PumpHostParameterBridge() pump -- which can land before ProcessBlock()
     // has ever run entry.coreParam->PopulateUIState(*entry.uiState) (see that
     // publish loop's own comment) -- reads the real starting value instead of
-    // UIState's zero-initialisation. Freeze has no uiState (this loop's own
-    // null check skips it); its branch reads FroggersAppCore::FreezeLatched()
-    // directly and needs no seed.
+    // UIState's zero-initialisation. Freeze and Swing have no uiState (this
+    // loop's own null check skips them); their branches read FroggersAppCore
+    // directly and need no seed.
     for (HostParamEntry& entry : hostParams_) {
         if (entry.uiState != nullptr) {
             entry.uiState->rawKnobValue.store(entry.shadowNormalized, std::memory_order_relaxed);
@@ -1323,6 +1344,26 @@ void FroggersPluginProcessor::PumpHostParameterBridge() {
             continue;
         }
 
+        if (entry.kind == HostParamEntry::Kind::kSwing) {
+            // Swing holds whole percentages, so the two sides are compared
+            // in those.
+            const auto percent = [&entry](float normalized) {
+                return std::round(entry.juceParam->convertFrom0to1(normalized));
+            };
+            const float shadowPercent = percent(entry.shadowNormalized);
+            const float hostPercent = percent(entry.juceParam->getValue());
+            const float corePercent = engine_.Application().SwingPercent();
+            if (hostPercent != shadowPercent) {
+                engine_.Application().PortableSurface().DispatchAction(synth::ui::Action::WithValue(
+                    synth_froggers::FroggersActions::kSwing, std::to_string(hostPercent)));
+                entry.shadowNormalized = entry.juceParam->convertTo0to1(hostPercent);
+            } else if (corePercent != shadowPercent) {
+                entry.shadowNormalized = entry.juceParam->convertTo0to1(corePercent);
+                entry.juceParam->setValueNotifyingHost(entry.shadowNormalized);
+            }
+            continue;
+        }
+
         const float hostValue = entry.juceParam->getValue();
         if (std::fabs(hostValue - entry.shadowNormalized) > kEpsilon) {
             // host -> core: resolves directly against entry.bankIx's own
@@ -1364,6 +1405,8 @@ void FroggersPluginProcessor::PumpHostParameterBridge() {
 void FroggersPluginProcessor::AttachSessionExtras(synth::JsonArena& arena, synth::JSON& root) {
     synth::JSON sessionExtras = arena.Object();
     sessionExtras.SetNew(kFreezeLatchedKey, arena.Boolean(engine_.Application().FreezeLatched()));
+    sessionExtras.SetNew(kSwingPercentKey,
+                         arena.Integer(static_cast<std::int64_t>(engine_.Application().SwingPercent())));
     sessionExtras.SetNew(
         kVisiblePageIndexKey,
         arena.Integer(static_cast<std::int64_t>(synth_froggers::FroggersVisiblePageIndex(engine_.Context()))));
@@ -1539,6 +1582,18 @@ void FroggersPluginProcessor::PumpStatePersistence() {
                     for (HostParamEntry& entry : hostParams_) {
                         if (entry.kind == HostParamEntry::Kind::kFreeze) {
                             entry.juceParam->setValueNotifyingHost(targetFreezeLatched ? 1.0f : 0.0f);
+                            break;
+                        }
+                    }
+                }
+                // Swing restores the way Freeze does, through its own host
+                // parameter. The surface clamps whatever the blob names.
+                const synth::JSON swingPercentJson = root.Get(kSessionExtrasKey).Get(kSwingPercentKey);
+                if (IsJsonInteger(swingPercentJson)) {
+                    for (HostParamEntry& entry : hostParams_) {
+                        if (entry.kind == HostParamEntry::Kind::kSwing) {
+                            entry.juceParam->setValueNotifyingHost(
+                                entry.juceParam->convertTo0to1(static_cast<float>(swingPercentJson.IntegerValue())));
                             break;
                         }
                     }

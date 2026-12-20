@@ -311,6 +311,9 @@ TEST_CASE(midi_app_action_walk_moves_the_state_the_screen_moves) {
                               std::fabs(rig.Engine().Context().clockDiagnostics->Snapshot().currentBpm - expected) <
                                   0.5,
                               "must set the displayed tempo to the midpoint of its range");
+        } else if (entry.action == synth_froggers::FroggersActions::kSwing) {
+            PushAppAction(rig, ix, 0.5f);
+            RequireForAction(entry, app.SwingPercent() == 25.0f, "must set Swing to the midpoint of its range");
         } else {
             PushAppAction(rig, ix, 0.0f);
             RequireForAction(entry, false, "no observable wired for this action in the test");
@@ -385,7 +388,7 @@ TEST_CASE(catalog_names_every_front_screen_action) {
         catalogActionNames.insert(entry.action);
     }
 
-    // Every FroggersActions constant, minus the six that are not
+    // Every FroggersActions constant, minus the seven that are not
     // MIDI-mappable actions -- each with the reason it is excluded:
     std::set<std::string> screenActionNames = {
         synth_froggers::FroggersActions::kPlay,          synth_froggers::FroggersActions::kStop,
@@ -394,8 +397,9 @@ TEST_CASE(catalog_names_every_front_screen_action) {
         synth_froggers::FroggersActions::kResetAll,      synth_froggers::FroggersActions::kResetPage,
         synth_froggers::FroggersActions::kPageSelect,    synth_froggers::FroggersActions::kPagePrevious,
         synth_froggers::FroggersActions::kPageNext,      synth_froggers::FroggersActions::kSceneSelect,
-        synth_froggers::FroggersActions::kBpm,
+        synth_froggers::FroggersActions::kBpm,           synth_froggers::FroggersActions::kSwing,
     };
+    // kSwingTurn       -- what an encoder turn aimed at kSwing dispatches, not a listed action.
     // kSceneBlend      -- offered as the library's own analog Scene Blend kind, not an app action.
     // kEncoderPress    -- the catalog's own encoderPressAction, not a listed action.
     // kEncoderDrag     -- the screen's mouse route into the library's ParamIncDec.
@@ -468,8 +472,8 @@ TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls)
     REQUIRE_TRUE(twister.config.encoderInput->turns.size() == 16);
     REQUIRE_TRUE(twister.config.encoderInput->pushes.size() == 16);
 
-    // Exactly two Twister turns carry a shifted job: Crunchy's, Scene
-    // blend, and Crispy's, Tempo. Every other turn and every push carries
+    // Exactly three Twister turns carry a shifted job: Crunchy's, Scene
+    // blend; Crispy's, Tempo; and the one left of Crispy's, Swing. Every other turn and every push carries
     // none.
     std::size_t twisterShiftedTurnCount = 0;
     std::optional<synth::EncoderShiftedJob> crunchyShiftedJob;
@@ -479,6 +483,9 @@ TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls)
             crunchyShiftedJob = turn.shiftedJob;
         } else if (turn.position == synth_froggers::kFroggersCrispySlot) {
             crispyShiftedJob = turn.shiftedJob;
+        } else if (turn.position == 13) {
+            REQUIRE_TRUE(turn.shiftedJob == synth::EncoderShiftedJob::AppAction);
+            REQUIRE_TRUE(turn.shiftedAppAction == synth_froggers::FroggersActions::kSwing);
         } else {
             REQUIRE_TRUE(turn.shiftedJob == synth::EncoderShiftedJob::None);
         }
@@ -486,7 +493,7 @@ TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls)
             ++twisterShiftedTurnCount;
         }
     }
-    REQUIRE_TRUE(twisterShiftedTurnCount == 2);
+    REQUIRE_TRUE(twisterShiftedTurnCount == 3);
     REQUIRE_TRUE(crunchyShiftedJob.has_value() && *crunchyShiftedJob == synth::EncoderShiftedJob::SceneBlend);
     REQUIRE_TRUE(crispyShiftedJob.has_value() && *crispyShiftedJob == synth::EncoderShiftedJob::TempoBpm);
     // Printed explicitly, not inferred from the count above: a loop that
@@ -727,6 +734,50 @@ TEST_CASE(twister_shift_turns_crispys_knob_into_the_tempo) {
 
     REQUIRE_TRUE(rig.Engine().Clock().TempoBpm() == tempoAfterShiftedTurn);
     REQUIRE_TRUE(app.Parameters().Crispy(synth_froggers::FroggersBankId::Audio).GetRaw(0) > crispyBefore);
+}
+
+// ---------------------------------------------------------------------------
+// twister_shift_turns_the_knob_left_of_crispy_into_swing
+// ---------------------------------------------------------------------------
+TEST_CASE(twister_shift_turns_the_knob_left_of_crispy_into_swing) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("twister_shift_swing"));
+    rig.RunBlocks(4);
+    synth_froggers::FroggersApp& app = rig.Application();
+
+    const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
+    const synth::MidiAppDeviceDefault& twister = RequireDeviceDefault(catalog, "froggers.twister");
+    synth::MidiControllerSlot slot;
+    slot.name = twister.id;
+    slot.kind = twister.kind;
+    slot.config = twister.config;
+    synth::MidiInstrumentConfig instrument;
+    REQUIRE_TRUE(instrument.AddController(std::move(slot)));
+    rig.InstallInstrumentForTest(std::move(instrument));
+
+    const auto turn = [&rig](std::uint8_t value) {
+        rig.SendMidi(0, synth::BasicMidi::CC(0, 0, 13, value));
+        rig.RunBlocks(kSettleBlocks);
+    };
+    const auto slot13 = [&app] {
+        return app.Parameters().PageParameter(synth_froggers::FroggersBankId::Audio, 13).GetRaw(0);
+    };
+    const float parameterBefore = slot13();
+    REQUIRE_TRUE(app.SwingPercent() == 0.0f);
+
+    rig.SendMidi(0, synth::BasicMidi::CC(0, 3, 13, 127));  // Shift down
+    turn(63);  // one detent back, at the bottom
+    REQUIRE_TRUE(app.SwingPercent() == 0.0f);
+    turn(65);  // one detent on
+    REQUIRE_TRUE(app.SwingPercent() == 1.0f);
+    app.SetSwingPercent(synth_froggers::kFroggersSwingMax);
+    turn(65);  // one detent on, at the top
+    REQUIRE_TRUE(app.SwingPercent() == synth_froggers::kFroggersSwingMax);
+    REQUIRE_TRUE(slot13() == parameterBefore);
+
+    rig.SendMidi(0, synth::BasicMidi::CC(0, 3, 13, 0));  // Shift up
+    turn(parameterBefore > 0.5f ? 63 : 65);
+    REQUIRE_TRUE(app.SwingPercent() == synth_froggers::kFroggersSwingMax);
+    REQUIRE_TRUE(slot13() != parameterBefore);
 }
 
 // ---------------------------------------------------------------------------

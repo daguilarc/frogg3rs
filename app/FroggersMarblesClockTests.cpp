@@ -14,6 +14,7 @@
 #include "FroggersModulation.hpp"
 #include "FroggersParameters.hpp"
 #include "FroggersRandomShVisualizer.hpp"
+#include "dsp/Swing.hpp"
 
 #include "synth/GangedRandomLfoVisualizer.hpp"
 #include "synth/ParameterModulation.hpp"
@@ -93,6 +94,58 @@ struct Fixture {
         slate.Prepare(48000.0);
     }
 };
+
+// -----------------------------------------------------------------------
+// The sample at which each quarter note of the swung position starts, over
+// `beats` quarter notes at 48 kHz and 120 BPM (24,000 samples each). `swing`
+// is asked for afresh at every sample. Along the way the position must move
+// forward and never jump: its fastest pace is twice the clock's.
+// -----------------------------------------------------------------------
+template <typename Swing>
+std::vector<std::size_t> SwungBeatStarts(std::size_t beats, Swing swing) {
+    constexpr std::size_t kSamplesPerQuarterNote = 24000;
+    dsp::SwingClock clock;
+    std::vector<std::size_t> starts;
+    double previous = -1.0;
+    for (std::size_t sample = 0; sample < beats * kSamplesPerQuarterNote; ++sample) {
+        const double position =
+            clock.Position(static_cast<double>(sample) / kSamplesPerQuarterNote, swing(sample));
+        REQUIRE_TRUE(position > previous);
+        REQUIRE_TRUE(sample == 0 || position - previous < 2.001 / kSamplesPerQuarterNote);
+        if (std::floor(position) > std::floor(previous)) {
+            REQUIRE_TRUE(std::floor(position) == std::floor(previous) + 1.0);
+            starts.push_back(sample);
+        }
+        previous = position;
+    }
+    return starts;
+}
+
+TEST_CASE(swing_delays_the_second_of_every_two_quarter_notes) {
+    const std::vector<std::size_t> hardest = SwungBeatStarts(4, [](std::size_t) { return 0.5f; });
+    REQUIRE_TRUE(hardest == std::vector<std::size_t>({0, 36000, 48000, 84000}));  // 0, 0.75, 1.0, 1.75 s
+    const std::vector<std::size_t> even = SwungBeatStarts(4, [](std::size_t) { return 0.0f; });
+    REQUIRE_TRUE(even == std::vector<std::size_t>({0, 24000, 48000, 72000}));
+
+    // At 0 the clock's own position comes back unchanged, bit for bit.
+    dsp::SwingClock clock;
+    for (double position : {0.0, 0.1, 1.0 / 3.0, 1.9999999, 7.3, 123456.789}) {
+        REQUIRE_TRUE(clock.Position(position, 0.0f) == position);
+    }
+}
+
+TEST_CASE(moving_swing_while_playing_loses_and_doubles_no_beat) {
+    // A slow sweep up and down its range, and a jump between the ends every
+    // 5,000 samples, which lands inside pairs on both sides of the late beat.
+    const std::vector<std::size_t> swept = SwungBeatStarts(64, [](std::size_t sample) {
+        return 0.25f - 0.25f * std::cos(static_cast<float>(sample) * 1.0e-5f);
+    });
+    const std::vector<std::size_t> jumped = SwungBeatStarts(64, [](std::size_t sample) {
+        return (sample / 5000) % 2 == 0 ? 0.0f : 0.5f;
+    });
+    REQUIRE_TRUE(swept.size() == 64);
+    REQUIRE_TRUE(jumped.size() == 64);
+}
 
 // -----------------------------------------------------------------------
 // Over N quarter notes each source ticks exactly N x its own rate (#1 ->

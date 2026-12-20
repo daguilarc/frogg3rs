@@ -35,8 +35,8 @@
 //     this rule.
 //   - A VALUE is last-writer-wins and unordered against commands: one
 //     atomic one thread writes for another to read. The routed-input
-//     signal, the Freeze latch and the Record arm are values the audio
-//     thread reads; the desired transport state is a value `PrepareToPlay`
+//     signal, the Freeze latch, the Swing amount and the Record arm are
+//     values the audio thread reads; the desired transport state is a value `PrepareToPlay`
 //     reads, on whichever thread calls `Engine::Prepare`.
 //   - An AUDIO-THREAD PUBLICATION is written by the audio thread for the UI
 //     to read once per block: the drill level shown in the header, whether
@@ -63,6 +63,7 @@
 #include "dsp/Limiter.hpp"
 #include "dsp/RecoveryTier.hpp"
 #include "dsp/Reverb.hpp"
+#include "dsp/Swing.hpp"
 #include "dsp/ExternalInput.hpp"
 #include "dsp/Vco.hpp"
 #include "dsp/VoiceEnvelope.hpp"
@@ -281,6 +282,12 @@ enum class FroggersCommand : std::size_t {
     kResetAll,
     kResetPage,
 };
+
+// The Swing slider's range in percent, shared with the MIDI catalog, and the
+// step one encoder detent is worth.
+inline constexpr float kFroggersSwingMin = 0.0f;
+inline constexpr float kFroggersSwingMax = 100.0f * dsp::kMaxSwing;
+inline constexpr float kFroggersSwingPerDetent = 1.0f;
 
 // What a routed external input does (openspec/specs/froggers-external-pass-through/spec.md):
 // None ignores it, Mod feeds only External Audio and External Audio EF, Pass
@@ -665,6 +672,14 @@ public:
         freezeLatched_.store(latched, std::memory_order_release);
     }
     bool FreezeLatched() const { return freezeLatched_.load(std::memory_order_acquire); }
+
+    // Swing, in percent of a quarter note (kFroggersSwingMin to
+    // kFroggersSwingMax): how late the second beat of each pair sounds.
+    // Written by the surface, read once per block by ProcessBlock().
+    void SetSwingPercent(float percent) {
+        swingPercent_.store(std::clamp(percent, kFroggersSwingMin, kFroggersSwingMax), std::memory_order_release);
+    }
+    float SwingPercent() const { return swingPercent_.load(std::memory_order_acquire); }
 
     // The ONE gate every stop-edge
     // teardown site reads -- ForceReleaseAll(), the six `stoppedKnob`
@@ -1109,6 +1124,8 @@ public:
         if (quarterNotesPerSample) *quarterNotesPerSample /= kEngineFactor;
         modulation_.PrepareBlockClock(quarterNotesPerSample);
 
+        const float swing = SwingPercent() / 100.0f;
+
         // `block.outputs` is `AudioBlock`'s own field
         // (External/Sheaf/projects/synth/include/synth/AppContext.hpp)
         // -- set once for the whole callback, never reassigned inside this
@@ -1136,13 +1153,17 @@ public:
             // containment-safe Try accessor). Gated open for the first half
             // of every quarter note, closed for the second half; closed
             // outright whenever the transport isn't running or the block has
-            // no clock plan.
+            // no clock plan. Swing moves where the second of each pair of
+            // quarter notes falls (dsp/Swing.hpp).
             const std::optional<double> transportQuarterNotes =
                 TransportQuarterNotesAt(block, absoluteOutputSample);
             bool gateOpen = false;
             if (transportQuarterNotes.has_value()) {
-                const double phase = *transportQuarterNotes - std::floor(*transportQuarterNotes);
+                const double position = swingClock_.Position(*transportQuarterNotes, swing);
+                const double phase = position - std::floor(position);
                 gateOpen = phase >= 0.0 && phase < 0.5;
+            } else {
+                swingClock_.Reset();
             }
             // Measured in the built app: the drone "lasts only a few
             // seconds" if only the stop-edge teardown is suppressed -- that
@@ -1412,6 +1433,7 @@ public:
                 if (transportRunningNow) {
                     auto position = transportQuarterNotes;
                     if (position && quarterNotesPerSample) *position += phase * *quarterNotesPerSample;
+                    if (position) position = swingClock_.Position(*position, swing);
                     modulation_.Step(vcoDrive(0), vcoDrive(1), vcoDrive(2), position,
                         externalAudioInputView.SampleOrSilence(0, frame));
                 }
@@ -2697,6 +2719,12 @@ private:
     // button's latch. Defaults false so a fresh app's Delay stays on the
     // ordinary clamped-encoder path until the operator latches it.
     std::atomic<bool> freezeLatched_{false};
+
+    // Value: written by the message thread (SetSwingPercent()), read once per
+    // block by the audio thread. Not part of a patch, like the tempo.
+    std::atomic<float> swingPercent_{kFroggersSwingMin};
+    // Audio-thread-only.
+    dsp::SwingClock swingClock_;
 
     // A bounded mono capture buffer of what the
     // operator hears (post-limiter, pre-channel-fanout -- see the capture

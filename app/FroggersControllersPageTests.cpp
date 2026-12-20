@@ -344,14 +344,14 @@ TEST_CASE(twister_crunchy_turn_row_shows_its_shifted_scene_blend) {
 
     synth::MidiConfigViewModel vm;
     vm.SetMessageCatalog(synth::MakeUISystemMessageChoices(catalog));
+    vm.SetAnalogActionCatalog(synth::MakeAnalogAppActionChoices(catalog));
     vm.Rebuild(instrument, connection);
 
     const std::vector<synth::MidiMappingRowVM> rows = vm.SectionRows(twisterIx, synth::MidiConfigSection::Encoders);
 
     // ReconstructEncoderBlocks keeps a turn with a shifted job out of any
-    // block, so Crunchy's turn and Crispy's turn (the only two with one)
-    // are each their own row and the other fourteen still read as one
-    // block.
+    // block, so Crunchy's turn, Crispy's and the one left of Crispy's are
+    // each their own row and the other thirteen still read as one block.
     std::size_t blockCount = 0;
     std::size_t individualCount = 0;
     std::size_t crunchyRowIx = rows.size();
@@ -372,7 +372,7 @@ TEST_CASE(twister_crunchy_turn_row_shows_its_shifted_scene_blend) {
         }
     }
     REQUIRE_TRUE(blockCount == 1);
-    REQUIRE_TRUE(individualCount == 2);
+    REQUIRE_TRUE(individualCount == 3);
     REQUIRE_TRUE(crunchyRowIx < rows.size());
     REQUIRE_TRUE(crispyRowIx < rows.size());
 
@@ -388,6 +388,20 @@ TEST_CASE(twister_crunchy_turn_row_shows_its_shifted_scene_blend) {
     REQUIRE_TRUE(crispyHasShiftField);
     REQUIRE_TRUE(vm.EncoderTurnShiftedJobIndex(twisterIx, synth::MidiConfigSection::Encoders, crispyRowIx) == 2);
 
+    // The turn left of Crispy's reads Swing, the app's own choice after the
+    // three every app has.
+    std::size_t swingRowIx = rows.size();
+    for (std::size_t ix = 0; ix < rows.size(); ++ix) {
+        if (rows[ix].group == RowGroup::EncoderTurn && rows[ix].kind != Kind::Block &&
+            rows[ix].label.find("pos 13") != std::string::npos) {
+            swingRowIx = ix;
+        }
+    }
+    REQUIRE_TRUE(swingRowIx < rows.size());
+    const std::vector<std::string> jobs = vm.EncoderTurnShiftedJobLabels();
+    REQUIRE_TRUE(jobs == std::vector<std::string>({"(none)", "Scene Blend", "BPM", "Swing"}));
+    REQUIRE_TRUE(vm.EncoderTurnShiftedJobIndex(twisterIx, synth::MidiConfigSection::Encoders, swingRowIx) == 3);
+
     // The existing field edit on Crunchy's row still commits and leaves
     // Crispy's shifted job alone.
     synth::MidiInstrumentConfig committed;
@@ -398,6 +412,17 @@ TEST_CASE(twister_crunchy_turn_row_shows_its_shifted_scene_blend) {
                 synth::EncoderShiftedJob::None);
     REQUIRE_TRUE(committed.controllers[twisterIx].config.encoderInput->turns[14].shiftedJob ==
                 synth::EncoderShiftedJob::TempoBpm);
+
+    // Choosing Swing for another turn stores the action's name.
+    {
+        synth::MidiInstrumentConfig swung;
+        std::string swungReason;
+        REQUIRE_TRUE(vm.ApplyMappingEdit(twisterIx, synth::MidiConfigSection::Encoders, crispyRowIx,
+                                         Field::ShiftAction, 3.0, swung, &swungReason));
+        const synth::EncoderMidiMapping& edited = swung.controllers[twisterIx].config.encoderInput->turns[14];
+        REQUIRE_TRUE(edited.shiftedJob == synth::EncoderShiftedJob::AppAction);
+        REQUIRE_TRUE(edited.shiftedAppAction == synth_froggers::FroggersActions::kSwing);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -449,7 +474,7 @@ TEST_CASE(twister_row_saved_before_the_shifted_turn_gains_it_on_restore) {
         }
         turn.shiftedJob = synth::EncoderShiftedJob::None;
     }
-    REQUIRE_TRUE(shiftedBefore == 2);
+    REQUIRE_TRUE(shiftedBefore == 3);
 
     synth::MidiInstrumentConfig backing;
     REQUIRE_TRUE(backing.AddController(std::move(slot)));
@@ -524,7 +549,7 @@ TEST_CASE(twister_row_saved_before_the_shifted_turn_gains_it_on_restore) {
             }
         }
         REQUIRE_TRUE(blockCount == 1);
-        REQUIRE_TRUE(individualCount == 2);
+        REQUIRE_TRUE(individualCount == 3);
         REQUIRE_TRUE(crunchyRowIx < rows.size());
         REQUIRE_TRUE(crispyRowIx < rows.size());
         REQUIRE_TRUE(surface.ViewModel().EncoderTurnShiftedJobIndex(

@@ -209,6 +209,12 @@ inline constexpr const char* kBpmGroup = "froggers.bpm.group";
 // slider cannot be a caption. Both stay hand-rolled TOGETHER.
 inline constexpr const char* kBpmLabel = "froggers.bpm.label";
 
+// Row 7 of the left block: the Swing slider with its label below it, the same
+// shape as rows 5 and 6.
+inline constexpr const char* kSwing = "froggers.swing";
+inline constexpr const char* kSwingGroup = "froggers.swing.group";
+inline constexpr const char* kSwingLabel = "froggers.swing.label";
+
 inline constexpr const char* kVcoScope = "froggers.scope.vco";
 
 // The string value is a stored wire identifier (a node id a saved layout
@@ -256,6 +262,11 @@ inline constexpr const char* kPageNext = "froggers.bank.next";
 inline constexpr const char* kSceneSelect = "froggers.scene.select";
 inline constexpr const char* kSceneBlend = "froggers.scene.blend";
 inline constexpr const char* kBpm = "froggers.bpm";
+// Sets Swing to its value, a percentage.
+inline constexpr const char* kSwing = "froggers.swing";
+// Moves Swing by its value, a signed count of encoder detents at
+// kFroggersSwingPerDetent each.
+inline constexpr const char* kSwingTurn = "froggers.swing.turn";
 inline constexpr const char* kEncoderPress = "froggers.encoder.press";
 inline constexpr const char* kEncoderDrag = "froggers.encoder.drag";
 // Cycles the plugin's input-channel selection to the next option in the
@@ -521,20 +532,21 @@ static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
 // under the outer split Row, AppendLeftBlock()/AppendRightBlock()), not one
 // shared grid: each has its own row count and its own gap total, so a given
 // row index does not land at the same y-coordinate in both (the left
-// column's 5 rows split 6 weight-units across 4 gaps; the right column's,
+// column's 6 rows split kLeftRows' weights across 5 gaps; the right column's,
 // since the header row was added, splits 6 weight-units plus one
 // fixed-height row across 6 gaps). The two tables below are listed side by
 // side for readability, not
 // because their rows align pixel-for-pixel.
 //
-//   LEFT (L1-L2, 5 rows, weights sum to 6):
-//   1 | Scope (weight 2, spans rows 1-2's worth of height)
+//   LEFT (L1-L2, 6 rows, weights in kLeftRows):
+//   1 | Scope (weight 1.4)
 //   2 | Play | Stop
-//   3 | Scene 1 | Scene 2
+//   3 | Scene 1 | Scene 2 (weight 0.5)
 //   4 | Scene blend (label below)
 //   5 | BPM (label below)
-//   Rows 4 and 5 are the same shape on purpose: both labels
-//   below, both sliders one declared width -- see AppendLabelledSlider() for
+//   6 | Swing (label below)
+//   Rows 4 to 6 are the same shape on purpose: every label
+//   below, every slider one declared width -- see AppendLabelledSlider() for
 //   why.
 //
 //   RIGHT (E1-E4, 7 rows -- the header row added row 2, all others renumbered
@@ -553,7 +565,7 @@ static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
 //   stacks the two blocks vertically instead of placing them side by
 //   side): each block spans the full reported width, rows 7 and 8 above
 //   are not emitted, and their four buttons become a second column inside
-//   the LEFT block, beside the Scope/Transport/Scenes/blend/BPM stack,
+//   the LEFT block, beside the Scope/Transport/Scenes/blend/BPM/Swing stack,
 //   with an empty slot (FroggersNodeIds::kSidebarSlot, named by
 //   FroggersUiSurface::SidebarSlot()) reserving the room below them for
 //   Sheaf's own runtime sidebar:
@@ -563,14 +575,12 @@ static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
 //     | Scene blend  | Reset all
 //     | BPM          |
 struct FroggersCellMap {
-    enum class LeftKind { Scope, Transport, Scenes, SceneBlend, Bpm };
+    enum class LeftKind { Scope, Transport, Scenes, SceneBlend, Bpm, Swing };
     enum class RightKind { PageTabs, Header, EncoderRow, Randomize, Reset };
 
     struct LeftRow {
         LeftKind kind;
-        // Vertical share of the left column's 6 row-units (a span, exactly
-        // like a horizontal `Extent::Weight` span within a row -- the Scope
-        // row is 2 units tall, matching rows 1-2 of the table above).
+        // Vertical share of the left column, in the units of kLeftRows.
         float rowWeight;
     };
     struct RightRow {
@@ -585,12 +595,16 @@ struct FroggersCellMap {
         const char* action;
     };
 
-    static constexpr std::array<LeftRow, 5> kLeftRows = {{
-        {LeftKind::Scope, 2.0f},
+    // A labelled slider needs 64 px, so at the 640x480 probe size, where the
+    // rows share 378 px, the weights can sum to at most 5.9. The Scenes row
+    // takes half a unit because its buttons are 28 px tall at any size.
+    static constexpr std::array<LeftRow, 6> kLeftRows = {{
+        {LeftKind::Scope, 1.4f},
         {LeftKind::Transport, 1.0f},
-        {LeftKind::Scenes, 1.0f},
+        {LeftKind::Scenes, 0.5f},
         {LeftKind::SceneBlend, 1.0f},
         {LeftKind::Bpm, 1.0f},
+        {LeftKind::Swing, 1.0f},
     }};
 
     // Extent 7 -> 8 for the Reset row. This is a FIXED-extent
@@ -1325,6 +1339,9 @@ private:
             case FroggersCellMap::LeftKind::Bpm:
                 AppendBpmGroup(builder, row.rowWeight);
                 return;
+            case FroggersCellMap::LeftKind::Swing:
+                AppendSwingGroup(builder, row.rowWeight);
+                return;
         }
     }
 
@@ -1594,20 +1611,21 @@ private:
     // Row 5: the Scene-blend slider with its label BELOW it -- a hand-rolled
     // Label rather than a `ControlStyle::caption`, since caption can only
     // lead. Row 6 (BPM) has the identical shape: its label sits below too.
-    // ROWS 5 AND 6 SHARE THIS ONE EMITTER.
+    // ROWS 5, 6 AND 7 (SWING) SHARE THIS ONE EMITTER.
     //
-    // One container kind (`Column`), one declared slider width, called twice.
+    // One container kind (`Column`), one declared slider width, called three
+    // times.
     // There is deliberately **no placement parameter and no branch on
     // container kind**: both labels sit BELOW their slider. Two separate
-    // emitters would let the two sliders drift into different containers (a
+    // emitters would let the sliders drift into different containers (a
     // Column vs. a Row) with different default widths, so "how wide is this
     // slider" would be answered by which container it happened to live in
     // rather than by a declared property.
     //
-    // The two labels are visually symmetric (both below) on purpose -- do
+    // The labels are visually symmetric (all below) on purpose -- do
     // not make BPM's label trail its slider while scene-blend's stays below;
     // a trailing label reads as belonging to whichever control sits next to
-    // it, which is why both are placed directly beneath their own slider
+    // it, which is why each is placed directly beneath its own slider
     // instead.
     //
     // `emitControl` receives the shared slider style, so the width is read
@@ -1672,6 +1690,21 @@ private:
                              [this](synth::ui::Builder& b, const synth::ui::ControlStyle& sliderStyle) {
                                  AppendBpmControl(b, sliderStyle);
                              });
+    }
+
+    // Row 7: the Swing slider. Editable whatever sets the tempo: an outside
+    // clock says when beats fall, and Swing still delays the second of each
+    // pair.
+    void AppendSwingGroup(synth::ui::Builder& builder, float rowWeight) const {
+        const float percent = app_ != nullptr ? app_->SwingPercent() : kFroggersSwingMin;
+        AppendLabelledSlider(
+            builder, rowWeight, FroggersNodeIds::kSwingGroup,
+            [percent](synth::ui::Builder& b, const synth::ui::ControlStyle& sliderStyle) {
+                constexpr const char* kLabel = "SWING %";
+                b.Slider(FroggersNodeIds::kSwing, kLabel, percent, kFroggersSwingMin, kFroggersSwingMax,
+                         kFroggersSwingPerDetent, synth::ui::Action::Named(FroggersActions::kSwing), sliderStyle);
+                b.Label(FroggersNodeIds::kSwingLabel, kLabel, synth::ui::ControlStyle{});
+            });
     }
 
     // Read-only/inert (a StatusText) while slaved to external MIDI clock, an
@@ -2564,6 +2597,15 @@ private:
                     static_cast<float>(FroggersParseSize(action.value, 0))));
                 return;
             }
+        }
+        if (action.name == FroggersActions::kSwing) {
+            app_->SetSwingPercent(std::round(FroggersParseFloat(action.value, kFroggersSwingMin)));
+            return;
+        }
+        if (action.name == FroggersActions::kSwingTurn) {
+            app_->SetSwingPercent(app_->SwingPercent() +
+                                  FroggersParseFloat(action.value, 0.0f) * kFroggersSwingPerDetent);
+            return;
         }
         if (action.name == FroggersActions::kBpm) {
             // Belt-and-suspenders -- the slider itself renders as a

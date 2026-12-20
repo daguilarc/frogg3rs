@@ -644,11 +644,11 @@ private:
     // parameters + 6 per-bank Crispy + 1 shared Crunchy the model's own
     // enumeration produces (FroggersParameterModel -- see
     // BuildHostParameterInventory()'s own comment for how this is computed,
-    // never hardcoded), plus one more for Freeze (not a ParameterManager
-    // parameter at all -- see the Freeze branch of that method and of
-    // PumpHostParameterBridge()).
+    // never hardcoded), plus one each for Freeze and Swing (not
+    // ParameterManager parameters at all -- see their branches of that
+    // method and of PumpHostParameterBridge()).
     struct HostParamEntry {
-        enum class Kind { kPageParam, kCrispy, kCrunchy, kFreeze };
+        enum class Kind { kPageParam, kCrispy, kCrunchy, kFreeze, kSwing };
 
         Kind kind = Kind::kPageParam;
         // Non-owning: juce::AudioProcessor::addParameter() (called once, in
@@ -657,10 +657,9 @@ private:
         // destroyed -- same lifetime contract as every other
         // juce::AudioProcessorParameter this codebase adds.
         juce::RangedAudioParameter* juceParam = nullptr;
-        // Null only for kind == kFreeze -- Freeze is not a ParameterManager
-        // parameter (see PumpHostParameterBridge()'s own comment on why its
-        // bridge goes through DispatchAction(kFreeze)/FreezeLatched()
-        // instead of this pointer).
+        // Null only for kFreeze and kSwing, which are not ParameterManager
+        // parameters: their bridge goes through DispatchAction() and
+        // FreezeLatched()/SwingPercent() instead of this pointer.
         synth::Parameter* coreParam = nullptr;
 
         // Addressing for the host -> core write direction (see
@@ -673,9 +672,9 @@ private:
         // exactly one BankSlot; it contributes only the encoder layout used
         // to resolve position). kCrunchy's bankIx is arbitrary (0): the SAME
         // Parameter object is registered at position 15 in every bank's own
-        // top-level mapping, so any bankIx resolves it. kFreeze needs
-        // neither field -- it bypasses the BankSlot/ParameterManager surface
-        // entirely.
+        // top-level mapping, so any bankIx resolves it. kFreeze and
+        // kSwing need neither field -- they bypass the
+        // BankSlot/ParameterManager surface entirely.
         std::size_t bankIx = 0;
         std::size_t position = 0;
 
@@ -688,8 +687,8 @@ private:
         // PumpHostParameterBridge()'s core -> host branch actually compares
         // against the shadow (see that method's own comment on why). Both
         // are atomic (ParameterModulation.hpp), safe for exactly this
-        // cross-thread read/publish split. Null only for kind == kFreeze
-        // (FreezeLatched() is already its own atomic -- no UIState needed).
+        // cross-thread read/publish split. Null only for kFreeze and
+        // kSwing (each is already its own atomic -- no UIState needed).
         std::unique_ptr<synth::Parameter::UIState> uiState;
 
         // Message-thread-owned: the value BOTH sides last agreed on (either

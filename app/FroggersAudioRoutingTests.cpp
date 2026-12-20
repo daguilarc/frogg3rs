@@ -1939,6 +1939,50 @@ TEST_CASE(gate_period_tracks_tempo_change) {
 }
 
 // -----------------------------------------------------------------------
+// Swing heard at the output: the first sound after each silence is a note.
+// At 750 BPM a quarter note is 3,840 samples; at 50% the second of each two
+// is 1,920 samples late, and the first is where it was.
+// -----------------------------------------------------------------------
+TEST_CASE(swing_moves_every_second_note_at_the_output) {
+    const auto onsets = [](float percent) {
+        Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("swing_onsets"));
+        synth_froggers::FroggersParameterModel& model = rig.Application().Parameters();
+        for (const std::size_t release : {3u, 7u, 11u}) {
+            model.PageParameter(synth_froggers::FroggersBankId::Envelope, release).SceneCenter(0) = 0.0f;
+        }
+        rig.Application().SetSwingPercent(percent);
+        REQUIRE_TRUE(rig.Engine().Clock().SetTempoBpm(750.0));
+        rig.StartAt(0);
+        rig.RunBlocks(128);
+
+        constexpr std::size_t kSilence = 300;
+        std::vector<std::size_t> found;
+        std::size_t quiet = kSilence;
+        const auto& output = rig.Output();
+        for (std::size_t sample = 0; sample < output.size(); ++sample) {
+            if (std::fabs(output[sample].channels[0]) > 1.0e-3f) {
+                if (quiet >= kSilence) {
+                    found.push_back(sample);
+                }
+                quiet = 0;
+            } else {
+                ++quiet;
+            }
+        }
+        return found;
+    };
+    const std::vector<std::size_t> even = onsets(0.0f);
+    const std::vector<std::size_t> swung = onsets(50.0f);
+    REQUIRE_TRUE(even.size() >= 8);
+    REQUIRE_TRUE(swung.size() >= 8);
+    constexpr double kTolerance = 120.0;  // 2.5 ms: an oscillator's phase at the onset moves the crossing
+    for (std::size_t note = 0; note < 8; ++note) {
+        const double moved = static_cast<double>(swung[note]) - static_cast<double>(even[note]);
+        REQUIRE_TRUE(std::fabs(moved - (note % 2 == 0 ? 0.0 : 1920.0)) < kTolerance);
+    }
+}
+
+// -----------------------------------------------------------------------
 // A dedicated missing-clock-plan test: a zero-frame or rejected-commit
 // callback (block.clockPlan == nullptr) does not fault and leaves the
 // gate closed. Hand-builds a synth::AudioBlock with

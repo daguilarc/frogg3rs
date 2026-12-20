@@ -82,7 +82,7 @@
     {
       "position": 13,
       "turn": "Slot 13",
-      "shiftedTurn": "(none)",
+      "shiftedTurn": "Swing",
       "push": "Drill"
     },
     {
@@ -279,7 +279,9 @@
             "type": "cc"
           },
           "slotIx": 0,
-          "position": 13
+          "position": 13,
+          "shiftedJob": "appAction",
+          "shiftedAppAction": "froggers.swing"
         },
         {
           "control": {

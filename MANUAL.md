@@ -122,6 +122,13 @@ envelopes on every beat. This app takes no MIDI note input. The Play plate swaps
 while the transport runs and back to idle once it stops, the same swap Freeze and Record show while
 latched or armed.
 
+**Swing**, the slider under BPM, makes every second beat late, for a long-short shuffle. The number is how
+late, as a percentage of one beat: 0 is even, about 33 makes the long beat twice the short one, and 50,
+the most, makes it three times the short one. The first beat of each two stays on time, so the tempo does
+not change. The envelopes and the five stepped random sources follow it; the smooth one does not. Moving
+the slider takes effect when the next two beats begin. Swing is not saved in patches, and Randomize and
+Reset leave it alone.
+
 **Stop** fades all three voices out over about 50 ms whatever the Release knobs are set to, so Stop
 always reads as immediate, and clears the Delay/Reverb tails once every voice has gone silent.
 
@@ -353,7 +360,8 @@ control mapped on the plugin's own Controllers page — a shifted Crispy turn on
 Twister, below), the APC40 mkII's master fader (Akai APC40 mkII (Generic), below), or any other control
 mapped to the BPM action — does nothing there, because a plugin cannot set its host's tempo. To change
 the tempo from a controller, map that control to Live's own tempo control through Live's MIDI mapping
-instead (Remote switch on, above).
+instead (Remote switch on, above). Swing is not part of the host's tempo, so it still works in the plugin: move
+it with its slider, a mapped control or its host parameter. The DAW project saves it.
 
 **Controllers** works as it does in the standalone (MIDI controllers, below): each row opens its own
 MIDI input and output ports directly, the same way a standalone row does, so a controller reaches the
@@ -368,7 +376,7 @@ that port's **Remote** switch on; with the switch on, a control that a Live mapp
 both map moves both targets.
 
 **Host parameters.** Every parameter — each page's 14 page parameters, its own Crispy, the one shared
-Crunchy, and Freeze — is exposed to the host as a standard automatable plugin parameter, so a DAW's own
+Crunchy, Freeze, and Swing — is exposed to the host as a standard automatable plugin parameter, so a DAW's own
 MIDI-learn/CC-mapping targets one of these the same way it would target any other plugin parameter. The
 plugin's own controller rows are the only route a controller reaches the instrument through; the host's
 MIDI buffer is accepted but never read for this.
@@ -485,7 +493,7 @@ knob's modulation exactly like an on-screen press), Play, Stop, Freeze, Record, 
 Randomize Page, Reset All, Reset Page, Page 1 to 6, Page Previous, Page Next, Scene 1 and Scene 2
 (which set the scene blend to 0 and 1), the scene blend itself (an analog control), BPM (an analog
 control, or a shifted encoder turn, 30 to 300; in the plugin, tempo is mapped in the DAW instead —
-see Plugin, above), **Hold Drill**, **Shift**, and gestures (see Gestures, below).
+see Plugin, above), Swing (an analog control, or a shifted encoder turn, 0 to 50), **Hold Drill**, **Shift**, and gestures (see Gestures, below).
 Buttons can be addressed by CC or by note number; analog controls by CC.
 
 ### Editing a field
@@ -565,7 +573,7 @@ a press paired with a second job under Shift:
 
 ![The MIDI Fighter Twister's 16 encoders and six side buttons, labelled with the job each one does as the preset works](assets/manual/twister-preset.png)
 
-![The same layout with Shift held: each side button's shifted press, Shift itself marked as held, Crunchy's knob reading Scene Blend, and Crispy's knob reading BPM](assets/manual/twister-preset-shift.png)
+![The same layout with Shift held: each side button's shifted press, Shift itself marked as held, Crunchy's knob reading Scene Blend, Crispy's knob reading BPM, and the knob left of Crispy reading Swing](assets/manual/twister-preset-shift.png)
 
 | Button | Press | Shift + press |
 |---|---|---|
@@ -576,12 +584,14 @@ a press paired with a second job under Shift:
 | Right middle | Randomize Page | Randomize All |
 | Right bottom | Shift | (none) |
 
-Two of the sixteen encoders carry a shifted job too. Crunchy's own knob: turning it moves Crunchy
+Three of the sixteen encoders carry a shifted job too. Crunchy's own knob: turning it moves Crunchy
 while Shift is released and moves the scene blend while Shift is held; the same turn moves Crunchy
 again the moment Shift releases. Crispy's own knob: turning it moves Crispy while Shift is released
 and moves the tempo while Shift is held, by the same amount whichever parameter page is on screen
 (in the plugin, tempo is mapped in the DAW instead; see Plugin, above); the same turn moves Crispy
-again the moment Shift releases. No other Twister encoder has a shifted job.
+again the moment Shift releases. The knob left of Crispy: turning it while Shift is held moves Swing by 1
+per click, on every page and in the plugin too; with Shift released it moves its own parameter. No other
+Twister encoder has a shifted job.
 
 A Twister row whose mappings diverge from its preset shows Restore, which reinstalls the preset's
 complete mapping (see Reading a controller row, above).
