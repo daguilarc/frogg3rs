@@ -293,6 +293,12 @@ struct AppContext {
     MidiInstrumentConfig* instrument = nullptr;              // message thread only
     const MidiInstrumentConfig* defaultInstrument = nullptr; // immutable after init
     const RuntimeConfig* config = nullptr;          // immutable after construction
+    // The host-injected data paths (see RuntimeDataPaths), read by an app that
+    // keeps files of its own under dataRoot. The pointed-to value is the
+    // owning Engine's and is set once by the host before Start; read it from
+    // the message thread. Null in a context that never constructs a real
+    // Engine, and a path inside it is empty when the host injected none.
+    const RuntimeDataPaths* dataPaths = nullptr;
     ParameterManager::UIState* uiState = nullptr;   // null during Init; set before MIDI/audio/UI start
     // Init-only topology declaration; Engine owns this manager. Do not use it
     // for application runtime mutation after Engine finalizes grid topology.

@@ -3,6 +3,11 @@
 ### Requirement: A stopped recording is offered for saving under today's date on every host that records
 WHEN a recording stops with captured audio, THE app SHALL encode it as a stereo 16-bit WAV file, name it with the current local date in the form `YYYY-MM-DD` and a `.wav` extension, computed when the recording stops, and hand it to the runtime as a file export carrying the name, the media type, the bytes or the file holding them and, when anything other than the operator ended the capture, a note saying why. Only the browser build SHALL have a length limit, of 30 minutes. A capture the length limit stops SHALL be handed over the same way without a stop press, and arming a new take SHALL hand over an unsaved one first. The app SHALL do this the same way on every host; how the file is saved is the host's: THE standalone SHALL open its save dialog on that name in the user's documents folder, keep its overwrite warning, and show the note in its completion message; THE browser build SHALL offer the file as a download under that name. A recording SHALL never be captured and then discarded for want of a host that saves it.
 
+<!-- RESTATES-EXCEPT
+whose bytes begin with the RIFF header and decode to the captured frame count
+  keeps: named for today with `.wav`
+-->
+
 #### Scenario: The app queues one named export per stopped recording
 - **WHEN** Play, Record and Record are dispatched with the transport running
 - **THEN** exactly one file export is pending, named for today with `.wav`, whose contents, from its bytes or from the file it names, begin with the RIFF header, state two channels, and decode to the captured frame count

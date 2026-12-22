@@ -197,6 +197,7 @@ public:
         context_.instrument = &instrumentConfig_;
         context_.defaultInstrument = &defaultInstrumentConfig_;
         context_.config = &config_;
+        context_.dataPaths = &dataPaths_;
         context_.uiState = nullptr;
         context_.gridManager = &gridManager_;
         context_.now = timestampProvider_;
@@ -727,7 +728,8 @@ public:
         // thread; drain every one it has queued this tick and hand it to
         // whatever handler the host installed. With no handler installed,
         // the export is still taken (never retained for a later tick) and
-        // logged so a session log shows what was dropped.
+        // logged so a session log shows what was dropped; a file it names is
+        // deleted, since no host will ever save or cancel it.
         if constexpr (HasFileExports<App>) {
             while (std::optional<FileExport> fileExport = app_.TakePendingFileExport()) {
                 if (fileExportHandler_) {
@@ -735,6 +737,7 @@ public:
                 } else {
                     INFO("MessageThreadTick: dropping file export with no handler installed name=%s",
                          fileExport->fileName.c_str());
+                    DiscardFileExport(*fileExport);
                 }
             }
         }

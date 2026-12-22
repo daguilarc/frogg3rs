@@ -5,9 +5,11 @@
 #include "synth/PortableUIBuilders.hpp"
 #include <concepts>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -95,15 +97,57 @@ concept HasMidiCatalog = requires(const T app) {
     { app.MidiCatalog() } -> std::same_as<MidiAppCatalog>;
 };
 
-// A file an app hands to its host: name, media type, bytes and a note the
-// host may show beside the saved file. Produced on the message thread and
-// never touched by the audio thread.
+// A file an app hands to its host: name, media type, the contents and a note
+// the host may show beside the saved file. The contents are either `bytes` or,
+// when `filePath` is not empty, the file it names, for a take too long to hold
+// in memory. A host that is handed a file owns it from then on: it moves the
+// file to where the user chose (MoveFileExport) or deletes it when the user
+// cancels (DiscardFileExport). Produced on the message thread and never
+// touched by the audio thread.
 struct FileExport {
     std::string fileName;
     std::string mediaType;
     std::vector<std::uint8_t> bytes;
     std::string note;
+    std::filesystem::path filePath;
 };
+
+// Moves the file a FileExport names to `destination`, replacing what is
+// there. It renames when it can and copies then deletes when it cannot (the
+// destination is on another volume). The named file is gone on success and
+// left where it was on failure. `rename` is the rename to try first, a
+// parameter so a test can stand in for a refusal across volumes.
+template <typename Rename>
+inline std::error_code MoveFileExport(const FileExport& fileExport, const std::filesystem::path& destination,
+                                      Rename rename) {
+    std::error_code ec;
+    rename(fileExport.filePath, destination, ec);
+    if (!ec) {
+        return {};
+    }
+    std::filesystem::copy_file(fileExport.filePath, destination,
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        return ec;
+    }
+    std::filesystem::remove(fileExport.filePath, ec);
+    return ec;
+}
+
+inline std::error_code MoveFileExport(const FileExport& fileExport, const std::filesystem::path& destination) {
+    return MoveFileExport(fileExport, destination,
+                          [](const std::filesystem::path& from, const std::filesystem::path& to,
+                             std::error_code& ec) { std::filesystem::rename(from, to, ec); });
+}
+
+// Deletes the file a FileExport names; a no-op for an export carried by bytes.
+inline void DiscardFileExport(const FileExport& fileExport) {
+    if (fileExport.filePath.empty()) {
+        return;
+    }
+    std::error_code ignored;
+    std::filesystem::remove(fileExport.filePath, ignored);
+}
 
 // Optional file-export hook: an app that declares it queues exports and
 // the engine takes each one once per message-thread tick and hands it to

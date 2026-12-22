@@ -4598,6 +4598,38 @@ TEST_CASE(engine_takes_a_file_export_with_no_handler_and_logs_it) {
     REQUIRE_TRUE(FileExportTestApp::pending.empty());
 }
 
+TEST_CASE(engine_deletes_the_file_a_dropped_file_export_names) {
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "sheaf-engine-dropped-export";
+    std::filesystem::remove_all(scratch);
+    std::filesystem::create_directories(scratch);
+    const std::filesystem::path named = scratch / "take.wav";
+    std::ofstream(named, std::ios::binary) << "audio";
+
+    FileExportTestApp::pending.clear();
+    synth::FileExport dropped;
+    dropped.fileName = "dropped.wav";
+    dropped.mediaType = "audio/wav";
+    dropped.filePath = named;
+    FileExportTestApp::pending.push_back(std::move(dropped));
+
+    synth::Engine<FileExportTestApp> engine([] { return std::uint64_t{0}; });
+    engine.Initialize();
+    REQUIRE_TRUE(std::filesystem::exists(named));
+
+    engine.MessageThreadTick();
+
+    REQUIRE_TRUE(FileExportTestApp::pending.empty());
+    REQUIRE_TRUE(!std::filesystem::exists(named));
+    std::filesystem::remove_all(scratch);
+}
+
+TEST_CASE(engine_context_carries_the_data_paths_the_host_injected) {
+    synth::Engine<FileExportTestApp> engine([] { return std::uint64_t{0}; });
+    engine.SetRuntimeDataPaths(synth::RuntimeDataPaths::FromDataRoot("/tmp/sheaf-data-root-probe"));
+    REQUIRE_TRUE(engine.Context().dataPaths != nullptr);
+    REQUIRE_TRUE(engine.Context().dataPaths->dataRoot == std::filesystem::path("/tmp/sheaf-data-root-probe"));
+}
+
 TEST_CASE(engine_calls_the_app_message_thread_tick_once_per_tick) {
     MessageThreadTickTestApp::tickCount = 0;
     MessageThreadTickTestApp::tickThreads.clear();

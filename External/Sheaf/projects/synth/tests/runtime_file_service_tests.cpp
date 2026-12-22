@@ -1,6 +1,9 @@
+#include "synth/AppConcepts.hpp"
 #include "synth/RuntimeFileService.hpp"
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -116,6 +119,76 @@ void TestRawBrowserActionsRemainSurfaceOwned()
     Require(harness.calls.empty(), "raw Save As and Load do not invoke patch operations");
 }
 
+std::filesystem::path WriteTake(const std::filesystem::path& folder, const std::string& name, const std::string& contents)
+{
+    std::filesystem::create_directories(folder);
+    const std::filesystem::path path = folder / name;
+    std::ofstream(path, std::ios::binary) << contents;
+    return path;
+}
+
+std::string ReadAll(const std::filesystem::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+void TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel()
+{
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "sheaf-file-export-tests";
+    std::filesystem::remove_all(scratch);
+    const std::filesystem::path takes = scratch / "takes";
+    const std::filesystem::path chosen = scratch / "chosen";
+    std::filesystem::create_directories(chosen);
+
+    // Saved: the file is at the chosen place with its contents, gone from takes/.
+    synth::FileExport saved;
+    saved.fileName = "2026-12-21.wav";
+    saved.filePath = WriteTake(takes, "saved-take.wav", "saved-contents");
+    const std::filesystem::path savedTo = chosen / saved.fileName;
+    Require(!synth::MoveFileExport(saved, savedTo), "a saved take moves without an error");
+    Require(ReadAll(savedTo) == "saved-contents", "the saved take is at the chosen place with its contents");
+    Require(!std::filesystem::exists(saved.filePath), "the saved take is gone from takes/");
+
+    // Saved over an existing file: replaced, as the dialog's overwrite warning allows.
+    synth::FileExport replacing;
+    replacing.filePath = WriteTake(takes, "replacing-take.wav", "newer-contents");
+    Require(!synth::MoveFileExport(replacing, savedTo), "a take replaces a file already at the chosen place");
+    Require(ReadAll(savedTo) == "newer-contents", "the replaced file holds the new take");
+    Require(!std::filesystem::exists(replacing.filePath), "the replacing take is gone from takes/");
+
+    // Saved to another volume: the rename is refused, so it is copied then deleted.
+    synth::FileExport crossVolume;
+    crossVolume.filePath = WriteTake(takes, "cross-volume-take.wav", "cross-volume-contents");
+    const std::filesystem::path crossTo = chosen / "cross.wav";
+    const auto refuseRename = [](const std::filesystem::path&, const std::filesystem::path&, std::error_code& ec) {
+        ec = std::make_error_code(std::errc::cross_device_link);
+    };
+    Require(!synth::MoveFileExport(crossVolume, crossTo, refuseRename), "a take moves across volumes without an error");
+    Require(ReadAll(crossTo) == "cross-volume-contents", "the take copied across volumes holds its contents");
+    Require(!std::filesystem::exists(crossVolume.filePath), "the take copied across volumes is gone from takes/");
+
+    // A save that cannot happen leaves the take where it was.
+    synth::FileExport unsaveable;
+    unsaveable.filePath = WriteTake(takes, "unsaveable-take.wav", "kept-contents");
+    Require(static_cast<bool>(synth::MoveFileExport(unsaveable, chosen / "no-such-folder" / "x.wav", refuseRename)),
+            "a save into a missing folder reports an error");
+    Require(ReadAll(unsaveable.filePath) == "kept-contents", "a failed save keeps the take");
+
+    // Cancelled: the file is gone.
+    synth::FileExport cancelled;
+    cancelled.filePath = WriteTake(takes, "cancelled-take.wav", "cancelled-contents");
+    synth::DiscardFileExport(cancelled);
+    Require(!std::filesystem::exists(cancelled.filePath), "a cancelled take is deleted");
+
+    // An export carried by bytes names no file: discarding it touches nothing.
+    synth::FileExport byBytes;
+    byBytes.bytes = {1, 2, 3};
+    synth::DiscardFileExport(byBytes);
+
+    std::filesystem::remove_all(scratch);
+}
+
 }  // namespace
 
 int main()
@@ -123,5 +196,6 @@ int main()
     TestRefreshProjectsPatchState();
     TestDispatchMapsDirectAndConfirmedActions();
     TestRawBrowserActionsRemainSurfaceOwned();
+    TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel();
     return 0;
 }

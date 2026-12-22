@@ -128,6 +128,13 @@ LOOP_BIN := $(BUILD_DIR)/froggers_loop_tests
 SURFACE_SOURCES := $(APP_DIR)/FroggersSurfaceTests.cpp
 SURFACE_BIN := $(BUILD_DIR)/froggers_surface_tests
 
+# --- record-to-disk tests (openspec/changes/record-to-disk) -----------
+# Drives the take recorder directly into sinks the tests control, and
+# FroggersApp through synth_rig::SynthRig for the one case that needs the
+# whole app.
+RECORD_TO_DISK_SOURCES := $(APP_DIR)/FroggersRecordToDiskTests.cpp
+RECORD_TO_DISK_BIN := $(BUILD_DIR)/froggers_record_to_disk_tests
+
 # --- MIDI catalog tests -----------------------------------------------
 # Drives FroggersApp through synth_rig::SynthRig, same convention as
 # SURFACE_BIN above -- pushing MessageIn::AppAction/ParamPush on
@@ -393,6 +400,10 @@ $(DSP_TEST_BIN): $(DSP_TEST_SOURCES) | $(BUILD_DIR)
 $(SURFACE_BIN): $(SURFACE_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(SURFACE_SOURCES) $(SHEAF_LIB) -o $@
 
+# --- record-to-disk target ----------------------------------------------------
+$(RECORD_TO_DISK_BIN): $(RECORD_TO_DISK_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(RECORD_TO_DISK_SOURCES) $(SHEAF_LIB) -o $@
+
 # --- MIDI catalog target -------------------------------------------------------
 $(MIDI_CATALOG_BIN): $(MIDI_CATALOG_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(MIDI_CATALOG_SOURCES) $(SHEAF_LIB) -o $@
@@ -417,7 +428,7 @@ check-catalog-covers-screen-actions:
 	@bash $(APP_DIR)/check_catalog_covers_screen_actions.sh "$(APP_DIR)" \
 	    kSceneBlend kEncoderPress kEncoderDrag kInputSelect kViewportWidth kViewportMobileWeb kInputMode
 
-test: check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift $(TEST_BIN) $(MONO_VALIDATION_BIN) $(DSP_TEST_BIN) $(PARAMETER_MODEL_BIN) $(MODULATION_BIN) $(AUDIO_ROUTING_BIN) $(VISUALIZER_BIN) $(SCOPE_ADVANCE_INDEX_BIN) $(MARBLES_CLOCK_BIN) $(LOOP_BIN) $(SURFACE_BIN) $(MIDI_CATALOG_BIN) $(CONTROLLERS_PAGE_BIN)
+test: check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift $(TEST_BIN) $(MONO_VALIDATION_BIN) $(DSP_TEST_BIN) $(PARAMETER_MODEL_BIN) $(MODULATION_BIN) $(AUDIO_ROUTING_BIN) $(VISUALIZER_BIN) $(SCOPE_ADVANCE_INDEX_BIN) $(MARBLES_CLOCK_BIN) $(LOOP_BIN) $(SURFACE_BIN) $(RECORD_TO_DISK_BIN) $(MIDI_CATALOG_BIN) $(CONTROLLERS_PAGE_BIN)
 	$(TEST_BIN)
 	$(MONO_VALIDATION_BIN)
 	$(DSP_TEST_BIN)
@@ -429,6 +440,7 @@ test: check-no-juce check-no-firmware-includes check-microphone-usage check-cata
 	$(MARBLES_CLOCK_BIN)
 	$(LOOP_BIN)
 	$(SURFACE_BIN)
+	$(RECORD_TO_DISK_BIN)
 	$(MIDI_CATALOG_BIN)
 	$(CONTROLLERS_PAGE_BIN)
 

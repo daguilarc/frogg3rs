@@ -41,7 +41,7 @@
 //   - An AUDIO-THREAD PUBLICATION is written by the audio thread for the UI
 //     to read once per block: the drill level shown in the header, whether
 //     the last randomize drew short, and the recorded frame count and
-//     truncation flag.
+//     the reason a take stopped on its own.
 //
 // One member is outside this rule and says so at its declaration:
 // `recordWriterInBlock_`, the Record writer handshake the audio thread
@@ -55,6 +55,7 @@
 #include "synth/DspEngineRate.hpp"
 #include "FroggersModulation.hpp"
 #include "FroggersParameters.hpp"
+#include "FroggersTakeRecorder.hpp"
 #include "FroggersTransferFunctionVisualizer.hpp"
 
 #include "dsp/Delay.hpp"
@@ -86,22 +87,16 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <chrono>       // QueueRecordingExport's local-date file name.
 #include <cmath>
-#include <condition_variable>  // FroggersExportEncoder's worker wait.
 #include <cstdio>   // Stop diagnostic (stopDiagBlocks_): std::fprintf.
 #include <cstdlib>  // Stop diagnostic (stopDiagEnabled_): std::getenv.
 #include <cstddef>
-#include <cstdint>      // EncodeWavPcm16Mono's byte/sample types.
-#include <ctime>        // QueueRecordingExport's local-date file name.
-#include <deque>    // FroggersExportEncoder's job/finished-export queues.
+#include <cstdint>
 #include <limits>
-#include <memory>   // recordBuffer_'s std::unique_ptr<float[]>.
-#include <mutex>    // FroggersExportEncoder's own mutex.
+#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
-#include <thread>   // FroggersExportEncoder's worker thread.
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -142,129 +137,6 @@ inline bool FroggersTransportIsRunning(const synth::AppContext* context) {
 inline bool FroggersExternallyClocked(const synth::AppContext* context) {
     return context != nullptr && context->syncConfiguration && context->syncConfiguration().receiveClock;
 }
-
-// Forward-declared so QueueRecordingExport() (below, inside the class) can
-// call it -- the definition (a pure std:: WAV encoder) sits after the class,
-// beside its own tests' idiom of exercising it standalone; see its own
-// comment there.
-inline std::vector<std::uint8_t> EncodeWavPcm16Mono(std::span<const float> samples, float sampleRate);
-
-// Encodes a finished take to WAV on its own thread, so a long take's Stop
-// never holds the UI/message thread for the encode
-// (QueueRecordingExport()'s own comment covers moving the recorded buffer
-// out instead of copying it). EnsureStarted() is called by the first ArmRecording()
-// only -- an app with no Record (the plugin) never starts a thread here.
-// One mutex, held only to push or pop a job or a finished export, never
-// during an encode; the worker waits on a condition variable between jobs.
-class FroggersExportEncoder {
-public:
-    // A queued take: its sample storage, moved out of recordBuffer_ (never
-    // copied) with the capacity it was allocated at, the frame count
-    // actually recorded within it, and what the finished export should be
-    // named/noted.
-    struct Job {
-        std::unique_ptr<float[]> storage;
-        std::size_t capacity = 0;
-        std::uint64_t frameCount = 0;
-        float sampleRate = 0.0f;
-        std::string fileName;
-        std::string note;
-    };
-    // A finished encode: the FileExport QueueRecordingExport used to build
-    // itself before this class existed, plus the job's storage and capacity
-    // handed back so TakePendingFileExport() can return it to
-    // recordBuffer_.
-    struct FinishedExport {
-        synth::FileExport fileExport;
-        std::unique_ptr<float[]> storage;
-        std::size_t capacity = 0;
-    };
-
-    FroggersExportEncoder() = default;
-    FroggersExportEncoder(const FroggersExportEncoder&) = delete;
-    FroggersExportEncoder& operator=(const FroggersExportEncoder&) = delete;
-    ~FroggersExportEncoder() {
-        if (thread_.joinable()) {
-            {
-                const std::lock_guard<std::mutex> lock(mutex_);
-                stop_ = true;
-            }
-            cv_.notify_all();
-            thread_.join();
-        }
-    }
-
-    // UI/message thread, from ArmRecording() only. A no-op once the thread
-    // already exists.
-    void EnsureStarted() {
-        if (!thread_.joinable()) {
-            thread_ = std::thread([this] { WorkerLoop(); });
-        }
-    }
-
-    // UI/message thread, from QueueRecordingExport() only.
-    void Enqueue(Job job) {
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            jobs_.push_back(std::move(job));
-        }
-        cv_.notify_one();
-    }
-
-    // UI/message thread. One finished export in the order Enqueue() queued
-    // it (one worker thread, one queue each way), or nullopt if none has
-    // completed yet.
-    std::optional<FinishedExport> TakeFinished() {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        if (finished_.empty()) {
-            return std::nullopt;
-        }
-        FinishedExport result = std::move(finished_.front());
-        finished_.pop_front();
-        return result;
-    }
-
-    // How many jobs the worker has finished encoding so far -- test-only,
-    // so a case can wait for an encode to actually run rather than racing
-    // it.
-    std::uint64_t EncodedCount() const { return encodedCount_.load(std::memory_order_acquire); }
-
-private:
-    void WorkerLoop() {
-        while (true) {
-            Job job;
-            {
-                std::unique_lock<std::mutex> lock(mutex_);
-                cv_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
-                if (jobs_.empty()) {
-                    return;  // only reachable via stop_, the wait's own predicate
-                }
-                job = std::move(jobs_.front());
-                jobs_.pop_front();
-            }
-            // The encode itself runs with no lock held.
-            synth::FileExport fileExport;
-            fileExport.fileName = job.fileName;
-            fileExport.mediaType = "audio/wav";
-            fileExport.bytes =
-                EncodeWavPcm16Mono(std::span<const float>(job.storage.get(), job.frameCount), job.sampleRate);
-            fileExport.note = job.note;
-            {
-                const std::lock_guard<std::mutex> lock(mutex_);
-                finished_.push_back(FinishedExport{std::move(fileExport), std::move(job.storage), job.capacity});
-            }
-            encodedCount_.fetch_add(1, std::memory_order_release);
-        }
-    }
-
-    std::thread thread_;
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    bool stop_ = false;
-    std::deque<Job> jobs_;
-    std::deque<FinishedExport> finished_;
-    std::atomic<std::uint64_t> encodedCount_{0};
-};
 
 // The app's own command numbers for the presses that travel on
 // `synth::AppContext::uiBus` as `synth::MessageIn::AppCommand` (Sheaf never
@@ -717,42 +589,33 @@ public:
     // is what makes it reachable again, not a bug being reintroduced.
     bool TransportTeardownActive(bool running) const { return !running && !FreezeLatched(); }
 
-    // Arms/stops a bounded mono capture of
-    // what the operator hears. UI-thread call. Refuses while the transport
-    // is stopped -- v1 precedent for the wording
-    // (b9a8199^:desktop/Source/MainComponent.cpp:201, reference only, not
-    // ported): exactly "Press Play before recording." via
-    // RecordRefusalReason() below.
-    // Allocation happens here, on the UI thread, never on the audio thread
-    // -- `capacityFramesOverride` lets tests bound the buffer far below the
-    // real kMaxRecordSeconds*sampleRate_ cap (~345 MB at 30 minutes/48kHz);
-    // production callers pass the default (0). The buffer is only
-    // reallocated when it does not exist yet or the requested capacity
-    // changed; a re-arm at the same capacity reuses it. Zeroing is spread
-    // over parts (kCapturePrepareFramesPerPart's own comment): this call
-    // does the one part that covers the buffer's start, so the audio thread
-    // never first-touches an unprepared page at the very beginning of a
-    // take, and MessageThreadTick() (below) prepares the rest across later
-    // ticks, well ahead of the audio thread's real-time write position.
+    // Arms a capture of what the operator hears, in stereo. UI-thread call.
+    // Refuses while the transport is stopped -- exactly "Press Play before
+    // recording." via RecordRefusalReason() below -- and when the take has
+    // nowhere to go. On the standalone and Android the take is written to a
+    // file in `<dataRoot>/takes/` as it records and has no length limit; in
+    // the browser it is held in memory and stops at 30 minutes
+    // (FroggersTakeRecorder's own comment covers both modes).
+    // Allocation happens here, on the UI thread, never on the audio thread --
+    // `capacityFramesOverride` lets tests bound the in-memory buffer far below
+    // the real 30 minutes (~346 MB at 48 kHz); production callers pass the
+    // default (0). A re-arm at the same in-memory capacity reuses the buffer,
+    // which MessageThreadTick() (below) zeroes across ticks, so the audio
+    // thread never first-touches an unprepared page.
     bool ArmRecording(std::size_t capacityFramesOverride = 0) {
         if (!FroggersTransportIsRunning(context_)) {
             recordRefusalReason_ = kRecordRefusalReason;
             return false;
         }
-        // A take is exported only after an arm, so the worker thread is
-        // started here, lazily, the first time this ever succeeds -- an app
-        // with no Record (the plugin) never starts one. A no-op on every
-        // later call.
-        exportEncoder_.EnsureStarted();
-        // Disarm first, with sequential consistency, before touching
-        // recordBuffer_ below -- see recordWriterInBlock_'s own comment for
-        // why both this store and the wait's load must be seq_cst. Then wait
-        // for a block that might already have read the old armed state to
+        // Disarm first, with sequential consistency, before touching the
+        // recorder below -- see recordWriterInBlock_'s own comment for why
+        // both this store and the wait's load must be seq_cst. Then wait for
+        // a block that might already have read the old armed state to
         // finish: recordWriterInBlock_ brackets ProcessBlock()'s whole
         // per-sample loop, so once this read sees it false, that block is
-        // done touching recordBuffer_ (or never armed at all this call) and
-        // replacing it below is safe. At most one block long (5.3 ms at 256
-        // frames/48 kHz); never spins while no block is running, since
+        // done pushing frames (or never armed at all this call) and
+        // replacing the take below is safe. At most one block long (5.3 ms at
+        // 256 frames/48 kHz); never spins while no block is running, since
         // recordWriterInBlock_ starts false and only ProcessBlock() sets it
         // true.
         recordArmed_.store(false, std::memory_order_seq_cst);
@@ -760,28 +623,25 @@ public:
         }
         // A Record press that beats the engine's own per-tick
         // TakePendingFileExport() poll (see that method's own comment) would
-        // otherwise have this call's reallocation below wipe out a
-        // truncated capture that was never exported -- flush it first so a
-        // fresh take never wipes an unsaved one.
+        // otherwise start a new take over one that stopped by itself and was
+        // never exported -- flush it first so a fresh take never wipes an
+        // unsaved one.
         QueueTruncatedExportIfPending();
-        const std::size_t capacityFrames = capacityFramesOverride != 0
-            ? capacityFramesOverride
-            : static_cast<std::size_t>(kMaxRecordSeconds * hostSampleRate_);
-        if (recordBuffer_ == nullptr || capacityFrames != recordCapacityFrames_) {
-            // Uninitialized storage, not zero-filled here: make_unique_for_overwrite
-            // leaves the pages untouched, so first touch is this call's own
-            // PrepareNextCaptureBufferPart() below and MessageThreadTick()'s
-            // later ones, spread over parts instead of one zeroing pass
-            // across the whole capacity at allocation.
-            recordBuffer_ = std::make_unique_for_overwrite<float[]>(capacityFrames);
-            recordCapacityFrames_ = capacityFrames;
-            recordPreparedFrames_ = 0;
+        const std::filesystem::path takesDir =
+            context_ != nullptr && context_->dataPaths != nullptr && !context_->dataPaths->dataRoot.empty()
+                ? context_->dataPaths->dataRoot / "takes"
+                : std::filesystem::path{};
+        switch (recorder_.Begin(hostSampleRate_, takesDir, capacityFramesOverride)) {
+            case FroggersTakeRecorder::BeginResult::Ok:
+                break;
+            case FroggersTakeRecorder::BeginResult::NoFolder:
+                recordRefusalReason_ = kRecordNoFolderReason;
+                return false;
+            case FroggersTakeRecorder::BeginResult::CannotCreate:
+                recordRefusalReason_ = kRecordCannotCreateReason;
+                return false;
         }
-        PrepareNextCaptureBufferPart();
-        recordFrames_.store(0, std::memory_order_release);
-        recordTruncated_.store(false, std::memory_order_release);
         recordRefusalReason_ = nullptr;
-        captureExported_ = false;
         recordArmed_.store(true, std::memory_order_release);
         return true;
     }
@@ -789,11 +649,14 @@ public:
     // succeeded (or has never been called).
     const char* RecordRefusalReason() const { return recordRefusalReason_; }
 
+    // Chooses where a take is kept: a file (Disk, the default) or memory
+    // (Memory, the browser build's default). Call before arming.
+    void SetCaptureMode(FroggersTakeRecorder::Mode mode) { recorder_.SetMode(mode); }
+    // Where Disk takes are written; empty means a file in the take folder.
+    // For tests that stand in for the disk.
+    void SetTakeSinkFactory(TakeSinkFactory factory) { recorder_.SetSinkFactory(std::move(factory)); }
+
     // UI-thread call to end a capture -- clears the armed flag only.
-    // Captured data stays readable afterward via RecordedAudio()/
-    // RecordedFrameCount() below (v1 precedent for the truncation wording,
-    // reference only: "Recording stopped at the 30-minute limit.",
-    // b9a8199^:desktop/Source/MainComponent.cpp:219).
     // seq_cst, not release: QueueRecordingExport()'s own comment (below)
     // argues that only seq_cst on both sides of both flags closes the
     // window where the audio thread's block still reads armed=true after
@@ -802,13 +665,14 @@ public:
     // comment rules out.
     void StopRecording() { recordArmed_.store(false, std::memory_order_seq_cst); }
 
-    // Read-back for the capture (UI thread). Safe to call while still armed
-    // (reads whatever has been written so far).
-    std::span<const float> RecordedAudio() const {
-        return std::span<const float>(recordBuffer_.get(), RecordedFrameCount());
-    }
-    std::uint64_t RecordedFrameCount() const { return recordFrames_.load(std::memory_order_acquire); }
-    bool RecordingTruncated() const { return recordTruncated_.load(std::memory_order_acquire); }
+    // Read-back for the capture (UI thread). The in-memory take's samples,
+    // left then right per frame; empty for a take that is written to a file.
+    std::span<const std::int16_t> RecordedPcm16() const { return recorder_.MemoryPcm(); }
+    std::uint64_t RecordedFrameCount() const { return recorder_.Frames(); }
+    // Whether the take stopped at the browser's 30-minute limit.
+    bool RecordingTruncated() const { return recorder_.GetEnding() == FroggersTakeRecorder::Ending::Limit; }
+    // Why the take stopped on its own, or None.
+    FroggersTakeRecorder::Ending RecordEnding() const { return recorder_.GetEnding(); }
     float RecordSampleRate() const { return hostSampleRate_; }
 
     // Whether a capture is currently armed -- the
@@ -821,91 +685,50 @@ public:
     // Queues the just-stopped recording as a file export -- called by the
     // SURFACE (FroggersUiSurface::HandleAction) once it decides a stop
     // counted as "finished with data," never internally by StopRecording()
-    // itself. UI-thread call: moves the captured samples (not a copy) into a
-    // job for exportEncoder_'s worker thread, which encodes them to WAV off
-    // this thread and names the file from today's local date; the finished
-    // export reaches the host's engine through TakePendingFileExport() below
-    // once the worker is done, to hand to whatever it installed through
-    // Engine::SetFileExportHandler -- this class only names and encodes the
-    // file; the host decides how (and whether) to save it.
+    // itself. UI-thread call: names the take from today's local date and
+    // hands it to the recorder, which finishes the file (or encodes the
+    // in-memory take off this thread); the finished export reaches the
+    // host's engine through TakePendingFileExport() below once it is done,
+    // to hand to whatever it installed through Engine::SetFileExportHandler
+    // -- this class only names the file; the host decides how (and whether)
+    // to save it.
     void QueueRecordingExport() {
-        // Same handshake ArmRecording() uses before touching recordBuffer_/
-        // recordCapacityFrames_ (see recordWriterInBlock_'s own comment for
-        // the ordering argument): recordArmed_ is already false by every
-        // caller's own guard (QueueTruncatedExportIfPending's
-        // !RecordArmed(), or the surface's Stop, which calls
-        // StopRecording() first), but the audio thread may still be
-        // finishing the block that saw the old armed state, and this call
-        // moves recordBuffer_ out from under it.
+        // Same handshake ArmRecording() uses before touching the recorder
+        // (see recordWriterInBlock_'s own comment for the ordering
+        // argument): recordArmed_ is already false by every caller's own
+        // guard (QueueTruncatedExportIfPending's !RecordArmed(), or the
+        // surface's Stop, which calls StopRecording() first), but the audio
+        // thread may still be finishing the block that saw the old armed
+        // state, and this call takes the take out from under it.
         while (recordWriterInBlock_.load(std::memory_order_seq_cst)) {
         }
-
-        const std::time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-        char dateBuffer[16] = {};
-        std::strftime(dateBuffer, sizeof(dateBuffer), "%Y-%m-%d", std::localtime(&now));
-
-        FroggersExportEncoder::Job job;
-        job.storage = std::move(recordBuffer_);
-        job.capacity = recordCapacityFrames_;
-        job.frameCount = RecordedFrameCount();
-        job.sampleRate = RecordSampleRate();
-        job.fileName = std::string(dateBuffer) + ".wav";
-        job.note = RecordingTruncated() ? "stopped at the 30-minute limit" : "";
-        // recordBuffer_ is now null; the audio thread's bound check reads
-        // recordCapacityFrames_ before ever indexing it, so zeroing the
-        // capacity here (recordArmed_ already false) keeps that check safe
-        // even for a block already past the wait above with a stale read.
-        recordCapacityFrames_ = 0;
-        recordPreparedFrames_ = 0;
-        exportEncoder_.Enqueue(std::move(job));
-        captureExported_ = true;
+        recorder_.Finish();
     }
     // Satisfies synth::HasFileExports -- the engine calls this once per
     // message-thread tick and hands whatever comes back to the handler the
-    // host installed. Flushes a truncated capture first (see
+    // host installed. Flushes a take that stopped by itself first (see
     // QueueTruncatedExportIfPending()'s own comment): the audio thread
-    // disarms on its own the instant it hits the cap, so no Stop/Record
-    // press ever follows to queue that capture's export -- this poll is the
-    // only place left that can pick it up. Returns at most one finished
-    // export per call, in the order QueueRecordingExport() queued them; a
-    // take still encoding returns nullopt until a later tick's poll finds
-    // it done.
+    // disarms on its own the instant a take ends, so no Stop/Record press
+    // ever follows to queue that take's export -- this poll is the only place
+    // left that can pick it up. Returns at most one finished export per call,
+    // in the order QueueRecordingExport() queued them; a take still being
+    // finished returns nullopt until a later tick's poll finds it done.
     std::optional<synth::FileExport> TakePendingFileExport() {
         QueueTruncatedExportIfPending();
-        std::optional<FroggersExportEncoder::FinishedExport> finished = exportEncoder_.TakeFinished();
-        if (!finished.has_value()) {
-            return std::nullopt;
-        }
-        // The storage returns to recordBuffer_ only when nothing has armed
-        // a newer take into it already; otherwise it is simply freed here
-        // (finished->storage going out of scope). Its prepared count is set
-        // to its own capacity, so a re-arm at the same capacity reuses it
-        // with no further PrepareNextCaptureBufferPart() work -- a take
-        // stopped so early that its buffer had not finished preparing when
-        // it was queued (PrepareNextCaptureBufferPart() does not run while
-        // a buffer is away encoding, since recordCapacityFrames_ reads 0
-        // then) is treated as prepared anyway; only a reused buffer's
-        // still-unprepared tail, in that narrow case, can still first-touch
-        // on the audio thread the way the unfixed code always did.
-        if (recordBuffer_ == nullptr) {
-            recordCapacityFrames_ = finished->capacity;
-            recordBuffer_ = std::move(finished->storage);
-            recordPreparedFrames_ = recordCapacityFrames_;
-        }
-        return std::move(finished->fileExport);
+        return recorder_.TakeExport();
     }
 
     // Satisfies synth::HasMessageThreadTick -- the engine calls this once
     // per message-thread tick, after the file exports above are drained
     // (Engine::MessageThreadTick's own comment). Prepares the next part of
-    // the capture buffer (PrepareNextCaptureBufferPart() below) so a long
-    // take's zeroing never lands on the UI thread in one block.
+    // the in-memory capture buffer (FroggersTakeRecorder::PrepareStep()) so
+    // its zeroing never lands on the UI thread in one block.
     void MessageThreadTick() {
         // Leading is switched off while the tempo comes from outside: MIDI
         // clock received, or a DAW's tempo in the plugin, which engages the
         // same receive-clock setting (FroggersPluginProcessor.cpp).
         externalTempo_.store(FroggersExternallyClocked(context_), std::memory_order_relaxed);
-        PrepareNextCaptureBufferPart();
+        recorder_.PrepareStep();
         PrepareLoopMemoryPart();
     }
 
@@ -929,11 +752,12 @@ public:
     // Surface: true once after a refused take, so it shows the notice.
     bool TakeLoopRefusal() { return loopTakeRefused_.exchange(false, std::memory_order_acq_rel); }
 
-    // How many takes exportEncoder_'s worker has actually encoded --
-    // test-only, same "TestXxx() convention read-only, measurement not
-    // control" as TestDelay()/TestReverb() above, so a case can wait for a
-    // real encode to have run rather than racing the worker thread.
-    std::uint64_t TestExportEncoderCount() const { return exportEncoder_.EncodedCount(); }
+    // How many in-memory takes the recorder's encode worker has actually
+    // encoded -- test-only, same "TestXxx() convention read-only,
+    // measurement not control" as TestDelay()/TestReverb() above, so a case
+    // can wait for a real encode to have run rather than racing the worker
+    // thread.
+    std::uint64_t TestExportEncoderCount() const { return recorder_.EncodedCount(); }
 
     // Audio-thread publication, once per block from ProcessBlock()'s
     // existing end-of-block section below -- lets the surface (message
@@ -1219,9 +1043,9 @@ public:
         const bool hasOutputs = block.outputs != nullptr;
 
         // Brackets this whole per-sample loop (cleared again just after it,
-        // below) so ArmRecording() never resizes recordBuffer_ while this
-        // call might still be writing into it or reading its size -- see
-        // recordWriterInBlock_'s own comment for the ordering argument.
+        // below) so ArmRecording() never replaces the take while this call
+        // might still be pushing frames into it -- see recordWriterInBlock_'s
+        // own comment for the ordering argument.
         recordWriterInBlock_.store(true, std::memory_order_seq_cst);
         // Read once per block, not once per sample, and held for the whole
         // block -- same reasoning and same std::memory_order_seq_cst as the
@@ -1592,17 +1416,13 @@ public:
                                          std::max(std::fabs(sample.l), std::fabs(sample.r)));
             }
 
-            // Capture hook -- post-limiter, and still a mono buffer. The chain
-            // is stereo now, so what is recorded is the same fold a mono
-            // device gets rather than one channel of a pair, which would
-            // silently drop half the signal from every recording.
+            // Capture hook -- post-limiter, both channels as the device gets
+            // them. A take that has ended on its own (the browser's limit, a
+            // full ring, a failed write) refuses the frame, and the arm
+            // flag goes down with it; the message thread's next poll exports
+            // what was captured.
             if (recordArmedThisBlock && transportRunningNow) {
-                const std::uint64_t recordedSoFar = recordFrames_.load(std::memory_order_acquire);
-                if (recordedSoFar < recordCapacityFrames_) {
-                    recordBuffer_[recordedSoFar] = 0.5f * (sample.l + sample.r);
-                    recordFrames_.store(recordedSoFar + 1, std::memory_order_release);
-                } else {
-                    recordTruncated_.store(true, std::memory_order_release);
+                if (!recorder_.PushFrame(sample.l, sample.r)) {
                     recordArmed_.store(false, std::memory_order_release);
                 }
             }
@@ -1659,8 +1479,12 @@ public:
             vcoScopeWriter_.AdvanceIndex();
         }
 
+        // This block's frames are now the recorder's to write out.
+        if (recordArmedThisBlock) {
+            recorder_.PublishBlock();
+        }
         // Matches the store just before the loop above -- this call's
-        // audio-thread writes into recordBuffer_ (if any, this block) are
+        // audio-thread pushes into the recorder (if any, this block) are
         // done, so a waiting ArmRecording() may proceed.
         recordWriterInBlock_.store(false, std::memory_order_seq_cst);
 
@@ -2792,39 +2616,20 @@ private:
         visit(outputLimiter_, dsp::FiniteOnly{});
     }
 
-    // Zeroes the next kCapturePrepareFramesPerPart frames of recordBuffer_
-    // starting at recordPreparedFrames_ and advances it, or does nothing
-    // once it reaches recordCapacityFrames_. Called from ArmRecording()
-    // (once, so the very start of a take is always prepared before it can
-    // be written) and from MessageThreadTick() (once per tick, until the
-    // whole capacity is prepared) -- both UI/message-thread calls, never the
-    // audio thread. recordBuffer_ is null only before the first ArmRecording
-    // ever runs, when recordCapacityFrames_ is also 0, so the bound below
-    // already skips the call in that case.
-    void PrepareNextCaptureBufferPart() {
-        if (recordPreparedFrames_ >= recordCapacityFrames_) {
-            return;
-        }
-        const std::size_t remaining = recordCapacityFrames_ - recordPreparedFrames_;
-        const std::size_t thisPart = std::min<std::size_t>(kCapturePrepareFramesPerPart, remaining);
-        std::fill_n(recordBuffer_.get() + recordPreparedFrames_, thisPart, 0.0f);
-        recordPreparedFrames_ += thisPart;
-    }
-
-    // A capture that hits its cap disarms itself on the audio thread the
+    // A take that ends on its own disarms itself on the audio thread the
     // instant it happens (recordArmed_.store(false) inside ProcessBlock's
-    // per-sample loop above) -- no Stop/Record press ever
-    // follows it, so nothing else would ever call QueueRecordingExport()
-    // for that capture. TakePendingFileExport() and ArmRecording() both
-    // call this first instead: the engine polls TakePendingFileExport()
-    // once per message-thread tick regardless of any UI press, so that
-    // poll alone is enough to pick a truncated capture up; a Record press
-    // that beats the poll goes through ArmRecording(), so this call there
-    // flushes the old capture before ArmRecording() replaces the buffer
-    // from under it. captureExported_ keeps a capture from being queued
-    // twice across repeated calls from either caller.
+    // per-sample loop above) -- the browser's 30-minute limit, a full ring,
+    // a failed write -- and no Stop/Record press ever follows it, so nothing
+    // else would ever call QueueRecordingExport() for that take.
+    // TakePendingFileExport() and ArmRecording() both call this first
+    // instead: the engine polls TakePendingFileExport() once per
+    // message-thread tick regardless of any UI press, so that poll alone is
+    // enough to pick the take up; a Record press that beats the poll goes
+    // through ArmRecording(), so this call there flushes the old take before
+    // ArmRecording() starts another over it. The recorder keeps a take from
+    // being queued twice across repeated calls from either caller.
     void QueueTruncatedExportIfPending() {
-        if (RecordingTruncated() && RecordedFrameCount() > 0 && !captureExported_ && !RecordArmed()) {
+        if (recorder_.EndedByItself() && !RecordArmed()) {
             QueueRecordingExport();
         }
     }
@@ -2954,56 +2759,40 @@ private:
     // Audio-thread-only.
     dsp::SwingClock swingClock_;
 
-    // A bounded mono capture buffer of what the
-    // operator hears (post-limiter, pre-channel-fanout -- see the capture
-    // hook inside ProcessBlock()'s per-sample loop below). recordArmed_ is a
-    // UI-thread-write, audio-thread-read (and audio-thread-clearable, on
-    // truncation) flag; the audio thread reads it once at the start of each
-    // block (ProcessBlock(), below) rather than once per sample, and holds
-    // that value for the whole block. recordWriterInBlock_ (below) brackets
-    // the per-sample loop that may write into recordBuffer_, so
-    // ArmRecording() (UI thread) can wait for an in-flight block to finish
-    // before it replaces the buffer that block might still be writing into
-    // or reading the capacity of -- see recordWriterInBlock_'s own comment
-    // for the ordering argument, and ArmRecording()'s for the wait.
-    // Allocation happens only in ArmRecording() (UI thread, above), and only
-    // when the requested capacity changed; the audio thread only ever
-    // appends to it or clears a flag, never allocates. Uninitialized
-    // storage (make_unique_for_overwrite<float[]>, not std::vector's or
-    // make_unique's zero-filling): ArmRecording() and MessageThreadTick() zero it in parts
-    // (PrepareNextCaptureBufferPart() below) instead of one pass across the
-    // whole capacity, so first touch happens on the UI/message thread ahead
-    // of the audio thread's real-time write position, never on the audio
-    // thread itself.
-    std::unique_ptr<float[]> recordBuffer_;
-    // The audio thread's own bound check reads this (ProcessBlock()'s
-    // per-sample capture hook, below), not recordBuffer_'s own size --
-    // std::unique_ptr<float[]> carries no size of its own.
-    std::size_t recordCapacityFrames_ = 0;
-    // UI/message-thread-only (never touched by the audio thread, same as
-    // recordRefusalReason_/captureExported_ below): how many
-    // frames from 0 have been written with zeros so far.
-    // PrepareNextCaptureBufferPart() advances it; ArmRecording() resets it
-    // to 0 whenever it allocates a new buffer.
-    std::size_t recordPreparedFrames_ = 0;
+    // The capture of what the operator hears (post-limiter, pre-channel-fanout
+    // -- see the capture hook inside ProcessBlock()'s per-sample loop). The
+    // recorder owns the take's storage and its writer; this class owns the
+    // arm flag and the handshake that keeps the take from being replaced
+    // under the audio thread. recordArmed_ is a UI-thread-write,
+    // audio-thread-read (and audio-thread-clearable, when a take ends on its
+    // own) flag; the audio thread reads it once at the start of each block
+    // (ProcessBlock(), above) rather than once per sample, and holds that
+    // value for the whole block. recordWriterInBlock_ (below) brackets the
+    // per-sample loop that may push frames, so ArmRecording() and
+    // QueueRecordingExport() (UI thread) can wait for an in-flight block to
+    // finish before they replace or take the take that block might still be
+    // pushing into -- see recordWriterInBlock_'s own comment for the ordering
+    // argument. Allocation happens only on the UI thread (the recorder's
+    // Begin()); the audio thread only ever pushes a frame or clears a flag.
+    FroggersTakeRecorder recorder_;
     // Value: written by the message thread (ArmRecording()/StopRecording()),
-    // and also cleared by the audio thread's own length-cap stop
-    // (ProcessBlock()'s capture hook, below) once a take reaches
-    // kMaxRecordSeconds -- the one member this rule's value class allows a
-    // second, audio-thread writer for, since that write only ever turns the
-    // flag off, the same direction ArmRecording()'s own disarm does.
+    // and also cleared by the audio thread's own stop when the take ends on
+    // its own (ProcessBlock()'s capture hook, above) -- the one member this
+    // rule's value class allows a second, audio-thread writer for, since that
+    // write only ever turns the flag off, the same direction ArmRecording()'s
+    // own disarm does.
     std::atomic<bool> recordArmed_{false};
     // True from just before ProcessBlock()'s per-sample loop starts to just
     // after it ends, unconditionally on every block -- brackets every block
-    // in which the audio thread might touch recordBuffer_. This store and
+    // in which the audio thread might push into the recorder. This store and
     // ArmRecording()'s read of it are both std::memory_order_seq_cst,
     // paired with ArmRecording()'s own std::memory_order_seq_cst disarm
     // store and this flag's std::memory_order_seq_cst read of recordArmed_
     // at the top of each block: a seq_cst store then a seq_cst load of the
     // other side's flag, on both threads, guarantees ArmRecording() either
     // sees this flag set and waits for the block to finish, or the block's
-    // own read of recordArmed_ sees the disarm and never touches the buffer
-    // this call is about to resize. An acquire/release pairing is not
+    // own read of recordArmed_ sees the disarm and never pushes into the take
+    // this call is about to replace. An acquire/release pairing is not
     // enough here: on arm64 an acquire load compiles to `ldapr`, which may
     // complete before the other thread's preceding `stlr` (a release store)
     // is visible, so only seq_cst on both sides of both flags closes the
@@ -3012,37 +2801,13 @@ private:
     // a value one thread writes for another to read, and not a result the
     // audio thread publishes for the UI.
     std::atomic<bool> recordWriterInBlock_{false};
-    // Audio-thread publications (ProcessBlock()'s capture hook, below).
-    std::atomic<std::uint64_t> recordFrames_{0};
-    std::atomic<bool> recordTruncated_{false};
-    static constexpr float kMaxRecordSeconds = 30.0f * 60.0f;
-    // The most PrepareNextCaptureBufferPart() zeroes in one call: the
-    // largest multiple of 48,000 frames (one second at the production
-    // sample rate) that takes at most a tenth of the 30 Hz UI tick
-    // (3,333,333 ns) at the rate the unchanged code's single zeroing pass
-    // measured -- 27,468,750 ns for 86,400,000 frames, 0.318 ns
-    // per frame for allocation, first touch and zeroing together.
-    static constexpr std::size_t kCapturePrepareFramesPerPart = 10'464'000;
     // UI-thread-only (written/read only from ArmRecording()/
     // RecordRefusalReason() above, never touched by the audio thread) -- no
     // atomic needed.
     static constexpr const char* kRecordRefusalReason = "Press Play before recording.";
+    static constexpr const char* kRecordNoFolderReason = "Cannot record: there is nowhere to keep the take.";
+    static constexpr const char* kRecordCannotCreateReason = "Cannot record: the take file could not be created.";
     const char* recordRefusalReason_ = nullptr;
-
-    // Encodes QueueRecordingExport()'s queued takes to WAV off this thread;
-    // TakePendingFileExport() drains its finished exports. Owns its own
-    // thread, started lazily by the first successful ArmRecording()
-    // (EnsureStarted()'s own comment); its destructor stops and joins it,
-    // same lifetime as this object.
-    FroggersExportEncoder exportEncoder_;
-    // Whether the CURRENT capture (the one ArmRecording() most recently
-    // set up) has already been queued for export -- set by
-    // QueueRecordingExport(), cleared by ArmRecording() for the next
-    // capture. Lets QueueTruncatedExportIfPending() (below) queue a
-    // cap-triggered truncation's export exactly once, even though both
-    // TakePendingFileExport() and ArmRecording() call it on every
-    // invocation. Message-thread-only, same as recordRefusalReason_ above.
-    bool captureExported_ = false;
 
     // DIAGNOSTIC (2026-08-07). "Stop does not stop" has never
     // reproduced in the test harness: one measurement found a clean decay on a static
@@ -3119,61 +2884,5 @@ private:
     std::size_t activePageIx_ = 0;
     std::optional<FroggersModulationDrillIn> drillIn_;
 };
-
-// A pure std:: WAV encoder, kept in the no-JUCE core (check-no-juce, this
-// file's own header comment) so it is testable headlessly -- no test binary
-// compiles FroggersMain.cpp, the only place a juce::AudioFormatWriter could
-// otherwise have done this -- and so the host stays a thin
-// dialog-plus-byte-stream layer that calls this and writes exactly what it
-// returns. Canonical 44-byte PCM header (RIFF/WAVE/fmt /data), mono, 16-bit
-// signed little-endian samples, scaled by 32767 (not 32768) so +1.0f
-// round-trips exactly and the encoder does not need a separate rule for the
-// one negative value 32768 would otherwise reach -- the same convention
-// most hand-rolled PCM16 encoders use.
-inline std::vector<std::uint8_t> EncodeWavPcm16Mono(std::span<const float> samples, float sampleRate) {
-    constexpr std::uint16_t kNumChannels = 1;
-    constexpr std::uint16_t kBitsPerSample = 16;
-    constexpr std::uint16_t kBytesPerSample = kBitsPerSample / 8;
-
-    const auto sampleRateHz = static_cast<std::uint32_t>(sampleRate > 0.0f ? sampleRate : 0.0f);
-    const auto dataSize = static_cast<std::uint32_t>(samples.size() * kBytesPerSample);
-    const std::uint32_t byteRate = sampleRateHz * kNumChannels * kBytesPerSample;
-    const auto blockAlign = static_cast<std::uint16_t>(kNumChannels * kBytesPerSample);
-
-    std::vector<std::uint8_t> bytes;
-    bytes.reserve(44 + dataSize);
-    const auto appendTag = [&bytes](const char* fourCc) { bytes.insert(bytes.end(), fourCc, fourCc + 4); };
-    const auto appendU32 = [&bytes](std::uint32_t value) {
-        for (int shift = 0; shift < 32; shift += 8) {
-            bytes.push_back(static_cast<std::uint8_t>((value >> shift) & 0xff));
-        }
-    };
-    const auto appendU16 = [&bytes](std::uint16_t value) {
-        bytes.push_back(static_cast<std::uint8_t>(value & 0xff));
-        bytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xff));
-    };
-
-    appendTag("RIFF");
-    appendU32(36 + dataSize);  // ChunkSize: everything after this field.
-    appendTag("WAVE");
-    appendTag("fmt ");
-    appendU32(16);  // Subchunk1Size -- 16 for PCM.
-    appendU16(1);   // AudioFormat -- 1 for integer PCM.
-    appendU16(kNumChannels);
-    appendU32(sampleRateHz);
-    appendU32(byteRate);
-    appendU16(blockAlign);
-    appendU16(kBitsPerSample);
-    appendTag("data");
-    appendU32(dataSize);
-
-    for (float sample : samples) {
-        const float clamped = std::clamp(sample, -1.0f, 1.0f);
-        const auto pcm = static_cast<std::int16_t>(
-            std::clamp(std::lround(clamped * 32767.0f), static_cast<long>(-32768), static_cast<long>(32767)));
-        appendU16(static_cast<std::uint16_t>(pcm));
-    }
-    return bytes;
-}
 
 }  // namespace synth_froggers
