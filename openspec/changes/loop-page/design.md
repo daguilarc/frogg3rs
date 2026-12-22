@@ -200,7 +200,7 @@ All of Frogg3rs, desktop, plugin and browser, must stay safe at device and host 
 
 More than 100% cannot keep up: at 192 kHz today's build fails even on the default patch, so the work per second must stop growing with the rate.
 
-Diego chose option A, then option B (R26). In both, at 48 kHz the output SHALL stay byte-identical to the tree before it.
+Diego chose option A, then option B (R26), with B's default the device's rate (R49). In both, at 48 kHz the output SHALL stay byte-identical to the tree before it.
 
 Where the converter sits. On desktop and in the plugin the engine already runs at four times the device rate inside, with a 287-tap decimator back to the device rate (`kEngineFactor` in `app/FroggersAppCore.hpp`). The browser runs at the device rate. The master clock and MIDI live in `synth::Engine`, which takes its rate from `Prepare`. So the converter wraps the engine from outside: the host prepares it at the reduced rate and converts input and output around each call. At 96 kHz the engine then does exactly what it does at 48 kHz today. Three hosts call the engine: Sheaf's desktop runtime (`runtime/Runtime.hpp`), the browser host, and `app/vst/FroggersPluginProcessor.cpp`. The plugin adds the converter's latency to what it reports.
 
@@ -226,9 +226,9 @@ What others do (research on 2026-12-20; the first two were read at the source, t
 | B. A setting, like VCV Rack's, whose default is option A | Same as A, and a player with CPU to spare can run the engine at the device rate. |
 | C. Leave the work growing with the rate | Not allowed by R24: 192 kHz cannot keep up today. |
 
-## The engine-rate setting (task 1b.4, R48)
+## The engine-rate setting (task 1b.4, R48, R49)
 
-The Audio I/O page shows a selector captioned "Engine rate" beneath the device rows, with "Up to 48 kHz" (option A, the default) and "Match device" (option B). VCV Rack, the one product found with this setting, puts it on its own engine menu as a sample rate apart from the device's; the caption here says engine rate because the device row above already names a rate. The runtime owns the row because it owns device setup: it is built by Sheaf's Audio page for any app that sets `RuntimeConfig::reduceEngineRateAbove48k`, saved in the runtime configuration beside the device names, and applied by re-preparing the engine as a device change does, never from inside the audio callback. "Match device" at 192 kHz costs what today's tree costs there (table above), more than a block can hold, which is the trade the player chooses; the CPU meter shows it. The plugin has no setting and always reduces (R28).
+The Audio I/O page shows a selector captioned "Engine rate" beneath the device rows, with "Match device" first and the default, and "Up to 48 kHz" (option A) as the opt-in. This is VCV Rack's arrangement: its engine sample rate defaults to Auto, the audio device's rate (`float sampleRate = 0;` in `src/settings.cpp` of VCVRack/Rack v2, resolved in `src/engine/Engine.cpp` to the rate the audio device suggests), with fixed rates offered in the menu. The caption says engine rate because the device row above already names a rate. The runtime owns the row because it owns device setup: Sheaf's Audio page builds it for any app that sets `RuntimeConfig::offerEngineRateReduction`, saves it in the runtime configuration beside the device names, and applies it by re-preparing the engine as a device change does, never from inside the audio callback, and not at all when the rate would not change. At the default, the work grows with the device rate as it does in most products: at 192 kHz the block that randomizes measured 182.6% of its deadline (table above), so a player there chooses "Up to 48 kHz". The CPU limits (R45) are measured on the "Up to 48 kHz" path above 48 kHz. The plugin has no setting and always reduces (R28).
 
 ## Risks
 
