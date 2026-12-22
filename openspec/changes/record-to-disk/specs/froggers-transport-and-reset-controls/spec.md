@@ -49,7 +49,7 @@ a 30-minute take stops
 ## ADDED Requirements
 
 ### Requirement: A standalone take has no time limit
-WHEN recording on the standalone, THE app SHALL write the take to a file in `<dataRoot>/takes/` while it records, through a ring holding 10 seconds of stereo audio, with memory use that does not grow with its length, and SHALL NOT stop it for its length. The audio thread SHALL NOT wait for the disk. A file under 4 GB SHALL be a plain WAV, and a larger one SHALL be written as RF64 (EBU Tech 3306) stating its true length. WHEN the ring fills, recording SHALL stop with the note "Recording stopped: the disk could not keep up."; WHEN the disk is full, with "Recording stopped: the disk is full."; on any other write failure, with "Recording stopped: the take could not be written."; and in each case the file offered SHALL open and hold every frame written. Saving SHALL move the file to the chosen place, cancelling SHALL delete it, and quitting mid-take SHALL delete it.
+WHEN recording on the standalone, THE app SHALL write the take to a file in `<dataRoot>/takes/` while it records, through a ring holding 10 seconds of stereo audio, with memory use that does not grow with its length, and SHALL NOT stop it for its length. The audio thread SHALL NOT wait for the disk. A file under 4 GB SHALL be a plain WAV, and a larger one SHALL be written as RF64 (EBU Tech 3306) stating its true length. WHEN the ring fills, recording SHALL stop with the note "Recording stopped: the disk could not keep up."; WHEN the disk is full, with "Recording stopped: the disk is full."; on any other write failure, with "Recording stopped: the take could not be written."; and in each case the file offered SHALL open and hold every frame written. Saving SHALL move the file to the chosen place off the UI thread, SHALL replace an existing file there only once the whole take is in place, and SHALL report success once the take is at the chosen place; cancelling SHALL delete it, and quitting mid-take SHALL delete it. A file SHALL hold only whole frames. The header on disk SHALL be refreshed about once a second while recording, so a take read before it stops, or left by a crash, opens. Stopping a take SHALL always finish it: frames captured up to the stop SHALL be kept, and a take that captured no frame SHALL export nothing and leave no file.
 
 #### Scenario: Past the old limit, in constant memory
 - **WHEN** 31 minutes of frames at 48 kHz are pushed through the capture into a sink that counts what it receives
@@ -69,12 +69,59 @@ WHEN recording on the standalone, THE app SHALL write the take to a file in `<da
 #### Scenario: The disk fills
 - **WHEN** the sink refuses further data as a full disk does, partway through a take
 - **THEN** recording stops, the export's note is "Recording stopped: the disk is full.", and its file opens with a header stating exactly the frames the sink accepted
+- **AND** when the sink accepted part of a frame, the file's size is exactly the 80-byte header plus 4 bytes per whole frame accepted
 - Check: `app/FroggersRecordToDiskTests.cpp`, `a_full_disk_stops_the_take_and_keeps_every_frame_written`
 
 #### Scenario: The disk falls behind
 - **WHEN** the sink blocks while the audio thread keeps pushing blocks for more than 10 seconds of audio
 - **THEN** every push returns without waiting, recording stops with the note "Recording stopped: the disk could not keep up.", and once the sink resumes the file holds every frame the ring held
+- **AND** both channels of every frame in the file equal the pushed samples converted to 16 bits
 - Check: `app/FroggersRecordToDiskTests.cpp`, `a_disk_that_falls_behind_stops_the_take_without_blocking_the_audio_thread`
+
+#### Scenario: A take longer than the ring keeps every sample in order
+- **WHEN** 25 seconds of stereo frames at 48 kHz, each channel a distinct ramp, are pushed in 256-frame blocks into a take written to a real file while its writer drains
+- **THEN** the file's data equals the pushed samples converted to 16 bits, frame for frame, on both channels
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_take_longer_than_the_ring_keeps_every_sample_in_order`
+
+#### Scenario: A take read while it records opens
+- **WHEN** a take written to a real file has had frames pushed for more than 2 seconds of wall time and is read from disk before it stops
+- **THEN** its header's RIFF size equals 72 plus its data size, its data size is a nonzero multiple of 4, and it states no more frames than were pushed
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_take_read_while_recording_has_a_header_that_opens`
+
+#### Scenario: Crossing 4 GB mid-take rewrites the header in place
+- **WHEN** 2^30 + 7 stereo frames are pushed into a sink that records every header write
+- **THEN** every header is 80 bytes, every header written while the data was 4 GiB minus 72 bytes or less begins `RIFF` with a `JUNK` chunk, and at least one header written before the take stopped begins `RF64` with a `ds64` chunk
+- Check: `app/FroggersRecordToDiskTests.cpp`, `crossing_4_gb_mid_take_rewrites_the_header_as_rf64`
+
+#### Scenario: Any other write failure
+- **WHEN** the sink fails with an error other than a full disk partway through a take
+- **THEN** recording stops, the export's note is "Recording stopped: the take could not be written.", and its file opens with a header stating exactly the frames the sink accepted
+- **AND** the real file sink reports a write that fails with `ENOSPC` or `EDQUOT` as a full disk, and any other error as another failure
+- Check: `app/FroggersRecordToDiskTests.cpp`, `another_write_failure_stops_the_take_with_its_note`, `the_file_sink_reports_enospc_and_edquot_as_a_full_disk`
+
+#### Scenario: A standalone take that ends itself reaches the host
+- **WHEN** the app records on the standalone into a sink that fills, and no stop is pressed
+- **THEN** the engine's next tick hands the host one export naming the take's file, with the note "Recording stopped: the disk is full."
+- **AND** arming a new take while an earlier one is still draining hands both to the host, the earlier first
+- Check: `app/FroggersSurfaceTests.cpp`, `a_standalone_take_that_ends_itself_is_handed_over_without_a_stop_press`, `arming_while_a_take_drains_hands_over_both_in_order`
+
+#### Scenario: Stop always finishes the take
+- **WHEN** Record is armed and stopped before any block captured a frame
+- **THEN** nothing is exported, `takes/` is empty and the take's writer thread has ended
+- **AND** when a block is in flight as Stop is pressed, the export holds that block's frames
+- Check: `app/FroggersSurfaceTests.cpp`, `a_take_stopped_before_its_first_frame_leaves_nothing_behind`, `a_block_in_flight_at_stop_is_kept`
+
+#### Scenario: Saving never blocks the UI and never damages an existing file
+- **WHEN** a take naming a file is completed with a destination, with none (cancel), and with a destination whose save fails
+- **THEN** the take is moved, deleted, and kept with its path reported, respectively, and completion is reported on a thread other than the caller's while the caller returns at once
+- **AND** a copy that fails partway over an existing destination leaves that destination's bytes unchanged
+- **AND** a copy that succeeds but cannot remove the take reports success
+- Check: `External/Sheaf/projects/synth/tests/runtime_file_service_tests.cpp`, `TestCompleteFileExportMovesDeletesOrKeepsOffTheCallingThread`, `TestFileExportCopyNeverDamagesTheDestination`, `TestFileExportCopyThatCannotRemoveTheTakeStillSucceeds`
+
+#### Scenario: A sample that is not a number is silence
+- **WHEN** NaN is converted to 16 bits
+- **THEN** the result is 0
+- Check: `app/FroggersSurfaceTests.cpp`, `float_to_pcm16_scales_by_32767_and_clamps_to_full_scale`
 
 #### Scenario: Save moves, cancel and quit delete
 - **WHEN** a file export naming a file is saved to a chosen place, and another is cancelled
