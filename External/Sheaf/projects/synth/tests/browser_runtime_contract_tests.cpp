@@ -10,6 +10,8 @@
 #error "browser runtime contract tests must not see JUCE"
 #endif
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cmath>
 #include <deque>
@@ -418,6 +420,70 @@ public:
     }
 
     ContractSurface surface;
+};
+
+// An app that runs its engine at a reduced rate above 48 kHz, and keeps a record
+// of what each audio block and each prepare saw, so a test can tell which
+// configuration every block ran under and whether a prepare ever overlapped one.
+class EngineRateProbeApp
+{
+public:
+    struct BlockRecord
+    {
+        double preparedRate = 0.0;
+        std::size_t frames = 0;
+    };
+
+    static synth::RuntimeConfig Config()
+    {
+        synth::RuntimeConfig config;
+        config.appName = "EngineRateProbeApp";
+        config.numAudioInputs = 0;
+        config.numAudioOutputs = 2;
+        config.uiWidth = 640;
+        config.uiHeight = 480;
+        config.reduceEngineRateAbove48k = true;
+        return config;
+    }
+
+    void Init(synth::AppContext*) {}
+    synth::ui::Surface& PortableSurface() { return surface; }
+
+    void PrepareToPlay(double sampleRate, int)
+    {
+        if (inBlock.load(std::memory_order_seq_cst))
+        {
+            overlaps.fetch_add(1);
+        }
+        inPrepare.store(true, std::memory_order_seq_cst);
+        preparedRate.store(sampleRate);
+        prepareCount.fetch_add(1);
+        inPrepare.store(false, std::memory_order_seq_cst);
+    }
+
+    void ProcessBlock(synth::AudioBlock& block)
+    {
+        inBlock.store(true, std::memory_order_seq_cst);
+        if (inPrepare.load(std::memory_order_seq_cst))
+        {
+            overlaps.fetch_add(1);
+        }
+        blocks.push_back({preparedRate.load(), block.numFrames});
+        // Hold the block open long enough that a prepare which did not wait for
+        // it would land inside it.
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+        blockCount.fetch_add(1);
+        inBlock.store(false, std::memory_order_seq_cst);
+    }
+
+    ContractSurface surface;
+    std::atomic<double> preparedRate{0.0};
+    std::atomic<int> prepareCount{0};
+    std::atomic<int> overlaps{0};
+    std::atomic<bool> inBlock{false};
+    std::atomic<bool> inPrepare{false};
+    std::atomic<std::uint64_t> blockCount{0};
+    std::vector<BlockRecord> blocks;  // written by the audio thread only; read after it stops
 };
 
 class MissingSurface
@@ -2371,6 +2437,102 @@ void TestBrowserRuntimeDequeuesQueuedFileExportsInOrder()
             "the queue is empty once both exports have been dequeued");
 }
 
+// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "Match device
+// runs the engine at the device rate, and switching back reduces again". A thread
+// plays the part of the audio worklet while the page's selector is used on this
+// one: every block it runs must see one whole configuration, and a prepare must
+// never overlap a block.
+void TestBrowserEngineRateChoiceReprepares()
+{
+    constexpr std::size_t kHostFrames = 128;
+    synth_browser::Runtime<EngineRateProbeApp> runtime;
+    runtime.Start();
+    runtime.Prepare(96000.0, kHostFrames);
+    EngineRateProbeApp& app = runtime.Engine().Application();
+    app.blocks.reserve(1 << 18);  // never reallocates while the audio thread writes
+    Require(app.preparedRate.load() == 48000.0,
+            "at 96 kHz the engine starts at 48 kHz, the default");
+    Require(!runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice,
+            "the choice starts at Up to 48 kHz");
+
+    std::atomic<bool> stop{false};
+    std::thread audio([&] {
+        std::vector<float> output(2 * kHostFrames, 0.0f);
+        synth_browser::BrowserAudioSampleFrameDescriptor outputs[] = {
+            {.numberOfChannels = 2,
+             .samplesPerChannel = static_cast<int>(kHostFrames),
+             .data = output.data()},
+        };
+        std::uint64_t timestamp = 1000;
+        while (!stop.load())
+        {
+            runtime.ProcessAudioWorkletPlanarBlock(0, nullptr, 1, outputs, timestamp);
+            timestamp += 1333;
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    });
+
+    const auto blocksSince = [&](std::uint64_t before) {
+        for (int spin = 0; spin < 200000 && app.blockCount.load() < before + 40; ++spin)
+        {
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+        return app.blockCount.load() >= before + 40;
+    };
+    const auto choose = [&](const char* option) {
+        const std::uint64_t before = app.blockCount.load();
+        runtime.DispatchAction("runtime.audio.engine_rate.select", option);
+        return before;
+    };
+
+    Require(blocksSince(0), "blocks run at the start");
+    const std::uint64_t beforeMatch = choose("device");
+    Require(app.preparedRate.load() == 96000.0,
+            "choosing Match device has re-prepared the engine at 96 kHz when the choice returns");
+    Require(runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice,
+            "the choice is recorded in the audio device state");
+    Require(blocksSince(beforeMatch), "blocks run after the first change");
+    const std::uint64_t beforeReduce = choose("reduced");
+    Require(app.preparedRate.load() == 48000.0,
+            "choosing Up to 48 kHz has re-prepared the engine at 48 kHz when the choice returns");
+    Require(!runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice,
+            "the choice goes back to Up to 48 kHz");
+    Require(blocksSince(beforeReduce), "blocks run after the second change");
+
+    const std::uint64_t specBlocks = app.blockCount.load();
+    Require(app.prepareCount.load() == 3, "one prepare at the start and one per change, no more");
+
+    // Then switch back and forth many times while blocks keep running, to give a
+    // prepare every chance to land inside one.
+    for (int toggle = 0; toggle < 40; ++toggle)
+    {
+        choose(toggle % 2 == 0 ? "device" : "reduced");
+        std::this_thread::sleep_for(std::chrono::microseconds(300));
+    }
+    Require(app.prepareCount.load() == 3 + 40, "each of the forty changes prepared once");
+
+    stop.store(true);
+    audio.join();
+    runtime.Stop();
+
+    Require(app.overlaps.load() == 0, "a prepare never overlapped an audio block");
+    std::vector<double> rates;
+    std::uint64_t seen = 0;
+    for (const EngineRateProbeApp::BlockRecord& block : app.blocks)
+    {
+        Require(block.preparedRate > 0.0, "every block ran after a prepare");
+        const double divider = 96000.0 / block.preparedRate;
+        Require(static_cast<double>(block.frames) * divider == static_cast<double>(kHostFrames),
+                "every block ran whole under the rate it was prepared at");
+        if (seen++ < specBlocks && (rates.empty() || rates.back() != block.preparedRate))
+        {
+            rates.push_back(block.preparedRate);
+        }
+    }
+    Require(rates == std::vector<double>({48000.0, 96000.0, 48000.0}),
+            "the blocks ran at 48 kHz, then 96 kHz, then 48 kHz, in that order");
+}
+
 }  // namespace
 
 int main()
@@ -2402,6 +2564,7 @@ int main()
     TestBrowserAudioWorkletInputClampingClearingAndStartSamples();
     TestBrowserAudioWorkletTreatsNullInputAsSafeSilence();
     TestBrowserAudioWorkletSilencesOutputWhenProcessingFails();
+    TestBrowserEngineRateChoiceReprepares();
     TestNativeAudioCallbackRemainsTheSoleProcessImplementation();
     TestBrowserRuntimeAdapterRejectsIncompatibleRuntimeConfigVersion();
     TestBrowserPersistenceIdentityDerivesSharedAndIsolatedRoots();

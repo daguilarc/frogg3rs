@@ -345,7 +345,10 @@ note can trip it too.
 An **Audio I/O** page (reached from the app's sidebar) offers **Output device** and **Input device**
 selectors listing the machine's own audio devices, plus a **Retry Input** button if capture fails, and a
 **Use input as** selector for None, Mod or Pass (above), which starts at Mod each time the app opens; it
-is separate from the Audio parameter page. A
+is separate from the Audio parameter page. An **Engine rate** selector on the same page matters only when the
+audio device runs faster than 48 kHz: **Up to 48 kHz** (the default) keeps the sound engine at or below 48 kHz, and
+**Match device** runs it at the device's own rate, which costs more processing the faster the device runs and at very
+high rates may not keep up; the change applies at once, and the choice is remembered. A
 **Controllers** page maps an external MIDI controller to this app's own controls; see MIDI controllers, below. A **Sync** page offers **Send clock**, **Receive clock**, **Send transport** and
 **Receive transport** toggles and a **PPQN** field 1–960; Receive clock and Receive transport slave
 the transport to incoming MIDI clock, and while slaved, the BPM control (Global controls, above)

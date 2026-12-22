@@ -96,6 +96,7 @@ public:
         }
 
         const synth::AudioDeviceState state = runtime_.GetEngine().AudioDeviceSnapshot();
+        snapshot.engineRateMatchesDevice = state.engineRateMatchesDevice;
         snapshot.selectedOutputId = synth::runtime_ui::Layout::SelectedDeviceOptionId(
             state.outputDeviceName, snapshot.outputOptions, synth::runtime_ui::kSystemDefaultOptionId);
         snapshot.selectedInputId = synth::runtime_ui::Layout::SelectedDeviceOptionId(
@@ -130,6 +131,11 @@ public:
         {
             runtime_.ApplyAudioDeviceInputSelection(juce::String(
                 synth::runtime_ui::Layout::DeviceNameFromOptionId(action.value)));
+        }
+        else if (action.name == synth::runtime_ui::Actions::kAudioEngineRateSelect)
+        {
+            runtime_.ApplyEngineRateChoice(
+                action.value == synth::runtime_ui::kEngineRateMatchDeviceOptionId);
         }
     }
 

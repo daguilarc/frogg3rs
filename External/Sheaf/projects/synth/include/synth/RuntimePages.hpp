@@ -31,6 +31,13 @@ inline constexpr const char* kSystemDefaultOptionId = "system_default";
 inline constexpr const char* kSystemDefaultOptionLabel = "System Default";
 inline constexpr const char* kNoInputOptionId = "no_input";
 inline constexpr const char* kNoInputOptionLabel = "No Input";
+// The Audio page's "Engine rate" options (openspec/changes/loop-page,
+// froggers-engine-rate): the engine at the device rate divided to 48 kHz or
+// below, or at the device rate itself.
+inline constexpr const char* kEngineRateReducedOptionId = "reduced";
+inline constexpr const char* kEngineRateReducedOptionLabel = "Up to 48 kHz";
+inline constexpr const char* kEngineRateMatchDeviceOptionId = "device";
+inline constexpr const char* kEngineRateMatchDeviceOptionLabel = "Match device";
 
 namespace NodeIds {
 
@@ -53,6 +60,7 @@ inline constexpr const char* kAudioOutput = "runtime.audio.output";
 inline constexpr const char* kAudioInput = "runtime.audio.input";
 inline constexpr const char* kAudioInputRetry = "runtime.audio.input.retry";
 inline constexpr const char* kAudioInputPermission = "runtime.audio.input.permission";
+inline constexpr const char* kAudioEngineRate = "runtime.audio.engine_rate";
 inline constexpr const char* kAudioForm = "runtime.audio.form";
 inline constexpr const char* kAudioStatus = "runtime.audio.status";
 inline constexpr const char* kAudioDeviceLine = "runtime.audio.device_line";
@@ -157,6 +165,10 @@ inline constexpr std::string_view kSidebarActions[] = {
 inline constexpr const char* kAudioBack = "runtime.audio.back";
 inline constexpr const char* kAudioOutputSelect = "runtime.audio.output.select";
 inline constexpr const char* kAudioInputSelect = "runtime.audio.input.select";
+// The "Engine rate" selector's action. Its value is kEngineRateReducedOptionId
+// or kEngineRateMatchDeviceOptionId (the option ids, below the page's
+// constants).
+inline constexpr const char* kAudioEngineRateSelect = "runtime.audio.engine_rate.select";
 // Host-neutral by name as well as by contract: retry is the one Audio action a
 // host implements rather than the page, so it is not namespaced under the page
 // that happens to surface it.
@@ -187,6 +199,7 @@ inline constexpr std::string_view kAudioActions[] = {
     kAudioBack,
     kAudioOutputSelect,
     kAudioInputSelect,
+    kAudioEngineRateSelect,
     kAudioInputRetry,
     kAudioInputPermission,
     kAudioOutputRouteFailed,
@@ -312,6 +325,14 @@ struct AudioPageSnapshot
     // to ask for access; a host whose enumeration is never gated leaves this
     // false and the row is not built at all.
     bool showInputPermissionRequest = false;
+    // The "Engine rate" row. Shown only for an app that sets
+    // RuntimeConfig::reduceEngineRateAbove48k (RuntimeMainComponent sets this
+    // on every refresh, so a host that replaces the whole snapshot cannot lose
+    // it); an app that does not set that gets no row and runs as before.
+    // `engineRateMatchesDevice` is the host's report of the saved choice:
+    // false selects "Up to 48 kHz", true "Match device".
+    bool showEngineRate = false;
+    bool engineRateMatchesDevice = false;
     std::string deviceLineText;
     std::string statusLineText;
     // an app may append a section beneath the device rows, confined
@@ -1030,6 +1051,18 @@ inline ui::NodeTree BuildAudioPageTreeOnce(const AudioPageSnapshot& snapshot,
                         "Allow Microphone",
                         ui::Action::Named(Actions::kAudioInputPermission),
                         PageControls::FormButton("Input access"));
+        }
+        // The runtime owns this row because it owns device setup, so it sits
+        // with the device rows, above any section the app appends.
+        if (snapshot.showEngineRate)
+        {
+            form.ComboBox(NodeIds::kAudioEngineRate,
+                          {{kEngineRateReducedOptionId, kEngineRateReducedOptionLabel},
+                           {kEngineRateMatchDeviceOptionId, kEngineRateMatchDeviceOptionLabel}},
+                          snapshot.engineRateMatchesDevice ? kEngineRateMatchDeviceOptionId
+                                                           : kEngineRateReducedOptionId,
+                          ui::Action::Named(Actions::kAudioEngineRateSelect),
+                          PageControls::Field("Engine rate"));
         }
     });
     // The two device lines were direct children of the root, which left the page

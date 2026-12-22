@@ -53,7 +53,11 @@ struct RuntimeConfig {
     // Above 48 kHz, runs the engine at the device rate divided by the
     // smallest power of two that brings it to 48 kHz or below, converting at
     // the edges (synth/DspEngineRate.hpp). Off means the engine runs at the
-    // device rate, as before.
+    // device rate, as before. On also gives the Audio page an "Engine rate"
+    // selector (desktop runtime and browser) whose "Match device" choice runs
+    // the engine at the device rate instead; it is saved with the audio device
+    // selection (AudioDeviceState::engineRateMatchesDevice) and applied by
+    // re-preparing the engine, never inside the audio callback.
     bool reduceEngineRateAbove48k = false;
 };
 

@@ -7,6 +7,7 @@
 #include "FroggersParameters.hpp"
 #include "dsp/LoopBank.hpp"
 
+#include "synth/EngineRateHost.hpp"
 #include "synth/ParameterModulation.hpp"
 
 #ifdef JUCE_MAJOR_VERSION
@@ -540,6 +541,56 @@ TEST_CASE(a_sample_rate_change_keeps_the_loops) {
     other.knobs[0].speed = other.knobs[0].speedBase = 0.5f;
     other.Run(4800, true);
     REQUIRE_TRUE(std::fabs(ReaderTravel(other, 1000) - 500.0) < 1e-6);
+}
+
+TEST_CASE(an_engine_rate_change_keeps_the_loops) {
+    // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "Match
+    // device runs the engine at the device rate, and switching back reduces
+    // again". A host at 96 kHz runs the engine at 48 kHz, then at 96 kHz once
+    // "Match device" is chosen, then at 48 kHz again. The rate each choice gives
+    // comes from the host's own decision (synth::ReducesEngineRate into the
+    // converter), and the loops are handed it the way PrepareToPlay hands the
+    // app its rate. A loop recorded before the first change plays at its
+    // recorded pitch after each: a frame a frame at x1 at its own rate, half a
+    // frame a frame once the engine runs twice as fast, a frame again after.
+    synth::RuntimeConfig config;
+    config.reduceEngineRateAbove48k = true;
+    synth::AudioDeviceState choice;
+    synth::EngineRateConverter converter;
+    const auto engineRateAfter = [&](bool matchDevice) {
+        choice.engineRateMatchesDevice = matchDevice;
+        converter.Prepare(96000.0, 256, synth::ReducesEngineRate(config, choice));
+        return converter.EngineRate();
+    };
+
+    Rig rig;
+    const double reduced = engineRateAfter(false);
+    REQUIRE_EQ(reduced, 48000.0);
+    rig.bank.SetSampleRate(reduced);
+    RecordLoop(rig, 1.0, [](std::size_t n) { return SineAt(500.0, n); });
+    REQUIRE_TRUE(rig.bank.State(0) == LoopState::Playing);
+    const std::size_t length = rig.bank.LengthFrames(0);
+    rig.knobs[0].speed = rig.knobs[0].speedBase = 0.5f;
+    rig.Run(4800, true);
+    REQUIRE_TRUE(std::fabs(ReaderTravel(rig, 1000) - 1000.0) < 1e-6);
+
+    const double matched = engineRateAfter(true);
+    REQUIRE_EQ(matched, 96000.0);
+    rig.bank.SetSampleRate(matched);
+    rig.beat = kBeat120 * matched / kRate;
+    rig.Run(9600, true);
+    REQUIRE_TRUE(rig.bank.State(0) == LoopState::Playing);
+    REQUIRE_EQ(rig.bank.LengthFrames(0), length);
+    REQUIRE_TRUE(std::fabs(ReaderTravel(rig, 1000) - 500.0) < 1e-6);
+
+    const double reducedAgain = engineRateAfter(false);
+    REQUIRE_EQ(reducedAgain, 48000.0);
+    rig.bank.SetSampleRate(reducedAgain);
+    rig.beat = kBeat120;
+    rig.Run(4800, true);
+    REQUIRE_TRUE(rig.bank.State(0) == LoopState::Playing);
+    REQUIRE_EQ(rig.bank.LengthFrames(0), length);
+    REQUIRE_TRUE(std::fabs(ReaderTravel(rig, 1000) - 1000.0) < 1e-6);
 }
 
 TEST_CASE(clearing_is_immediate_at_any_length) {

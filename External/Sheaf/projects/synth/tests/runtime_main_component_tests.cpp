@@ -263,6 +263,29 @@ struct AudioSectionApp
     FakeAppSurface surface;
 };
 
+// An app that runs its engine at a reduced rate above 48 kHz
+// (RuntimeConfig::reduceEngineRateAbove48k), as Frogg3rs does, and so is offered
+// the Audio page's "Engine rate" row.
+struct EngineRateApp
+{
+    static synth::RuntimeConfig Config()
+    {
+        synth::RuntimeConfig config{.appName = "EngineRateAppTest", .uiWidth = 900, .uiHeight = 560};
+        config.reduceEngineRateAbove48k = true;
+        return config;
+    }
+
+    void Init(synth::AppContext*) {}
+    void ProcessBlock(synth::AudioBlock&) {}
+
+    synth::ui::Surface& PortableSurface()
+    {
+        return surface;
+    }
+
+    FakeAppSurface surface;
+};
+
 class ExtentAwareAppSurface final : public synth::ui::Surface, public synth::ui::ExtentAwareSurface
 {
 public:
@@ -1217,6 +1240,82 @@ void TestAppAudioPageSectionSurvivesRefreshAndRoutesToTheApp()
             "an app without AudioPageSection gets no section");
 }
 
+// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The selector
+// and its default". The services here replace the whole snapshot on refresh, as
+// the browser host's do, so the row must survive that too.
+struct EngineRateReportingServices : FakeServices
+{
+    bool matchesDevice = false;
+
+    void RefreshAudio(synth::runtime_ui::AudioPageSnapshot& snapshot)
+    {
+        ++audioRefreshCount;
+        snapshot = synth::runtime_ui::AudioPageSnapshot{};
+        snapshot.engineRateMatchesDevice = matchesDevice;
+    }
+};
+
+void RequireEngineRateRow(const synth::ui::NodeTree& tree, const char* selected, const char* label)
+{
+    const synth::ui::Node& row = FindNode(tree, "runtime.audio.engine_rate");
+    Require(row.kind == synth::ui::NodeKind::ComboBox, label);
+    Require(FindNode(tree, "runtime.audio.engine_rate.caption").text == "Engine rate", label);
+    Require(row.options.size() == 2 && row.options[0].id == "reduced" &&
+                row.options[0].label == "Up to 48 kHz" && row.options[1].id == "device" &&
+                row.options[1].label == "Match device",
+            label);
+    Require(row.selectedOption == selected, label);
+}
+
+void TestAudioPageOffersEngineRateOnlyWhenTheAppReduces()
+{
+    EngineRateApp app;
+    FakeServices services;
+    synth::runtime_ui::RuntimeMainComponent<EngineRateApp, FakeServices> component{app, services};
+    component.Refresh();
+    component.DispatchAction(synth::ui::Action::Named(synth::runtime_ui::Actions::kSidebarAudio));
+    RequireEngineRateRow(component.BuildTree(), "reduced", "an app that reduces gets the row, at Up to 48 kHz");
+
+    // The host's report of the saved choice selects the other option, and the
+    // row survives refreshes that replace the whole snapshot.
+    EngineRateReportingServices replacing;
+    synth::runtime_ui::RuntimeMainComponent<EngineRateApp, EngineRateReportingServices> replacingComponent{
+        app, replacing};
+    replacingComponent.Refresh();
+    replacingComponent.Refresh();
+    replacingComponent.DispatchAction(synth::ui::Action::Named(synth::runtime_ui::Actions::kSidebarAudio));
+    RequireEngineRateRow(replacingComponent.BuildTree(), "reduced",
+                         "the row survives refreshes that replace the whole snapshot");
+    replacing.matchesDevice = true;
+    replacingComponent.Refresh();
+    RequireEngineRateRow(replacingComponent.BuildTree(), "device", "the saved choice selects Match device");
+
+    // The row sits with the device rows, above the app's own section.
+    const synth::ui::NodeTree tree = component.BuildTree();
+    const synth::ui::Node& form = FindNode(tree, synth::runtime_ui::NodeIds::kAudioForm);
+    bool inForm = false;
+    for (const synth::ui::NodeId& child : form.children)
+    {
+        inForm = inForm || child.value == "runtime.audio.engine_rate" ||
+                 child.value == "runtime.audio.engine_rate.row";
+    }
+    Require(inForm, "the row is one of the form's device rows");
+
+    // Choosing an option reaches the host's services.
+    component.DispatchAction(synth::ui::Action::WithValue(
+        synth::runtime_ui::Actions::kAudioEngineRateSelect, "device"));
+    Require(services.lastAudioAction == synth::runtime_ui::Actions::kAudioEngineRateSelect,
+            "choosing an engine rate reaches the host's audio services");
+
+    FakeApp plain;
+    FakeServices plainServices;
+    synth::runtime_ui::RuntimeMainComponent<FakeApp, FakeServices> plainComponent{plain, plainServices};
+    plainComponent.Refresh();
+    plainComponent.DispatchAction(synth::ui::Action::Named(synth::runtime_ui::Actions::kSidebarAudio));
+    Require(FindNodeById(plainComponent.BuildTree(), "runtime.audio.engine_rate") == nullptr,
+            "an app that does not set reduceEngineRateAbove48k has no such node");
+}
+
 void TestRegisteredPageButtonRendersAfterFileAndRoutesToSplicedAppTree()
 {
     RegisteredPageApp app;
@@ -1491,6 +1590,8 @@ int main()
         TestAudioPageButtonKeepsItsRuntimeNameWhenTheAppSetsNothing);
     Run("TestAudioPageButtonTakesTheAppsOwnNameWhenSet",
         TestAudioPageButtonTakesTheAppsOwnNameWhenSet);
+    Run("TestAudioPageOffersEngineRateOnlyWhenTheAppReduces",
+        TestAudioPageOffersEngineRateOnlyWhenTheAppReduces);
     Run("TestRegisteredPageButtonRendersAfterFileAndRoutesToSplicedAppTree",
         TestRegisteredPageButtonRendersAfterFileAndRoutesToSplicedAppTree);
     Run("TestAppAudioPageSectionSurvivesRefreshAndRoutesToTheApp",

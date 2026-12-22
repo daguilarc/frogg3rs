@@ -413,6 +413,35 @@ public:
         RefreshInputRoutedState();
     }
 
+    // The Audio page's "Engine rate" selector (RuntimeConfig::
+    // reduceEngineRateAbove48k apps only), on the message thread: records the
+    // choice beside the device names, saves it, and re-prepares the engine at
+    // once so the change needs no relaunch.
+    //
+    // The re-prepare is JUCE's own device-start path, run on this thread:
+    // removeAudioCallback() takes audioCallbackLock, which the device thread
+    // holds for the whole of a block, so it returns only between blocks, then
+    // calls audioDeviceStopped(); addAudioCallback() calls
+    // audioDeviceAboutToStart() -- which prepares the converter and the engine
+    // -- BEFORE this callback rejoins the list the device thread walks. So
+    // Prepare never runs inside a block, and the first block after it runs at
+    // the new rate. Verified against juce_AudioDeviceManager.cpp in the JUCE
+    // checkout this tree builds with (addAudioCallback/removeAudioCallback).
+    // With no device open both calls do nothing and the next device start
+    // reads the choice.
+    void ApplyEngineRateChoice(bool matchDevice) {
+        synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
+        if (state.engineRateMatchesDevice == matchDevice) {
+            return;
+        }
+        state.engineRateMatchesDevice = matchDevice;
+        engine_.SetAudioDeviceFromHost(state);
+        SaveRuntimeConfiguration();
+        deviceManager_.removeAudioCallback(this);
+        deviceManager_.addAudioCallback(this);
+        SetAudioStatus(matchDevice ? "Engine rate: Match device" : "Engine rate: Up to 48 kHz");
+    }
+
     // The Audio page's input combo onChange target (preserved from the
     // deleted AudioPanel::onInputSelected path): the user
     // picked an input device in the combo, on the message thread. Wired
@@ -652,7 +681,7 @@ private:
             double sampleRate = device->getCurrentSampleRate();
             int blockSize = device->getCurrentBufferSizeSamples();
             engineRate_.Prepare(sampleRate, static_cast<std::size_t>(std::max(0, blockSize)),
-                                engine_.Config().reduceEngineRateAbove48k);
+                                synth::ReducesEngineRate(engine_.Config(), engine_.AudioDeviceSnapshot()));
             engine_.Prepare(engineRate_.EngineRate(), static_cast<int>(engineRate_.MaxEngineFrames()));
             int numInputChannels = device->getActiveInputChannels().countNumberOfSetBits();
             int numOutputChannels = device->getActiveOutputChannels().countNumberOfSetBits();

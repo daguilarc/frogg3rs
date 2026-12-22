@@ -1995,6 +1995,37 @@ TEST_CASE(a_session_round_trips_every_loop_knob) {
     fresh.releaseResources();
 }
 
+TEST_CASE(the_plugin_always_reduces_the_engine_rate) {
+    // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The plugin
+    // always reduces" (R28): prepared at 96 kHz and then at 192 kHz, the engine
+    // runs at 48 kHz both times, and the plugin has no engine-rate state to save
+    // or restore -- there is nothing a saved session could set that would make a
+    // later prepare match the host.
+    frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("always_reduces"));
+    for (const double hostRate : {96000.0, 192000.0}) {
+        processor.setRateAndBufferSizeDetails(hostRate, 256);
+        processor.prepareToPlay(hostRate, 256);
+        REQUIRE_TRUE(processor.ApplicationForTest().MatrixSampleRate() == 48000.0);
+    }
+
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    const std::string saved(static_cast<const char*>(state.getData()), state.getSize());
+    REQUIRE_TRUE(saved.find("engineRate") == std::string::npos);
+    REQUIRE_TRUE(saved.find("EngineRate") == std::string::npos);
+
+    // A session that says "Match device" in the runtime's own words changes nothing.
+    std::string forged = saved;
+    const std::size_t brace = forged.find('{');
+    REQUIRE_TRUE(brace != std::string::npos);
+    forged.insert(brace + 1, "\"engineRateMatchesDevice\":true,");
+    processor.setStateInformation(forged.data(), static_cast<int>(forged.size()));
+    processor.setRateAndBufferSizeDetails(96000.0, 256);
+    processor.prepareToPlay(96000.0, 256);
+    REQUIRE_TRUE(processor.ApplicationForTest().MatrixSampleRate() == 48000.0);
+    processor.releaseResources();
+}
+
 TEST_CASE(state_information_restore_reopens_a_patch_grown_past_launch_storage_whole) {
     frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_grown_source"));
     source.setRateAndBufferSizeDetails(48000.0, 256);

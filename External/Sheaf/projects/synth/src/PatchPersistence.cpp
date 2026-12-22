@@ -100,6 +100,7 @@ JSON ToJSON(JsonArena& arena, const AudioDeviceState& state) {
     JSON json = arena.Object();
     json.SetNew("outputDeviceName", arena.String(state.outputDeviceName.c_str()));
     json.SetNew("inputDeviceName", arena.String(state.inputDeviceName.c_str()));
+    json.SetNew("engineRateMatchesDevice", arena.Boolean(state.engineRateMatchesDevice));
     return json;
 }
 
@@ -121,6 +122,16 @@ bool FromJSON(JSON json, AudioDeviceState& state) {
             return false;
         }
         parsed.inputDeviceName = input.StringValue();
+    }
+    // Absent in a configuration saved before the "Engine rate" setting
+    // existed, which reads as the default, "Up to 48 kHz". An older reader
+    // ignores this key, so the schema version stays as it was.
+    const JSON engineRate = json.Get("engineRateMatchesDevice");
+    if (!engineRate.IsNull()) {
+        if (!IsBoolean(engineRate)) {
+            return false;
+        }
+        parsed.engineRateMatchesDevice = engineRate.BooleanValue();
     }
     state = std::move(parsed);
     return true;

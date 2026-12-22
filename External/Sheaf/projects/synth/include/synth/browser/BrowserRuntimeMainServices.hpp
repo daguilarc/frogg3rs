@@ -157,6 +157,24 @@ public:
             return;
         }
 
+        // The "Engine rate" selector. Only the choice is recorded here (and
+        // saved, so a reload keeps it); the Runtime owning the audio worklet
+        // sees the changed state straight after this dispatch and re-prepares
+        // the engine off the audio thread (BrowserRuntime.hpp,
+        // ReprepareForEngineRateChoice).
+        if (action.name == synth::runtime_ui::Actions::kAudioEngineRateSelect)
+        {
+            synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
+            const bool matchDevice = action.value == synth::runtime_ui::kEngineRateMatchDeviceOptionId;
+            if (state.engineRateMatchesDevice != matchDevice)
+            {
+                state.engineRateMatchesDevice = matchDevice;
+                engine_.SetAudioDeviceFromHost(state);
+                engine_.SaveRuntimeConfiguration();
+            }
+            return;
+        }
+
         const bool selectsOutput = action.name == synth::runtime_ui::Actions::kAudioOutputSelect;
         if (!selectsOutput && action.name != synth::runtime_ui::Actions::kAudioInputSelect)
         {

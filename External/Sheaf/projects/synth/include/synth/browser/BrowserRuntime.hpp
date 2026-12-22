@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -457,8 +459,9 @@ public:
         if (blockSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
             throw std::out_of_range("browser block size exceeds engine range");
         }
-        engineRate_.Prepare(sampleRate, blockSize, engine_.Config().reduceEngineRateAbove48k);
-        engine_.Prepare(engineRate_.EngineRate(), static_cast<int>(engineRate_.MaxEngineFrames()));
+        if (!PrepareEngine(sampleRate, blockSize)) {
+            throw std::runtime_error("browser audio thread did not leave its block to be prepared");
+        }
         services_.RecordAudioNegotiation(sampleRate, blockSize);
     }
 
@@ -674,6 +677,15 @@ public:
             throw std::invalid_argument("browser audio channel count does not match app config");
         }
         this->timestampMicros_.store(timestampMicros, std::memory_order_relaxed);
+        const AudioBlockGuard guard(prepareRequested_, audioInBlock_);
+        if (!guard.Admitted()) {
+            for (std::size_t channel = 0; outputs != nullptr && channel < outputChannels; ++channel) {
+                if (outputs[channel] != nullptr) {
+                    std::fill(outputs[channel], outputs[channel] + frames, 0.0f);
+                }
+            }
+            return;
+        }
         synth::AudioBlock block;
         block.outputs = outputs;
         block.numOutputChannels = outputs == nullptr ? 0 : outputChannels;
@@ -692,6 +704,13 @@ public:
         if (!started_.load(std::memory_order_acquire)) {
             SilenceBrowserAudioOutput(outputs, numOutputs);
             return false;
+        }
+        // A re-prepare is waiting for the audio thread to be between blocks:
+        // this block is silent and the next one runs against the new setup.
+        const AudioBlockGuard guard(prepareRequested_, audioInBlock_);
+        if (!guard.Admitted()) {
+            SilenceBrowserAudioOutput(outputs, numOutputs);
+            return true;
         }
         try {
             timestampMicros_.store(timestampMicros, std::memory_order_relaxed);
@@ -737,6 +756,7 @@ public:
         RequireStarted();
         mainComponent_.DispatchAction(
             synth::ui::Action::WithValue(std::move(name), std::move(value)));
+        ReprepareForEngineRateChoice();
         RefreshPersistenceDirtyFromEngine();
         mainComponent_.Refresh();
     }
@@ -820,6 +840,88 @@ private:
         }
         const auto magnitude = static_cast<std::uint64_t>(-(offsetMicros + 1)) + 1;
         return timestampMicros < magnitude ? 0 : timestampMicros - magnitude;
+    }
+
+    // The audio thread's side of the re-prepare handshake. A block is admitted
+    // only if no prepare is waiting; both flags are sequentially consistent, so
+    // either this block sees the request and steps aside, or PrepareEngine sees
+    // the block and waits for it. The audio thread never waits and never
+    // allocates: the worst it does is play one silent block.
+    class AudioBlockGuard {
+    public:
+        AudioBlockGuard(const std::atomic<bool>& prepareRequested, std::atomic<bool>& inBlock) noexcept
+            : inBlock_(inBlock)
+        {
+            inBlock_.store(true, std::memory_order_seq_cst);
+            if (prepareRequested.load(std::memory_order_seq_cst)) {
+                inBlock_.store(false, std::memory_order_seq_cst);
+            } else {
+                admitted_ = true;
+            }
+        }
+        ~AudioBlockGuard()
+        {
+            if (admitted_) {
+                inBlock_.store(false, std::memory_order_seq_cst);
+            }
+        }
+        AudioBlockGuard(const AudioBlockGuard&) = delete;
+        AudioBlockGuard& operator=(const AudioBlockGuard&) = delete;
+        bool Admitted() const noexcept { return admitted_; }
+
+    private:
+        std::atomic<bool>& inBlock_;
+        bool admitted_ = false;
+    };
+
+    // Prepares the converter and the engine for a host at `sampleRate`, with
+    // the engine at the host rate or reduced by the Audio page's "Engine rate"
+    // choice. Allocates, so it never runs on the audio thread: it raises
+    // prepareRequested_, waits for a block in flight to finish (a block is a few
+    // milliseconds; a second is far beyond any), prepares, and lowers the flag.
+    // False means the audio thread never left its block, and nothing was changed.
+    bool PrepareEngine(double sampleRate, std::size_t blockSize)
+    {
+        const bool reduce = synth::ReducesEngineRate(engine_.Config(), engine_.AudioDeviceSnapshot());
+        prepareRequested_.store(true, std::memory_order_seq_cst);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (audioInBlock_.load(std::memory_order_seq_cst)) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                prepareRequested_.store(false, std::memory_order_seq_cst);
+                return false;
+            }
+            std::this_thread::yield();
+        }
+        engineRate_.Prepare(sampleRate, blockSize, reduce);
+        engine_.Prepare(engineRate_.EngineRate(), static_cast<int>(engineRate_.MaxEngineFrames()));
+        prepareRequested_.store(false, std::memory_order_seq_cst);
+        preparedHostRate_ = sampleRate;
+        preparedHostBlockSize_ = blockSize;
+        preparedReduced_ = reduce;
+        return true;
+    }
+
+    // After an action: if the Audio page's "Engine rate" choice no longer
+    // matches how the engine was last prepared, prepare it again for the same
+    // host, so the change takes effect with no page reload. Before the first
+    // Prepare there is nothing to redo; that Prepare reads the choice itself.
+    // If the audio thread cannot be paused the choice is put back, so the page
+    // never claims a rate the engine is not running.
+    void ReprepareForEngineRateChoice()
+    {
+        if (!(preparedHostRate_ > 0.0)) {
+            return;
+        }
+        const bool reduce = synth::ReducesEngineRate(engine_.Config(), engine_.AudioDeviceSnapshot());
+        if (reduce == preparedReduced_) {
+            return;
+        }
+        if (!PrepareEngine(preparedHostRate_, preparedHostBlockSize_)) {
+            synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
+            state.engineRateMatchesDevice = !state.engineRateMatchesDevice;
+            engine_.SetAudioDeviceFromHost(state);
+            engine_.SaveRuntimeConfiguration();
+        }
     }
 
     // Reads Engine::RuntimeConfigSaveGeneration() and marks persistence dirty
@@ -1087,6 +1189,14 @@ private:
     const std::size_t requestedAudioInputChannels_ = StaticAudioInputChannels();
     synth::Engine<App> engine_;
     synth::EngineRateConverter engineRate_;
+    // The re-prepare handshake (AudioBlockGuard, PrepareEngine): raised by the
+    // thread preparing, and set for the length of each audio block.
+    std::atomic<bool> prepareRequested_{false};
+    std::atomic<bool> audioInBlock_{false};
+    // What PrepareEngine last prepared for; message thread only.
+    double preparedHostRate_ = 0.0;
+    std::size_t preparedHostBlockSize_ = 0;
+    bool preparedReduced_ = false;
     BrowserMidiBridge<synth::Engine<App>> midiBridge_;
     // The devices JS most recently submitted through SubmitAudioDevices,
     // stored beside midiBridge_ the same way its own submitted list lives on

@@ -33,7 +33,7 @@ if (!process.env.CI) {
 }
 
 const MOBILE_SPECS = [/link-roles\.spec\.mjs$/, /mobile-stacking\.spec\.mjs$/, /visibility\.spec\.mjs$/, /runtime-pages-narrow\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/];
-const DESKTOP_SPECS = [/link-roles\.spec\.mjs$/, /desktop-layout\.spec\.mjs$/, /visibility\.spec\.mjs$/, /blank-frame\.spec\.mjs$/, /audio-activation\.spec\.mjs$/, /midi-activation\.spec\.mjs$/, /recording\.spec\.mjs$/, /controllers-persistence\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/, /input-mode-row\.spec\.mjs$/];
+const DESKTOP_SPECS = [/link-roles\.spec\.mjs$/, /desktop-layout\.spec\.mjs$/, /visibility\.spec\.mjs$/, /blank-frame\.spec\.mjs$/, /audio-activation\.spec\.mjs$/, /midi-activation\.spec\.mjs$/, /recording\.spec\.mjs$/, /controllers-persistence\.spec\.mjs$/, /download-link\.spec\.mjs$/, /screen-wake\.spec\.mjs$/, /input-mode-row\.spec\.mjs$/, /engine-rate-row\.spec\.mjs$/];
 // The Android Chrome phone project (task 3.4): only the specs whose
 // behaviour is actually gated on the Android-phone device class, plus the
 // narrow-viewport runtime pages coverage that already runs at phone widths

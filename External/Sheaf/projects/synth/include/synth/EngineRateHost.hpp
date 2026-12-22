@@ -5,10 +5,19 @@
 
 #include "synth/AppContext.hpp"
 #include "synth/DspEngineRate.hpp"
+#include "synth/PatchPersistence.hpp"
 
 #include <cstdint>
 
 namespace synth {
+
+// Whether a host reduces the engine rate above 48 kHz: the app asks for it
+// (RuntimeConfig::reduceEngineRateAbove48k) and the player has not chosen
+// "Match device" on the Audio page. Hosts pass this to
+// EngineRateConverter::Prepare as its `reduce` argument.
+inline bool ReducesEngineRate(const RuntimeConfig& config, const AudioDeviceState& state) {
+    return config.reduceEngineRateAbove48k && !state.engineRateMatchesDevice;
+}
 
 template <typename EngineT>
 void ProcessAtEngineRate(EngineRateConverter& converter, EngineT& engine, const AudioBlock& host,
