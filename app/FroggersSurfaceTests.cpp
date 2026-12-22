@@ -316,8 +316,8 @@ synth::ui::NodeTree BuildFroggersTreeAtDefaultSize() {
 
 // try/catch around a resolve, exactly the shape Sheaf's own
 // `ResolutionDiagnostic` (External/Sheaf/projects/synth/tests/portable_ui_tests.cpp)
-// uses -- own local implementation since that file lives under the
-// read-only External/Sheaf submodule.
+// uses -- own local implementation since that file is Sheaf's own test,
+// not a header this app includes.
 std::string FroggersResolutionDiagnostic(const std::function<void()>& build) {
     try {
         build();
@@ -550,7 +550,7 @@ TEST_CASE(the_three_labelled_sliders_stack_at_the_same_width) {
 
 // --- page buttons are Button nodes again --------------------------
 
-// At the pinned Sheaf version,
+// In the vendored Sheaf library,
 // Draw/DrawInteractive nodes dispatch only on double-click
 // (RetainedDrawComponent, External/Sheaf/projects/synth/juce/PortableJuceBackend.hpp -- no plain-click
 // path), which cost single-click page switching when page buttons were

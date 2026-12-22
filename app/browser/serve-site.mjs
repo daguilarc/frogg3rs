@@ -2,7 +2,7 @@
 // Local serving path. Serves one or
 // more directories on loopback HTTP with permissive CORS and correct
 // media types (wasm -> application/wasm, js -> text/javascript), matching
-// (External/Sheaf/openspec/specs/synth-browser-app-catalog/spec.md, sbac-7)
+// (Sheaf's openspec/specs/synth-browser-app-catalog/spec.md at 211b0ba9, sbac-7)
 // and the froggers-browser-package spec's "Public hosting
 // suitable for cross-origin loading" requirement.
 //

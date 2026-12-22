@@ -4,8 +4,8 @@
 // Modelled on
 // External/Sheaf/projects/synth/apps/braid-4/Braid4Registration.hpp's
 // `MakeBraid4Registration`. Registers FroggersApp into the
-// sheaf-patch launcher's out-of-tree app-registration hook; nothing in
-// External/Sheaf is edited to do so.
+// sheaf-patch launcher's out-of-tree app-registration hook, through the
+// EXTRA_APP_* make variables app/build-launcher.sh passes.
 //
 // This header is included from the launcher build (via the EXTRA_APP_HEADER
 // build variable), which reaches JUCE elsewhere in that translation unit --

@@ -1,0 +1,1062 @@
+#include "ControllersPageHarness.hpp"
+#include "PortableJuceBackend.hpp"
+
+#include "synth/ControllersPageUI.hpp"
+
+#include "../tests/support/VisualCriteria.hpp"
+
+#include <algorithm>
+#include <array>
+#include <iostream>
+#include <random>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+void Require(bool condition, const std::string& label)
+{
+    if (!condition)
+    {
+        throw std::runtime_error(label);
+    }
+}
+
+const synth::ui::Node* FindNode(const synth::ui::NodeTree& tree, const synth::ui::NodeId& id)
+{
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        if (node.id == id)
+        {
+            return &node;
+        }
+    }
+    return nullptr;
+}
+
+std::unordered_map<std::string, std::string> BuildParentMap(const synth::ui::NodeTree& tree)
+{
+    std::unordered_map<std::string, std::string> parents;
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        for (const synth::ui::NodeId& child : node.children)
+        {
+            parents[child.value] = node.id.value;
+        }
+    }
+    return parents;
+}
+
+bool IsRenderedNode(const synth::ui::Node& node)
+{
+    return node.kind != synth::ui::NodeKind::Root && node.kind != synth::ui::NodeKind::ScrollArea;
+}
+
+std::string Describe(const synth::ui::Action& action)
+{
+    return action.name + "(" + action.value + ")";
+}
+
+// Structural criteria over the RESOLVED portable tree.
+// This is JUCE's half of the criteria: bounds are in the tree, so containment,
+// sibling overlap and spacing conformance are assertable without rendering,
+// and the simulation walks 250 randomly chosen states of the surface rather
+// than one hand-built snapshot. `VerifyTreeAndRenderer` already checks the
+// rendered components against their parents; these check the tree the backend
+// was handed, which is where a layout defect actually lives.
+namespace criteria = synth::ui::criteria;
+
+bool EndsWith(const std::string& value, const std::string& suffix)
+{
+    return value.size() >= suffix.size() &&
+           value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// The Controllers page positions one node class out of flow: each row's
+// status dots are an explicitly bounded Draw hand-centred inside its cell, so
+// they consume no stacking space and a gap measured against them is
+// meaningless; matched by suffix because the simulation adds and removes
+// controllers, so that id set changes every step. The legend row's own
+// dot/word pairs are ordinary in-flow Row children and carry no exemption.
+std::set<std::string> OutOfFlowIds(const synth::ui::NodeTree& tree)
+{
+    std::set<std::string> ids;
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        if (EndsWith(node.id.value, ".status_dots"))
+        {
+            ids.insert(node.id.value);
+        }
+    }
+    return ids;
+}
+
+// Form controls that carry no caption node, in two groups.
+//
+// The mapping-table cells (`...mapping.N.field.M`) are the DESIGNED case: a
+// mapping section emits a group header whose captions label the columns, so a
+// caption per cell would repeat the heading on every row. They are excluded on
+// that basis, not as a residual.
+//
+// The rest are the residual: controller-row endpoint selectors, the rename and
+// add fields, all
+// carry their only identifying string in a field neither backend renders
+// (`ComboBox::label` was retired; `TextField::label` was never
+// rendered), and their tables have no column headings. Each is a recorded
+// appearance question, not a licence: a NEW uncaptioned
+// control anywhere else on the page fails.
+// The simulation adds, removes, and renames controllers, so the id
+// set changes every step and cannot be written out once. It is still derived
+// control by control rather than by suffix: for each controller row the
+// simulation has produced, the four cell ids that row is known to publish are
+// named through `NodeIds`. A
+// control that is NOT one of those -- a new field, a renamed one, anything the
+// page grows -- is examined and must carry a caption.
+//
+// That is the difference from a suffix match, and it is the whole point: a
+// pattern would have silently absorbed whatever arrived next. `residualsMatched`
+// below then proves the list was used rather than sitting inert.
+std::map<std::string, std::string> UncaptionedResiduals(const synth::ui::NodeTree& tree)
+{
+    std::map<std::string, std::string> exceptions;
+    const auto except = [&exceptions](std::string id, std::string reason) {
+        exceptions.emplace(std::move(id), std::move(reason));
+    };
+    const auto present = [&tree](const std::string& id) {
+        return FindNode(tree, synth::ui::NodeId(id)) != nullptr;
+    };
+
+    // The add row's Preset combo carries its own visible caption ("Preset"),
+    // so unlike the old bare name field and the retired-ComboBox::label kind
+    // selector it needs no exception here.
+    for (std::size_t ix = 0; present(synth::runtime_ui::NodeIds::ControllerRow(ix)); ++ix)
+    {
+        const std::string row = "controller row " + std::to_string(ix);
+        // The rename draft moved into the expanded editor and carries its own
+        // visible caption ("Name") there, so it is not listed alongside the
+        // header's endpoint selectors below.
+        for (const auto& [id, what] :
+             {std::pair{synth::runtime_ui::NodeIds::ControllerInput(ix), "MIDI input selector"},
+              std::pair{synth::runtime_ui::NodeIds::ControllerOutput(ix), "MIDI output selector"}})
+        {
+            if (present(id))
+            {
+                except(id, row + " " + what + "; a table cell whose column has no heading");
+            }
+        }
+    }
+    // Mapping cells are excused by their section's COLUMN HEADINGS, so the
+    // headings have to exist. A section that lost them fails instead of
+    // inheriting the exclusion.
+    std::set<std::string> headedBodies;
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        const std::string& id = node.id.value;
+        const std::size_t header = id.find(".header.");
+        if (header != std::string::npos && EndsWith(id, ".caption"))
+        {
+            headedBodies.insert(id.substr(0, header));
+        }
+    }
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        const std::string& id = node.id.value;
+        if (!synth::ui::criteria::IsFormControl(node.kind) ||
+            id.find(".mapping.") == std::string::npos || id.find(".field.") == std::string::npos)
+        {
+            continue;
+        }
+        const std::string body = id.substr(0, id.find(".mapping."));
+        Require(headedBodies.count(body) != 0,
+                "mapping section " + body + " publishes no column headings, so its cells cannot "
+                                            "be excused from carrying captions");
+        except(id, "mapping table cell in " + body + "; identified by that section's headings");
+    }
+    return exceptions;
+}
+
+// The Controllers page draws spacing from two named tables plus the
+// library's own. The last two values, 8 and 16, are restated as literals
+// with no named constant of their own.
+const std::vector<float>& ControllersPageSpacing()
+{
+    static const std::vector<float> values{0.0f,
+                                           synth::ui::kSpacing.gap,
+                                           synth::ui::kSpacing.padding,
+                                           synth::ui::kSpacing.labelGap,
+                                           synth::runtime_ui::ControllersLayout::kPageMargin,
+                                           synth::runtime_ui::ControllersLayout::kRowGap,
+                                           synth::runtime_ui::ControllersLayout::kEndpointBoxGap,
+                                           synth::runtime_ui::ControllersLayout::kAvailableControlGap,
+                                           synth::runtime_ui::ControllersLayout::kLifecycleControlGap,
+                                           8.0f,
+                                           16.0f};
+    return values;
+}
+
+// Run-level anti-vacuity totals for the caption criterion, asserted in `main`
+// once every simulation has finished.
+//
+// `examined > 0` is deliberately NOT among them, and the reason is a finding
+// rather than a convenience: **the Controllers page has no conforming form
+// control at all.** Every combo box, text field and toggle it renders -- the
+// row endpoint selectors, the rename field, the add row, and every mapping cell
+// -- is one of the named uncaptioned exceptions. Requiring
+// one examined control would not be a stricter test, it would be a permanently
+// red one, and the page passing it is the product decision still waiting to
+// be made. (Asserting it was how this was established: the requirement was added,
+// the whole 250-step run reported zero, and that is not a defect in the walk.)
+//
+// So the guard is on SUBJECTS instead of on conformers. `formControlsSeen`
+// proves the criterion had something to look at, and `residualsMatched` proves
+// the exception list was the thing excusing them rather than the criterion
+// quietly finding nothing. A control that is not on the list is still examined
+// and must still carry a caption, which is what stops the exceptions growing.
+std::size_t g_captionFormControlsSeen = 0;
+std::size_t g_captionResidualsMatched = 0;
+
+void VerifyNamedVisualCriteria(const synth::ui::NodeTree& tree, const std::string& context)
+{
+    const std::set<std::string> outOfFlow = OutOfFlowIds(tree);
+
+    const std::vector<std::string> containment = criteria::ContainmentViolations(tree);
+    Require(containment.empty(), context + " containment: " + criteria::Join(containment));
+
+    const std::vector<std::string> overlaps = criteria::SiblingOverlapViolations(tree, outOfFlow);
+    Require(overlaps.empty(), context + " overlap: " + criteria::Join(overlaps));
+
+    const std::vector<std::string> underlays = criteria::UnderlayViolations(tree);
+    Require(underlays.empty(), context + " underlay: " + criteria::Join(underlays));
+
+    const criteria::SpacingReport spacing =
+        criteria::SpacingConformance(tree, ControllersPageSpacing(), outOfFlow);
+    Require(spacing.violations.empty(), context + " spacing: " + criteria::Join(spacing.violations));
+    Require(!spacing.observed.empty(), context + " spacing: nothing was measured");
+
+    const std::map<std::string, std::string> exceptions = UncaptionedResiduals(tree);
+    const criteria::CaptionReport captions = criteria::UncaptionedFormControls(tree, exceptions);
+    Require(captions.violations.empty(), context + " caption: " + criteria::Join(captions.violations));
+    // Every named exception was derived from a control this tree actually
+    // contains, so all of them must have matched. A shortfall means an id
+    // convention moved under the derivation and the list is quietly waiving
+    // nothing while real controls go unexamined.
+    Require(captions.residualsMatched == exceptions.size(),
+            context + " caption: " + std::to_string(exceptions.size()) +
+                " exceptions were derived but only " + std::to_string(captions.residualsMatched) +
+                " matched a control");
+    g_captionFormControlsSeen += captions.examined + captions.residualsMatched;
+    g_captionResidualsMatched += captions.residualsMatched;
+
+    const std::vector<std::string> silent = criteria::EmptyTextNodes(tree);
+    Require(silent.empty(), context + " empty text: " + criteria::Join(silent));
+}
+
+void VerifyTreeAndRenderer(const synth::ui::NodeTree& tree,
+                           synth_juce::PortableComponent& renderer,
+                           const synth_runtime::test::ControllersHarnessFixture& fixture,
+                           int step,
+                           const std::string& actionDescription)
+{
+    VerifyNamedVisualCriteria(tree,
+                              "step " + std::to_string(step) + " after " + actionDescription);
+
+    for (std::size_t ix = 0; ix < fixture.state.instrument.controllers.size(); ++ix)
+    {
+        Require(FindNode(tree, synth::ui::NodeId(synth::runtime_ui::NodeIds::ControllerRow(ix))) != nullptr,
+                "step " + std::to_string(step) + " missing controller row " + std::to_string(ix) + " after " +
+                    actionDescription);
+        Require(renderer.FindByNodeId(synth::runtime_ui::NodeIds::ControllerRow(ix)) != nullptr,
+                "step " + std::to_string(step) + " missing rendered controller row " + std::to_string(ix) +
+                    " after " + actionDescription);
+    }
+
+    Require(FindNode(tree, synth::runtime_ui::NodeIds::kAddRow) != nullptr,
+            "step " + std::to_string(step) + " missing add row after " + actionDescription);
+    Require(renderer.FindByNodeId(synth::runtime_ui::NodeIds::kAddButton) != nullptr,
+            "step " + std::to_string(step) + " missing add button after " + actionDescription);
+
+    const auto parents = BuildParentMap(tree);
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        if (!IsRenderedNode(node))
+        {
+            continue;
+        }
+
+        juce::Component* component = renderer.FindByNodeId(node.id.value);
+        Require(component != nullptr,
+                "step " + std::to_string(step) + " missing component " + node.id.value + " after " +
+                    actionDescription);
+
+        if (node.kind == synth::ui::NodeKind::ComboBox)
+        {
+            auto* combo = dynamic_cast<juce::ComboBox*>(component);
+            Require(combo != nullptr,
+                    "step " + std::to_string(step) + " combo node not rendered as ComboBox " + node.id.value);
+            Require(combo->getNumItems() == static_cast<int>(node.options.size()),
+                    "step " + std::to_string(step) + " combo item count mismatch " + node.id.value);
+        }
+
+        const auto parentIt = parents.find(node.id.value);
+        if (parentIt == parents.end())
+        {
+            continue;
+        }
+        const synth::ui::Node* parentNode = FindNode(tree, synth::ui::NodeId(parentIt->second));
+        if (parentNode == nullptr ||
+            (parentNode->kind != synth::ui::NodeKind::Row && parentNode->kind != synth::ui::NodeKind::Section))
+        {
+            continue;
+        }
+        juce::Component* parentComponent = renderer.FindByNodeId(parentNode->id.value);
+        Require(parentComponent != nullptr,
+                "step " + std::to_string(step) + " missing parent component " + parentNode->id.value);
+        Require(component->getParentComponent() == parentComponent,
+                "step " + std::to_string(step) + " wrong parent for " + node.id.value);
+        const juce::Rectangle<int> bounds =
+            renderer.getLocalArea(component, component->getLocalBounds());
+        const juce::Rectangle<int> parentBounds =
+            renderer.getLocalArea(parentComponent, parentComponent->getLocalBounds());
+        Require(parentBounds.contains(bounds),
+                "step " + std::to_string(step) + " clipped child " + node.id.value + " after " +
+                    actionDescription);
+    }
+}
+
+std::vector<synth::ui::Action> CollectActions(const synth::ui::NodeTree& tree, int controllerNameSuffix)
+{
+    std::vector<synth::ui::Action> actions;
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        if (!node.action.has_value())
+        {
+            continue;
+        }
+
+        const synth::ui::Action& action = *node.action;
+        if (node.kind == synth::ui::NodeKind::Button || node.kind == synth::ui::NodeKind::Toggle)
+        {
+            actions.push_back(action);
+            continue;
+        }
+
+        if (node.kind != synth::ui::NodeKind::ComboBox || node.options.empty())
+        {
+            continue;
+        }
+
+        for (const synth::ui::ControlOption& option : node.options)
+        {
+            if (option.id == node.selectedOption)
+            {
+                continue;
+            }
+            synth::ui::Action dispatched = action;
+            if (action.name == synth::runtime_ui::Actions::kEndpointSelect ||
+                action.name == synth::runtime_ui::Actions::kMappingFieldCommit)
+            {
+                dispatched.value = action.value + ":" + option.id;
+            }
+            else
+            {
+                dispatched.value = option.id;
+            }
+            actions.push_back(std::move(dispatched));
+            break;
+        }
+    }
+
+    actions.push_back(synth::ui::Action::WithValue(synth::runtime_ui::Actions::kAddController,
+                                                   "sim" + std::to_string(controllerNameSuffix) + ":generic"));
+    return actions;
+}
+
+struct GridOracleSeed
+{
+    synth::MidiControllerSystemMessageAssociation legacy;
+    std::vector<synth::PolyphonicPressureMapping> hidden;
+};
+
+GridOracleSeed SeedGridSimulation(synth_runtime::test::ControllersHarnessFixture& fixture)
+{
+    auto& slot = fixture.state.instrument.controllers[1];
+    slot.config.systemMessages.clear();
+    slot.config.pressureInput = synth::PolyphonicPressureMidiInConfig{};
+
+    synth::GridBlock block;
+    block.kind = synth::MidiProfileKind::Launchpad;
+    block.startX = 0;
+    block.startY = -1;
+    block.endX = 2;
+    block.endY = 0;
+    block.gridSlotIx = 7;
+    synth::GridMappingExpansion expansion;
+    Require(synth::ExpandGridBlock(block, expansion), "grid simulation seed expansion");
+    slot.config.systemMessages = expansion.systemMessages;
+    slot.config.pressureInput->mappings = expansion.pressureMappings;
+
+    GridOracleSeed seed;
+    seed.legacy.launchpadPosition = synth::LaunchpadGridPosition{
+        .controller = synth::LaunchpadController::LaunchpadX, .x = 7, .y = 7};
+    seed.legacy.press = synth::MessageIn::SceneSelect(0, 19);
+    seed.legacy.feedback = seed.legacy.press;
+    seed.legacy.outputFeedback = true;
+    slot.config.systemMessages.push_back(seed.legacy);
+
+    for (int ix = 0; ix < 2; ++ix)
+    {
+        synth::PolyphonicPressureMapping orphan;
+        orphan.address = synth::MidiNoteAddress{.channel = static_cast<std::uint8_t>(14 + ix),
+                                                .note = static_cast<std::uint8_t>(126 + ix)};
+        orphan.pressure = synth::MessageIn::GridPressureChange(
+            0, 90 + static_cast<std::size_t>(ix), -20 - ix, 30 + ix,
+            static_cast<std::uint8_t>(40 + ix));
+        seed.hidden.push_back(orphan);
+        slot.config.pressureInput->mappings.push_back(orphan);
+    }
+    synth::NormalizeMidiProfileConfig(slot.config, slot.kind);
+    return seed;
+}
+
+std::optional<synth::MidiNoteAddress> PhysicalAddress(
+    const synth::MidiControllerSystemMessageAssociation& association)
+{
+    if (association.launchpadPosition.has_value())
+    {
+        const auto& position = *association.launchpadPosition;
+        const auto note = synth::LaunchpadPositionToNote(position.controller, position.x, position.y);
+        if (note.has_value())
+        {
+            return synth::MidiNoteAddress{.channel = 0, .note = *note};
+        }
+    }
+    if (association.control.has_value())
+    {
+        return synth::MidiNoteAddress{.channel = association.control->channel, .note = association.control->cc};
+    }
+    return std::nullopt;
+}
+
+void VerifyGridProfileIndependent(const synth::MidiControllerSlot& slot, const GridOracleSeed& seed, int step)
+{
+    Require(slot.config.pressureInput.has_value(), "grid oracle pressure container missing step " +
+                                                      std::to_string(step));
+    const auto& pressure = slot.config.pressureInput->mappings;
+    std::size_t visibleCells = 0;
+    std::size_t legacyCount = 0;
+    for (const auto& association : slot.config.systemMessages)
+    {
+        if (association.press.type != synth::MessageIn::Type::GridPress)
+        {
+            const bool sameLaunchpad = association.launchpadPosition.has_value() &&
+                                       seed.legacy.launchpadPosition.has_value() &&
+                                       association.launchpadPosition->controller ==
+                                           seed.legacy.launchpadPosition->controller &&
+                                       association.launchpadPosition->x == seed.legacy.launchpadPosition->x &&
+                                       association.launchpadPosition->y == seed.legacy.launchpadPosition->y;
+            legacyCount += !association.control.has_value() && !association.wrldBldrPosition.has_value() &&
+                                   sameLaunchpad &&
+                                   association.press == seed.legacy.press &&
+                                   association.release == seed.legacy.release &&
+                                   association.feedback == seed.legacy.feedback &&
+                                   association.outputFeedback == seed.legacy.outputFeedback
+                               ? 1
+                               : 0;
+            continue;
+        }
+        ++visibleCells;
+        Require(association.release.has_value() &&
+                    association.release->type == synth::MessageIn::Type::GridRelease &&
+                    association.release->gridSlotIx == association.press.gridSlotIx &&
+                    association.release->gridX == association.press.gridX &&
+                    association.release->gridY == association.press.gridY,
+                "grid oracle release mismatch step " + std::to_string(step));
+        Require(association.feedback.type == synth::MessageIn::Type::GridPress &&
+                    association.feedback.gridSlotIx == association.press.gridSlotIx &&
+                    association.feedback.gridX == association.press.gridX &&
+                    association.feedback.gridY == association.press.gridY,
+                "grid oracle feedback mismatch step " + std::to_string(step));
+        const auto physical = PhysicalAddress(association);
+        Require(physical.has_value(), "grid oracle physical address missing step " + std::to_string(step));
+        std::size_t exactPressure = 0;
+        for (const auto& mapping : pressure)
+        {
+            exactPressure += mapping.address == *physical &&
+                                     mapping.pressure.type == synth::MessageIn::Type::GridPressureChange &&
+                                     mapping.pressure.gridSlotIx == association.press.gridSlotIx &&
+                                     mapping.pressure.gridX == association.press.gridX &&
+                                     mapping.pressure.gridY == association.press.gridY
+                                 ? 1
+                                 : 0;
+        }
+        Require(exactPressure == 1,
+                "grid oracle expected one exact pressure pair step " + std::to_string(step));
+    }
+    Require(legacyCount == 1, "grid oracle legacy row changed step " + std::to_string(step));
+    Require(pressure.size() == visibleCells + seed.hidden.size(),
+            "grid oracle unexpected pressure count step " + std::to_string(step));
+    for (const auto& orphan : seed.hidden)
+    {
+        Require(std::count(pressure.begin(), pressure.end(), orphan) == 1,
+                "grid oracle hidden orphan bytes changed step " + std::to_string(step));
+    }
+}
+
+std::vector<std::size_t> GridRows(const synth::runtime_ui::ControllersPageSurface& surface,
+                                  synth::MidiMappingRowVM::Kind kind)
+{
+    std::vector<std::size_t> result;
+    const auto rows = surface.ViewModel().SectionRows(1, synth::MidiConfigSection::SystemMessages);
+    for (std::size_t ix = 0; ix < rows.size(); ++ix)
+    {
+        if (rows[ix].group == synth::MidiMappingRowVM::RowGroup::Grid && rows[ix].kind == kind)
+        {
+            result.push_back(ix);
+        }
+    }
+    return result;
+}
+
+void RunGridSimulation()
+{
+    constexpr std::uint32_t kGridSeed = 0x6A1D2026;
+    constexpr int kOperations = 320;
+    std::mt19937 rng(kGridSeed);
+    synth_runtime::test::ControllersHarnessFixture fixture;
+    const GridOracleSeed oracle = SeedGridSimulation(fixture);
+    synth::runtime_ui::ControllersPageSurface surface = fixture.MakeSurface();
+    surface.SetContentBounds({0.0f, 0.0f, 980.0f, 300.0f});
+    surface.MarkDirty();
+    surface.RefreshOnTick();
+
+    // Malformed integer text must not be interpreted as zero and committed.
+    const std::size_t seededBlock = GridRows(surface, synth::MidiMappingRowVM::Kind::Block).front();
+    const int commitsBeforeMalformed = fixture.state.commits;
+    surface.DispatchAction(synth::ui::Action::WithValue(
+        synth::runtime_ui::Actions::kMappingFieldCommit,
+        "1:system_messages:" + std::to_string(seededBlock) + ":" +
+            synth::runtime_ui::ControllersLayout::FieldToken(synth::MidiMappingRowVM::Field::GridSlotIx) +
+            ":not-an-integer"));
+    Require(fixture.state.commits == commitsBeforeMalformed, "malformed grid integer committed");
+
+    surface.DispatchAction(synth::ui::Action::WithValue(synth::runtime_ui::Actions::kToggleConfig, "1"));
+    surface.DispatchAction(synth::ui::Action::WithValue(synth::runtime_ui::Actions::kToggleSection,
+                                                        "1:system_messages"));
+    synth_juce::PortableComponent renderer(surface);
+    renderer.setSize(980, 300);
+    int accepted = 0;
+
+    for (int step = 0; step < kOperations; ++step)
+    {
+        const int commitsBefore = fixture.state.commits;
+        const int action = step % 8;
+        if (action == 0)
+        {
+            surface.DispatchAction(synth::ui::Action::WithValue(
+                synth::runtime_ui::Actions::kAddSingle, "1:system_messages:grid"));
+        }
+        else if (action == 1)
+        {
+            surface.DispatchAction(synth::ui::Action::WithValue(
+                synth::runtime_ui::Actions::kAddBlock, "1:system_messages:grid"));
+        }
+        else if (action == 2)
+        {
+            const auto rows = GridRows(surface, synth::MidiMappingRowVM::Kind::Individual);
+            if (!rows.empty())
+            {
+                const std::size_t rowIx = rows[rng() % rows.size()];
+                surface.DispatchAction(synth::ui::Action::WithValue(
+                    synth::runtime_ui::Actions::kMappingFieldCommit,
+                    "1:system_messages:" + std::to_string(rowIx) + ":" +
+                        synth::runtime_ui::ControllersLayout::FieldToken(
+                            synth::MidiMappingRowVM::Field::GridSlotIx) +
+                        ":" + std::to_string(rng() % 8)));
+            }
+        }
+        else if (action == 3)
+        {
+            auto rows = GridRows(surface, synth::MidiMappingRowVM::Kind::Individual);
+            const auto blocks = GridRows(surface, synth::MidiMappingRowVM::Kind::Block);
+            rows.insert(rows.end(), blocks.begin(), blocks.end());
+            if (rows.size() > 1)
+            {
+                const std::size_t rowIx = rows[rng() % rows.size()];
+                surface.DispatchAction(synth::ui::Action::WithValue(
+                    synth::runtime_ui::Actions::kDeleteRow,
+                    "1:system_messages:" + std::to_string(rowIx)));
+            }
+        }
+        else if (action == 4)
+        {
+            const auto blocks = GridRows(surface, synth::MidiMappingRowVM::Kind::Block);
+            if (!blocks.empty())
+            {
+                const std::size_t rowIx = blocks[rng() % blocks.size()];
+                double xMin = 0.0;
+                double xMax = 0.0;
+                Require(surface.ViewModel().RowFieldValue(1, synth::MidiConfigSection::SystemMessages, rowIx,
+                                                           synth::MidiMappingRowVM::Field::GridXMin, xMin),
+                        "grid simulation reads start x");
+                Require(surface.ViewModel().RowFieldValue(1, synth::MidiConfigSection::SystemMessages, rowIx,
+                                                           synth::MidiMappingRowVM::Field::GridXMax, xMax),
+                        "grid simulation reads last x");
+                const int beforeInvalid = fixture.state.commits;
+                const std::string prefix = "1:system_messages:" + std::to_string(rowIx) + ":" +
+                                           synth::runtime_ui::ControllersLayout::FieldToken(
+                                               synth::MidiMappingRowVM::Field::GridXMax) +
+                                           ":";
+                // A last x one below the block's own start x is below it (a
+                // last x AT the start is now a valid one-column block).
+                surface.DispatchAction(synth::ui::Action::WithValue(
+                    synth::runtime_ui::Actions::kMappingFieldCommit,
+                    prefix + std::to_string(static_cast<int>(xMin) - 1)));
+                Require(fixture.state.commits == beforeInvalid, "invalid grid rectangle committed");
+                surface.DispatchAction(synth::ui::Action::WithValue(
+                    synth::runtime_ui::Actions::kMappingFieldCommit,
+                    prefix + std::to_string(static_cast<int>(xMax))));
+            }
+        }
+        else if (action == 5)
+        {
+            surface.DispatchAction(synth::ui::Action::WithValue(
+                synth::runtime_ui::Actions::kToggleSection, "1:system_messages"));
+            surface.DispatchAction(synth::ui::Action::WithValue(
+                synth::runtime_ui::Actions::kToggleSection, "1:system_messages"));
+        }
+        else if (action == 6)
+        {
+            surface.DispatchAction(synth::ui::Action::WithValue(
+                synth::runtime_ui::Actions::kToggleSection, "1:system_messages"));
+            synth::JsonArena arena(1024 * 1024);
+            const synth::JSON json = synth::ToJSON(arena, fixture.state.instrument);
+            synth::MidiInstrumentConfig loaded;
+            Require(synth::FromJSON(json, loaded), "grid simulation JSON reload");
+            fixture.state.instrument = std::move(loaded);
+            surface.MarkDirty();
+            surface.RefreshOnTick();
+            surface.DispatchAction(synth::ui::Action::WithValue(
+                synth::runtime_ui::Actions::kToggleSection, "1:system_messages"));
+        }
+        else
+        {
+            const auto rows = GridRows(surface, synth::MidiMappingRowVM::Kind::Block);
+            if (!rows.empty())
+            {
+                const std::string stableId = synth::runtime_ui::NodeIds::MappingField(
+                    1, synth::MidiConfigSection::SystemMessages, rows.front(),
+                    synth::MidiMappingRowVM::Field::GridYMin);
+                surface.MarkDirty();
+                surface.RefreshOnTick();
+                renderer.RefreshFromSurface();
+                Require(renderer.FindByNodeId(stableId) != nullptr, "grid simulation stable rendered row id");
+            }
+        }
+
+        if (fixture.state.commits != commitsBefore)
+        {
+            ++accepted;
+            surface.RefreshOnTick();
+        }
+        renderer.RefreshFromSurface();
+        renderer.setSize(980, 300);
+        VerifyGridProfileIndependent(fixture.state.instrument.controllers[1], oracle, step);
+    }
+
+    const synth::ui::NodeTree finalTree = surface.BuildTree();
+    const synth::ui::Node* scroll = FindNode(finalTree, synth::runtime_ui::NodeIds::kScroll);
+    Require(scroll != nullptr && scroll->scrollContentHeight > scroll->bounds.height,
+            "grid simulation scroll reaches expanded content");
+    std::cout << "GridControllersSimulation passed seed=0x" << std::hex << kGridSeed << std::dec
+              << " operations=" << kOperations << " accepted=" << accepted << "\n";
+}
+
+// ---------------------------------------------------------------------------
+// Add-row and lifecycle parity
+//
+// These cases drive the same stable node ids the Playwright acceptance suite
+// drives, but through JUCE components, and compare the rendered ids, labels,
+// option ids/labels, selected values, enabled states, and declared bounds
+// against the portable tree. All controller-specific ids live here, in the
+// simulation that drives the portable surface -- never in the generic renderer
+// tests.
+// ---------------------------------------------------------------------------
+
+juce::Rectangle<int> SurfaceBoundsOf(const juce::Component& surface, const juce::Component& child)
+{
+    return surface.getLocalArea(&child, child.getLocalBounds());
+}
+
+// Generic portable/JUCE comparison run after every simulation step: every
+// semantic node is rendered, and its label, text, options, selected option,
+// checked state, enabled state, and declared size survive into JUCE unchanged.
+void VerifyRendererParity(const synth::ui::NodeTree& tree,
+                          synth_juce::PortableComponent& renderer,
+                          const std::string& step)
+{
+    for (const synth::ui::Node& node : tree.nodes)
+    {
+        if (node.kind == synth::ui::NodeKind::Root)
+        {
+            continue;
+        }
+        const std::string where = step + ": " + node.id.value;
+        juce::Component* component = renderer.FindByNodeId(node.id.value);
+        Require(component != nullptr, where + " is not rendered");
+        Require(component->isEnabled() == node.enabled, where + " enabled-state mismatch");
+
+        switch (node.kind)
+        {
+            case synth::ui::NodeKind::Button:
+            {
+                auto* button = dynamic_cast<juce::TextButton*>(component);
+                Require(button != nullptr, where + " is not a TextButton");
+                Require(button->getButtonText().toStdString() == node.label,
+                        where + " button label mismatch");
+                break;
+            }
+            case synth::ui::NodeKind::Label:
+            case synth::ui::NodeKind::StatusText:
+            {
+                auto* label = dynamic_cast<juce::Label*>(component);
+                Require(label != nullptr, where + " is not a Label");
+                Require(label->getText().toStdString() == (node.text.empty() ? node.label : node.text),
+                        where + " label text mismatch");
+                break;
+            }
+            case synth::ui::NodeKind::ComboBox:
+            {
+                auto* combo = dynamic_cast<juce::ComboBox*>(component);
+                Require(combo != nullptr, where + " is not a ComboBox");
+                Require(combo->getNumItems() == static_cast<int>(node.options.size()),
+                        where + " option count mismatch");
+                int expectedSelected = -1;
+                for (int ix = 0; ix < static_cast<int>(node.options.size()); ++ix)
+                {
+                    const synth::ui::ControlOption& option = node.options[static_cast<std::size_t>(ix)];
+                    Require(combo->getItemText(ix).toStdString() == option.label,
+                            where + " option label mismatch at " + std::to_string(ix));
+                    if (option.id == node.selectedOption)
+                    {
+                        expectedSelected = ix;
+                    }
+                }
+                Require(combo->getSelectedItemIndex() == expectedSelected,
+                        where + " selected option mismatch");
+                break;
+            }
+            case synth::ui::NodeKind::TextField:
+            {
+                auto* editor = dynamic_cast<juce::TextEditor*>(component);
+                Require(editor != nullptr, where + " is not a TextEditor");
+                Require(editor->getText().toStdString() == node.text,
+                        where + " text value mismatch");
+                break;
+            }
+            case synth::ui::NodeKind::Toggle:
+            {
+                auto* toggle = dynamic_cast<juce::ToggleButton*>(component);
+                Require(toggle != nullptr, where + " is not a ToggleButton");
+                Require(toggle->getToggleState() == node.checked, where + " checked-state mismatch");
+                break;
+            }
+            default:
+                break;
+        }
+
+        if (synth_juce::HasExplicitBounds(node.bounds))
+        {
+            const juce::Rectangle<int> declared = synth_juce::UiToJuceRect(node.bounds);
+            const juce::Rectangle<int> rendered = SurfaceBoundsOf(renderer, *component);
+            Require(rendered.getWidth() == declared.getWidth() &&
+                        rendered.getHeight() == declared.getHeight(),
+                    where + " declared size was reflowed by the renderer");
+            Require(rendered == renderer.SurfaceBoundsForNode(node.id.value),
+                    where + " resolved bounds did not survive its semantic host");
+        }
+    }
+}
+
+juce::TextButton& RequireButton(synth_juce::PortableComponent& renderer,
+                                const std::string& id,
+                                const std::string& step)
+{
+    auto* button = dynamic_cast<juce::TextButton*>(renderer.FindByNodeId(id));
+    Require(button != nullptr, step + ": " + id + " is not a rendered button");
+    return *button;
+}
+
+juce::ComboBox& RequireCombo(synth_juce::PortableComponent& renderer,
+                             const std::string& id,
+                             const std::string& step)
+{
+    auto* combo = dynamic_cast<juce::ComboBox*>(renderer.FindByNodeId(id));
+    Require(combo != nullptr, step + ": " + id + " is not a rendered combo box");
+    return *combo;
+}
+
+class WizardParityFixture
+{
+public:
+    WizardParityFixture()
+        : renderer_(harness_.Surface())
+    {
+        harness_.Surface().SetContentBounds({0.0f, 0.0f, 980.0f, 720.0f});
+        renderer_.setSize(980, 720);
+        Tick("initial");
+    }
+
+    synth_runtime::test::TwisterWizardHarness& Harness() { return harness_; }
+    synth_juce::PortableComponent& Renderer() { return renderer_; }
+
+    // One host UI frame followed by the full portable/JUCE comparison.
+    void Tick(const std::string& step)
+    {
+        harness_.RefreshHost();
+        renderer_.RefreshFromSurface();
+        VerifyRendererParity(harness_.Surface().BuildTree(), renderer_, step);
+    }
+
+    void Click(const std::string& id, const std::string& step)
+    {
+        RequireButton(renderer_, id, step).onClick();
+        Tick(step);
+    }
+
+    void SelectOption(const std::string& id, int optionIndex, const std::string& step)
+    {
+        RequireCombo(renderer_, id, step).setSelectedItemIndex(optionIndex, juce::sendNotificationSync);
+        Tick(step);
+    }
+
+    bool Exists(const std::string& id) { return renderer_.FindByNodeId(id) != nullptr; }
+
+private:
+    synth_runtime::test::TwisterWizardHarness harness_;
+    synth_juce::PortableComponent renderer_;
+};
+
+const synth::MidiControllerSlot& RequireController(
+    const synth_runtime::test::TwisterWizardHarness& harness,
+    std::size_t index,
+    const std::string& step)
+{
+    Require(index < harness.Instrument().controllers.size(),
+            step + ": expected controller record " + std::to_string(index));
+    return harness.Instrument().controllers[index];
+}
+
+// A manually added record carries no persisted wizard id, so it keeps the
+// row's non-registry-gated lifecycle actions (Rename, Delete) and none of the
+// wizard id it never had.
+void RunManualRecordSimulation()
+{
+    namespace NodeIds = synth::runtime_ui::NodeIds;
+
+    WizardParityFixture fixture;
+    // Preset options: the library registry (MIDI Fighter Twister, Launchpad,
+    // WRLD.Bldr) then one plain Custom entry -- so Custom is index 3. There
+    // is one Custom choice, not one per kind: every Custom row is the
+    // Generic kind, so it cannot hold a grid mapping, a Launchpad pad
+    // position or model, or a Twister side-button system row -- those still
+    // need a row added from the matching descriptor.
+    fixture.SelectOption(NodeIds::kAddPreset, 3, "manual add preset");
+    Require(RequireCombo(fixture.Renderer(), NodeIds::kAddPreset, "manual add preset")
+                    .getText() == juce::String("Custom"),
+            "the add-row Preset combo offers a plain Custom entry after the registry");
+    fixture.Click(NodeIds::kAddButton, "manual add commit");
+
+    const synth::MidiControllerSlot& manual =
+        RequireController(fixture.Harness(), 0, "manual record");
+    Require(manual.name == "Custom" && manual.kind == synth::MidiProfileKind::Generic,
+            "a Custom add is named Custom and is always the Generic kind");
+    Require(!manual.wizardId.has_value(), "a manual record carries no wizard id");
+    Require(fixture.Exists(NodeIds::ControllerRename(0)) &&
+                fixture.Exists(NodeIds::ControllerDelete(0)),
+            "a manual record keeps Rename (in its expanded editor) and Delete");
+
+    std::cout << "ControllerWizardManualRecordSimulation passed\n";
+}
+
+// The device label (ControllerDeviceLabel) shows the descriptor's whole
+// display name at kControllerDeviceWidth. The portable layout system has no
+// text-measured extent (Extent::Intrinsic is a generic layout mode, not font
+// metrics -- it stays identical across the JUCE, browser and headless
+// backends), so the width is a fixed constant this test derives from real
+// measurement instead of a guess: every library device name
+// (MakeControllerWizardRegistry's own empty-catalog fallback, the ids every
+// app without a device of that kind gets) must fit at the exact font and
+// size PortableJuceBackend gives a Label node
+// (juce::Font(juce::FontOptions(pagestyle::kDefaultTextSize))). Only this
+// JUCE-linked suite can measure real glyph widths; the headless
+// controllers_page_ui_tests cannot.
+void RunDeviceLabelWidthCheck()
+{
+    const juce::Font font{juce::FontOptions(synth::pagestyle::kDefaultTextSize)};
+    const std::vector<synth::ControllerWizardDescriptor> libraryRegistry =
+        synth::MakeControllerWizardRegistry(synth::MidiAppCatalog{});
+    Require(!libraryRegistry.empty(), "the library registry has at least one device to measure");
+    for (const synth::ControllerWizardDescriptor& descriptor : libraryRegistry)
+    {
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText(font, juce::String(descriptor.displayName), 0.0f, 0.0f);
+        const float measured = glyphs.getBoundingBox(0, -1, true).getWidth();
+        Require(measured <= synth::runtime_ui::ControllersLayout::kControllerDeviceWidth,
+                "library device name \"" + descriptor.displayName + "\" (" + std::to_string(measured) +
+                    "px) must fit inside kControllerDeviceWidth (" +
+                    std::to_string(synth::runtime_ui::ControllersLayout::kControllerDeviceWidth) + "px)");
+    }
+    std::cout << "DeviceLabelWidthCheck passed\n";
+}
+
+// The preset-diverged notice (ControllersLayout::kPresetNoticeText) is a
+// fixed sentence, not a per-device name, so this measures it once -- but
+// against the notice Label's own rendered width, read back off a real
+// diverged row's built tree, not the raw kControllerNoticeWidth constant. A
+// constant the check reads directly proves only that the constant fits
+// itself; it says nothing about the width the row-building call site at
+// ControllersPageUI.hpp actually hands the Label, so swapping that call
+// site's width argument for a narrower one would leave this check green
+// while the rendered sentence overflows. Installing the row through the same
+// InstallDescriptorProfile call Restore itself uses, diverging one of its
+// mappings, and reading the notice node's bounds is what ties the two
+// together.
+void RunPresetNoticeWidthCheck()
+{
+    synth_runtime::test::ControllersHarnessFixture fixture;
+    fixture.state.instrument.controllers.clear();
+    fixture.state.connection.controllers.clear();
+
+    const std::vector<synth::ControllerWizardDescriptor> registry =
+        synth::MakeControllerWizardRegistry(synth::MidiAppCatalog{});
+    const auto descriptorIt =
+        std::find_if(registry.begin(), registry.end(), [](const synth::ControllerWizardDescriptor& d) {
+            return d.kind == synth::MidiProfileKind::MfTwister;
+        });
+    Require(descriptorIt != registry.end(), "the library registry carries a Twister descriptor");
+
+    synth::MidiControllerSlot slot;
+    slot.name = "twister";
+    slot.input = {"twister-in-id", "Midi Fighter Twister"};
+    slot.output = {"twister-out-id", "Midi Fighter Twister"};
+    std::string reason;
+    Require(synth::runtime_ui::ControllersLayout::InstallDescriptorProfile(registry, *descriptorIt, slot,
+                                                                           &reason),
+            "install the Twister preset onto the notice-check row: " + reason);
+    Require(slot.config.encoderInput.has_value(), "the installed Twister preset carries encoder input");
+    slot.config.encoderInput->turnStep += 0.1f;
+
+    fixture.state.instrument.controllers.push_back(slot);
+    fixture.state.connection.controllers.resize(1);
+
+    synth::runtime_ui::ControllersPageSurface surface = fixture.MakeSurface();
+    surface.MarkDirty();
+    surface.RefreshOnTick();
+    const synth::ui::NodeTree tree = surface.BuildTree();
+    const criteria::Index index(tree);
+
+    const synth::ui::Node* notice = index.Find(synth::runtime_ui::NodeIds::ControllerPresetNotice(0));
+    Require(notice != nullptr, "the diverged row renders its preset notice");
+
+    const juce::Font font{juce::FontOptions(synth::pagestyle::kDefaultTextSize)};
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText(font, juce::String(notice->text), 0.0f, 0.0f);
+    const float measured = glyphs.getBoundingBox(0, -1, true).getWidth();
+    Require(measured <= notice->bounds.width,
+            "preset notice sentence (" + std::to_string(measured) +
+                "px) must fit inside the notice Label's own rendered width (" +
+                std::to_string(notice->bounds.width) + "px)");
+    std::cout << "PresetNoticeWidthCheck passed, measured=" << measured << "px\n";
+}
+
+}  // namespace
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+
+    constexpr std::uint32_t kSeed = 0x5EAF2026;
+    std::mt19937 rng(kSeed);
+
+    synth_runtime::test::ControllersHarnessFixture fixture;
+    synth::runtime_ui::ControllersPageSurface surface = fixture.MakeSurface();
+    surface.SetEnumerateDevices(fixture.state.devices);
+    surface.SetContentBounds({0.0f, 0.0f, 980.0f, 720.0f});
+    surface.MarkDirty();
+    surface.RefreshOnTick();
+
+    synth_juce::PortableComponent renderer(surface);
+    renderer.setSize(980, 720);
+    renderer.RefreshFromSurface();
+
+    auto* inputCombo = dynamic_cast<juce::ComboBox*>(
+        renderer.FindByNodeId(synth::runtime_ui::NodeIds::ControllerInput(0)));
+    Require(inputCombo != nullptr, "controller zero input node is a ComboBox");
+    int twisterInputIndex = -1;
+    for (int optionIx = 0; optionIx < inputCombo->getNumItems(); ++optionIx)
+    {
+        if (inputCombo->getItemText(optionIx) == juce::String("Twister In"))
+        {
+            twisterInputIndex = optionIx;
+            break;
+        }
+    }
+    Require(twisterInputIndex >= 0, "controller zero input includes Twister In");
+    inputCombo->setSelectedItemIndex(twisterInputIndex, juce::sendNotificationSync);
+    surface.RefreshOnTick();
+    renderer.RefreshFromSurface();
+    auto* refreshedCombo = dynamic_cast<juce::ComboBox*>(
+        renderer.FindByNodeId(synth::runtime_ui::NodeIds::ControllerInput(0)));
+    Require(refreshedCombo != nullptr, "refreshed controller zero input node is a ComboBox");
+    Require(fixture.state.instrument.controllers[0].input.identifier == "twister-in-id",
+            "JUCE endpoint selection commits the selected device");
+    Require(refreshedCombo->getText() == juce::String("Twister In"),
+            "JUCE endpoint selection remains selected after refresh");
+
+    int controllerNameSuffix = 0;
+    std::string lastAction = "initial";
+    for (int step = 0; step < 250; ++step)
+    {
+        synth::ui::NodeTree tree = surface.BuildTree();
+        std::vector<synth::ui::Action> actions = CollectActions(tree, controllerNameSuffix);
+        Require(!actions.empty(), "simulation action set empty");
+
+        std::uniform_int_distribution<std::size_t> pick(0, actions.size() - 1);
+        synth::ui::Action action = actions[pick(rng)];
+        if (action.name == synth::runtime_ui::Actions::kAddController)
+        {
+            ++controllerNameSuffix;
+        }
+
+        lastAction = Describe(action);
+        surface.DispatchAction(action);
+        if (surface.NeedsDeferredDispatch(action))
+        {
+            surface.RefreshOnTick();
+        }
+        renderer.RefreshFromSurface();
+        renderer.setSize(980, 720);
+        VerifyTreeAndRenderer(surface.BuildTree(), renderer, fixture, step, lastAction);
+    }
+
+    RunGridSimulation();
+    RunManualRecordSimulation();
+    RunDeviceLabelWidthCheck();
+    RunPresetNoticeWidthCheck();
+
+    // The caption criterion had real subjects across the whole run, and its
+    // exception list was the thing excusing them. Without these an id-convention
+    // change could leave every step looking at nothing and every step passing.
+    // See the note beside the counters for why the floor is on subjects rather
+    // than on conforming controls.
+    Require(g_captionFormControlsSeen > 0,
+            "the caption criterion saw no form control at all in the entire simulation");
+    Require(g_captionResidualsMatched > 0,
+            "no named caption exception matched anywhere in the simulation, so the list is stale");
+
+    std::cout << "ControllersPageSimulationTests passed seed=0x" << std::hex << kSeed << "\n";
+    return 0;
+}

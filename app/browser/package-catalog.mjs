@@ -11,7 +11,8 @@
 //     - "Registry listing requires no Sheaf source change": built entirely out-of-tree
 //     - "Immutable, content-addressed package" (build id derived from
 //       artifact content)
-//   External/Sheaf/openspec/specs/synth-browser-app-catalog/spec.md
+//   Sheaf's openspec/specs/synth-browser-app-catalog/spec.md (daguilarc/Sheaf
+//   at 211b0ba9; Sheaf's openspec/ is not vendored here)
 //     - sbac-2: catalog schema, media types, SHA-256 digests
 //     - sbac-3: global id is "<publisher-id>/<app-id>"
 //     - sbac-7: CORS package sidecar materialization
@@ -45,7 +46,7 @@
 // checkout, and `publishSite` additionally emits a full generic launcher
 // site (index.html, rollback pages, runtime modules) that
 // froggers-browser-package/spec.md's "Registry listing requires no Sheaf
-// source change" + External/Sheaf/openspec/specs/synth-browser-app-catalog/spec.md's
+// source change" + Sheaf's synth-browser-app-catalog spec's
 // "Pages artifact excludes launcher authority" explicitly say we must NOT ship (GitHub Pages is a publisher-only
 // catalog/package origin here, not a launcher). We are a third-party
 // publisher assembling our OWN catalog; `assemblePackage` + `parseCatalog`

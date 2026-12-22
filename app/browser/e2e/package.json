@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "Playwright layout regression suite for the published frogg3rs site (app/browser/site/, served from app/browser/dist/site). Its OWN harness/package.json, deliberately separate from External/Sheaf's own test suite (Sheaf source is never edited).",
+  "description": "Playwright layout regression suite for the published frogg3rs site (app/browser/site/, served from app/browser/dist/site). Its OWN harness/package.json, deliberately separate from External/Sheaf's own test suite.",
   "scripts": {
     "test": "playwright test"
   },

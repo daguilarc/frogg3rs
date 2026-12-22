@@ -238,9 +238,9 @@ check-spec-checks-resolve:
 # lives. This fails when the path exists nowhere, when a citation into this
 # tree still carries a line number, when a citation into External/Sheaf still
 # carries a line number with no commit pin, and when a bare line number has no
-# path cited earlier in its comment block -- a submodule pin moves with every
-# library change and a line under active edit moves with the next commit, in
-# both cases out from under the number. Only a commit-pinned citation, or one
+# path cited earlier in its comment block -- the vendored Sheaf library and
+# app/ are both edited in this tree, and a line under active edit moves with
+# the next commit, out from under the number. Only a commit-pinned citation, or one
 # into the frozen src/ tree, keeps a line number. The script's header records
 # why in full.
 check-citations-resolve:

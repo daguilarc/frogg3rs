@@ -1,0 +1,34 @@
+#pragma once
+
+// Calls an engine through an EngineRateConverter from a host's AudioBlock.
+// At divider 1 the engine receives a block with the host's own fields.
+
+#include "synth/AppContext.hpp"
+#include "synth/DspEngineRate.hpp"
+
+#include <cstdint>
+
+namespace synth {
+
+template <typename EngineT>
+void ProcessAtEngineRate(EngineRateConverter& converter, EngineT& engine, const AudioBlock& host,
+                         std::uint64_t timestamp) {
+    converter.Process(host.inputs, host.numInputChannels, host.outputs, host.numOutputChannels, host.numFrames,
+        [&](const float* const* inputs, int numInputs, float* const* outputs, int numOutputs, std::size_t frames) {
+            AudioBlock block;
+            block.inputs = inputs;
+            block.outputs = outputs;
+            block.numInputChannels = numInputs;
+            block.numOutputChannels = numOutputs;
+            block.numFrames = frames;
+            block.numRequestedInputChannels = host.numRequestedInputChannels;
+            // Each chunk of an oversized host block carries its own time.
+            const std::size_t offset = converter.CurrentChunkHostOffset();
+            const std::uint64_t offsetMicros = offset == 0 || !(converter.HostRate() > 0.0)
+                ? 0
+                : static_cast<std::uint64_t>(1.0e6 * static_cast<double>(offset) / converter.HostRate());
+            engine.ProcessBlock(block, timestamp + offsetMicros);
+        });
+}
+
+}  // namespace synth

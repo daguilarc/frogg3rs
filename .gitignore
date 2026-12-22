@@ -33,3 +33,15 @@ test/firmware/out/
 # Archived openspec changes stay local: they are a working record, not
 # something the published repo needs to carry.
 openspec/changes/archive/
+
+# Build and test output of the vendored Sheaf library (External/Sheaf/projects/synth).
+# Sheaf's own root .gitignore ignored these before it was vendored; it was not
+# copied, so this repository ignores them instead. Its .lake/ stays ignored by
+# External/Sheaf/projects/synth/.gitignore, which was copied.
+External/Sheaf/projects/synth/build/
+External/Sheaf/projects/synth/apps/*/build/
+External/Sheaf/projects/synth/browser/dist/
+External/Sheaf/projects/synth/browser/node_modules/
+External/Sheaf/projects/synth/browser/test-results/
+External/Sheaf/projects/synth/browser/wasm-build/
+External/Sheaf/projects/synth/**/__pycache__/

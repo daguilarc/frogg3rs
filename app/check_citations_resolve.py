@@ -13,10 +13,10 @@ UNRESOLVABLE. A citation whose path is not a file under `app/`,
 LINE NUMBERS INTO A TREE THAT MOVES. A line number is only as good as the file
 it counts lines in staying still. `app/` is edited by the very change that
 reads the citation, so a citation into `app/` SHALL name the symbol instead of
-a line. `External/Sheaf/` is a submodule whose pin moves with every library
-change carried into this tree, so a citation into it with no commit pin is the
-same defect: the line was true at some past pin and nothing re-checks it after
-the next one. Only a commit-pinned citation, or one into the frozen `src/`
+a line. `External/Sheaf/` is the vendored Sheaf library, edited in this tree
+whenever library work lands, so a citation into it with no commit pin is the
+same defect: the line was true at some past commit and nothing re-checks it
+after the next library change. Only a commit-pinned citation, or one into the frozen `src/`
 tree, keeps a line number.
 
 BARE LINE NUMBERS. Comments in this tree often cite a file once and then refer
@@ -165,7 +165,7 @@ def comment_offset(line, in_block):
 def classify(path, paths):
     """Which rule a resolved-or-not path falls under: `unresolved` (not a
     file under any search root), `internal` (`app/`, edited by this change),
-    `sheaf` (`External/Sheaf/`, a submodule whose pin moves), or `external`
+    `sheaf` (`External/Sheaf/`, the vendored library, edited in this tree), or `external`
     (`src/`, frozen, kept under today's rule)."""
     if path not in paths:
         return "unresolved"
@@ -348,7 +348,7 @@ def main():
               f"{len(split)} split across two lines", file=sys.stderr)
         return 1
 
-    print(f"{NAME}: OK - {pinned} commit-pinned, {external} into pinned or frozen trees, "
+    print(f"{NAME}: OK - {pinned} commit-pinned, {external} into the frozen src/ tree, "
           f"0 unresolvable, 0 line-numbered into this tree, 0 line-numbered into "
           f"External/Sheaf/ with no pin, 0 bare line numbers with no earlier path, "
           f"0 split across two lines")

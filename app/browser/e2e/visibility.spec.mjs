@@ -58,7 +58,7 @@ test.describe("surface visibility", () => {
   });
 
   test("a sample of encoder canvases are painted and visible before Play is ever clicked", async ({ page }) => {
-    // Pre-Play painting is a real guarantee at the pinned Sheaf commit
+    // Pre-Play painting is a real guarantee in the vendored Sheaf library
     // (`ui-state-before-audio`, "populate UI state before the audio pump
     // has ever run"): encoder cells paint names/values with no click and
     // no Play. Nothing here clicks anything.

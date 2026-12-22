@@ -2,8 +2,16 @@
 
 ## Sheaf
 
-The app is built on [Sheaf](https://github.com/jvictor0/Sheaf), a git submodule
-at `External/Sheaf`. Development tracks a fork of it rather than upstream.
+The app is built on [Sheaf](https://github.com/jvictor0/Sheaf). Its `projects/synth`
+library is vendored as plain files at `External/Sheaf/projects/synth`, laid out
+like `External/libDaisy`, and is edited in this repository. It was copied
+byte for byte from the fork [daguilarc/Sheaf](https://github.com/daguilarc/Sheaf)
+`main` at commit `211b0ba9`. Two of Sheaf's repository-root files came with it,
+unchanged, because Sheaf's own browser tests read them:
+`External/Sheaf/playwright.config.mjs` and
+`External/Sheaf/.github/workflows/synth-browser-pages.yml` (GitHub runs only
+this repository's root `.github`, so that workflow never runs from here).
+Nothing else from Sheaf is vendored.
 
 ## Audio and matrix rates
 

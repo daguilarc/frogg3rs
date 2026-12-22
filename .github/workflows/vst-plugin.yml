@@ -22,12 +22,6 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-        with:
-          # app/vst links Sheaf's synth core (External/Sheaf/projects/synth,
-          # SHEAF_SYNTH_DIR in app/vst/CMakeLists.txt) -- same
-          # `submodules: recursive` precedent pages.yml already uses for the
-          # same submodule.
-          submodules: recursive
 
       # app/vst/CMakeLists.txt requires a LOCAL JUCE checkout
       # (add_subdirectory("$ENV{HOME}/JUCE" ...), no FetchContent fallback --
@@ -120,10 +114,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Same submodule fix desktop-release.yml's Windows job carries
-          # (72700a9): app/vst links Sheaf's synth core.
-          submodules: recursive
 
       - name: Fetch JUCE (pinned, matches the macOS job above)
         run: git clone --branch 8.0.12 --depth 1 https://github.com/juce-framework/JUCE.git "$HOME/JUCE"

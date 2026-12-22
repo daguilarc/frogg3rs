@@ -874,8 +874,8 @@ inline std::vector<synth::ui::DrawCommand> BuildPageNextArrowDrawCommands(synth:
 
 // Small parse helpers (own implementation, following Braid4UiModel.hpp's
 // ParseSize/ParseFloat *pattern* -- this ports the pattern, not the
-// implementation: Braid4UiModel.hpp itself lives under the read-only
-// External/Sheaf submodule).
+// implementation: Braid4UiModel.hpp itself belongs to Sheaf's braid-4 app
+// under External/Sheaf).
 // FroggersTransportIsRunning() and FroggersExternallyClocked() live in
 // FroggersAppCore.hpp (ArmRecording() needs the former too); this file
 // reads the transport state and clock-slaving state through them only.

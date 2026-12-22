@@ -75,7 +75,7 @@ and fail when the C++ settlement constants differ from the Lean publication
 law. It SHALL NOT be presented as a proof of the compiled C++ path; the native
 tests above are the guard for executed behavior.
 
-#### Scenario: CI runs both gates on every Sheaf pin change
-- **WHEN** a commit changes the Sheaf submodule pin
+#### Scenario: CI runs both gates on every change to the vendored Sheaf library
+- **WHEN** a commit changes any file under `External/Sheaf/`
 - **THEN** CI builds and runs the native parameter and DSP tests and runs `make formal-test`
 - Check: none — enforced by the CI workflow .github/workflows/parameter-model.yml, not by a test case

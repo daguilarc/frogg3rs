@@ -5,8 +5,8 @@
 build/
 
 # Direct-launch (Frogg3rs) build output -- app/build-launcher.sh points
-# APP_BUILD_DIR here so it lands in our own tree instead of the
-# External/Sheaf submodule; reproducible from source, never tracked.
+# APP_BUILD_DIR here so it lands beside the app instead of inside the vendored
+# External/Sheaf/projects/synth; reproducible from source, never tracked.
 build-launcher/
 
 # Bytecode cached when one check script imports check_common.py. Reproducible,

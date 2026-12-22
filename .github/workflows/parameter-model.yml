@@ -1,15 +1,15 @@
 name: Parameter model
 
 # The rate-conversion bridge, its native tests and its Lean certificate live in
-# the Sheaf submodule; a Sheaf pin bump must not merge without both gates.
+# the vendored Sheaf library; a change to it must not merge without both gates.
 on:
   push:
     paths:
-      - 'External/Sheaf'
+      - 'External/Sheaf/**'
       - '.github/workflows/parameter-model.yml'
   pull_request:
     paths:
-      - 'External/Sheaf'
+      - 'External/Sheaf/**'
       - '.github/workflows/parameter-model.yml'
 
 jobs:
@@ -17,8 +17,6 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - name: Build and run native parameter and DSP tests
         working-directory: External/Sheaf/projects/synth
@@ -31,8 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
 
       - name: Install the pinned Lean toolchain
         run: |

@@ -11,7 +11,7 @@ make -C app test
 ```
 
 `.github/workflows/parameter-model.yml` runs the first four on every commit that
-changes the Sheaf pin. `make formal-test` also checks the exported coefficient
+changes a file under `External/Sheaf/`. `make formal-test` also checks the exported coefficient
 bits, the pinned theorem statements in `formal/requirements.json`, the absence
 of `sorry`/`admit`/`native_decide`/`axiom` anywhere in the model, that every
 contract cites audited proofs, and that the C++ settlement constants match the

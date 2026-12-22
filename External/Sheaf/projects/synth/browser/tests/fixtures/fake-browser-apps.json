@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "publisher": {
+    "id": "test",
+    "name": "Generic Test Publisher"
+  },
+  "apps": [
+    {
+      "appId": "audio-input-probe-app",
+      "displayName": "Audio Input Probe App",
+      "author": "Sheaf Tests",
+      "category": "Instrument",
+      "header": "AudioInputProbeApp.hpp",
+      "cppType": "synth_browser::test::AudioInputProbeApp",
+      "includeDirs": [
+        "tests/fixtures/cpp"
+      ]
+    },
+    {
+      "appId": "fake-browser-app",
+      "displayName": "Generic Fake App",
+      "author": "Sheaf Tests",
+      "category": "Instrument",
+      "header": "FakeBrowserApp.hpp",
+      "cppType": "synth_browser::test::FakeBrowserApp",
+      "includeDirs": [
+        "tests/fixtures/cpp"
+      ]
+    },
+    {
+      "appId": "tall-fake-browser-app",
+      "displayName": "Tall Generic Fake App",
+      "author": "Sheaf Tests",
+      "category": "Instrument",
+      "header": "FakeBrowserApp.hpp",
+      "cppType": "synth_browser::test::TallFakeBrowserApp",
+      "includeDirs": [
+        "tests/fixtures/cpp"
+      ]
+    }
+  ]
+}

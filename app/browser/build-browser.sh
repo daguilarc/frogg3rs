@@ -19,8 +19,9 @@
 # --output-root this app compiles cleanly under emscripten 6.0.7 (verified
 # 2026-08-18 -- the first-ever emscripten compile of this core, the
 # std-only-portability probe, PASSED). So this script builds into an
-# in-tree staging directory inside the Sheaf submodule (gitignored there
-# by the projects/synth/browser/dist/ entry in External/Sheaf/.gitignore)
+# in-tree staging directory inside the vendored Sheaf library (gitignored
+# by the External/Sheaf/projects/synth/browser/dist/ entry in the root
+# .gitignore)
 # and then copies the two emitted artifacts
 # plus the emissions report into this repo's
 # app/browser/dist/wasm/apps/frogg3rs/{frogg3rs.js,frogg3rs.wasm}.

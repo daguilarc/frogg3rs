@@ -1534,7 +1534,7 @@ TEST_CASE(production_processor_surface_is_plugin_mode_with_bpm_display_only_whil
 // play. Parameter controls must already show their real values at that
 // moment, not blank/default-looking ones. The seam that makes this possible
 // is engine_.MessageThreadTick()'s own claim-and-publish of
-// ParameterManager::UIState (the pinned External/Sheaf Engine.hpp), which
+// ParameterManager::UIState (the vendored External/Sheaf Engine.hpp), which
 // runs from this plugin's timerCallback() -- the SAME function
 // PumpMessageThreadForTest() drives -- independently of
 // processBlock()'s own (audio-thread-only) publish. This test never calls
@@ -1553,7 +1553,7 @@ TEST_CASE(editor_surface_renders_real_parameter_values_before_any_process_block_
     // driving Parameter::ProcessSample() itself, NOT
     // processor.processBlock(): this settles UIDisplayCenter()'s own
     // one-pole slew toward the new target entirely off the audio pump, the
-    // exact technique the pinned External/Sheaf commit's own pre-audio-
+    // exact technique the vendored External/Sheaf library's own pre-audio-
     // population test uses (engine_tests.cpp,
     // engine_message_thread_populates_ui_state_before_audio_ever_runs:
     // "with NO engine.ProcessBlock(...) call anywhere in this test").

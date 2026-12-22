@@ -21,7 +21,7 @@ APP_HEADERS="$(ls "$REPO_ROOT"/app/*.hpp "$REPO_ROOT"/app/dsp/*.hpp | tr '\n' ' 
 # overrides, which beat the sheaf-patch Makefile's `:=` assignments -- they
 # point the build at our direct-launch entry point (app/FroggersMain.cpp)
 # instead of the picker (Main.cpp). APP_BUILD_DIR also moves our build
-# artifacts out of the External/Sheaf submodule and into our own tree.
+# artifacts out of the vendored External/Sheaf/projects/synth and into app/.
 #
 # APP_INFO_PLIST must be overridden TOGETHER WITH APP_NAME: juce_build.mk's
 # $(APP_BUNDLE) rule copies the plist verbatim with no templating, so leaving
@@ -48,9 +48,9 @@ nice make -j2 -C External/Sheaf/projects/synth/apps/sheaf-patch \
 # binary and Info.plist, so Contents/Resources/ does not exist after the make
 # above runs. app/Frogg3rs-Info.plist's CFBundleIconFile (see that file's own
 # comment) names Icon.icns, but the plist key alone does nothing: the file it
-# names has to actually be sitting in Contents/Resources/, and since we must
-# not touch External/Sheaf or its Makefile, this script is the only place
-# left to put it there. `set -euo pipefail` above means a missing
+# names has to actually be sitting in Contents/Resources/, so this script
+# copies it there after the make, and juce_build.mk's bundle rule stays as
+# Sheaf's other apps use it. `set -euo pipefail` above means a missing
 # app/Resources/Icon.icns fails this script loudly (good) -- but a
 # SUCCESSFUL run is not proof the icon is visible: Finder caches app icons
 # per bundle path/mtime, so a stale generic icon can keep showing after a

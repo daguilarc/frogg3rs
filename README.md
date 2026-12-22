@@ -82,7 +82,7 @@ Full parameter reference: [`MANUAL.md`](MANUAL.md).
 hardware firmware; it builds as two variants, `FroggersSolo` and `FroggersGuitar` (see
 [`DAISY_MANUAL.md`](DAISY_MANUAL.md)), and its tests run with `make firmware-test`.
 
-- **Sheaf app docs:** [`app/README.md`](app/README.md) — build instructions, Sheaf submodule pin, status
+- **Sheaf app docs:** [`app/README.md`](app/README.md) — build instructions, where the vendored Sheaf came from, status
 - **Daisy Field manual:** [`DAISY_MANUAL.md`](DAISY_MANUAL.md) — the Eurorack firmware (pages,
   buttons, modulation workflow, safe flash sequence)
 - **Firmware tests:** run `make firmware-test` to build and run the Daisy firmware's test suite.
@@ -90,8 +90,8 @@ hardware firmware; it builds as two variants, `FroggersSolo` and `FroggersGuitar
 
 ## Frogg3rs — Sheaf app
 
-Froggers' DSP on [Sheaf](https://github.com/jvictor0/Sheaf)'s parameter and UI framework. Sheaf is a
-pinned submodule at `External/Sheaf`; [`app/README.md`](app/README.md) records the pinned commit.
+Froggers' DSP on [Sheaf](https://github.com/jvictor0/Sheaf)'s parameter and UI framework. Sheaf's
+`projects/synth` is vendored at `External/Sheaf/projects/synth`; [`app/README.md`](app/README.md) records the commit it was copied from.
 
 Build the playable app from the repo root:
 
