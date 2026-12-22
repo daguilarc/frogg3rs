@@ -37,6 +37,9 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace synth_frogg3rs_main {
@@ -364,8 +367,29 @@ private:
     //
     // A recording arrives as a file in the take folder (FileExport::filePath),
     // never as bytes: this handler owns that file once it is called. A save
-    // moves it to the place the user chose and a cancel deletes it. A save
-    // that fails leaves it where it is, and the message says where.
+    // moves it to the place the user chose and a cancel deletes it; a save that
+    // fails leaves it where it is, and the message says where. The copying a
+    // save can mean (a take of several gigabytes moved across volumes) never
+    // runs on the message thread: synth::CompleteFileExport does it on its own
+    // thread, and only the message below is posted back to this one.
+    static juce::String JuceString(const std::filesystem::path& path) {
+        const std::u8string utf8 = path.u8string();
+        return juce::String::fromUTF8(reinterpret_cast<const char*>(utf8.data()), static_cast<int>(utf8.size()));
+    }
+
+    // Shows how a save ended. Message thread.
+    static void ShowSaveResult(bool ok, const std::string& note, const std::filesystem::path& keptAt) {
+        juce::String message = ok ? juce::String("Recording saved.") : juce::String("Failed to write recording.");
+        if (ok && !note.empty()) {
+            message += " (" + juce::String(note) + ")";
+        }
+        if (!ok && !keptAt.empty()) {
+            message += " The take is kept at " + JuceString(keptAt) + ".";
+        }
+        juce::AlertWindow::showMessageBoxAsync(ok ? juce::AlertWindow::InfoIcon : juce::AlertWindow::WarningIcon,
+                                               "Recording", message);
+    }
+
     void RegisterFileExportHandler(synth::Engine<synth_froggers::FroggersApp>& engine) {
         engine.SetFileExportHandler([](synth::FileExport fileExport) {
             auto chooser = std::make_shared<juce::FileChooser>(
@@ -383,7 +407,7 @@ private:
             // picks a file), well after the engine's own FileExport that
             // produced this call has gone out of scope, and nothing here
             // reads the outer `fileExport` again once the chooser launches.
-            chooser->launchAsync(flags, [chooser, fileExport = std::move(fileExport)](const juce::FileChooser& fc) {
+            chooser->launchAsync(flags, [chooser, fileExport = std::move(fileExport)](const juce::FileChooser& fc) mutable {
                 // getResult() (a juce::File) is empty on Android: its save
                 // screen (JUCE_ANDROID's CREATE_DOCUMENT chooser,
                 // juce_FileChooser_android.cpp) returns a content URL, and
@@ -394,7 +418,8 @@ private:
                 // check below.
                 const juce::URL url = fc.getURLResult();
                 if (url.isEmpty()) {
-                    synth::DiscardFileExport(fileExport);  // Cancelled: the take is not kept.
+                    // Cancelled: the take is not kept.
+                    synth::CompleteFileExport(std::move(fileExport), std::nullopt, nullptr);
                     return;
                 }
 
@@ -418,34 +443,28 @@ private:
                 // juce::URL's File constructor, juce_URL.cpp), so
                 // scheme=="file" is exactly the platforms this branch
                 // already ran on, and content:// (Android's save screen)
-                // now always takes the createOutputStream() branch instead
-                // of JUCE's local-path guess.
-                const auto JuceString = [](const std::filesystem::path& path) {
-                    const std::u8string utf8 = path.u8string();
-                    return juce::String::fromUTF8(reinterpret_cast<const char*>(utf8.data()),
-                                                  static_cast<int>(utf8.size()));
-                };
-                bool ok = false;
+                // always takes the createOutputStream() branch instead of
+                // JUCE's local-path guess.
                 if (url.getScheme() == "file") {
-                    const juce::File file = url.getLocalFile();
-                    if (!fileExport.filePath.empty()) {
-                        // Moving the take is a rename, or a copy then a
-                        // delete across volumes (synth::MoveFileExport).
-                        const juce::String fullPath = file.getFullPathName();
-                        const std::filesystem::path destination(
-                            std::u8string(reinterpret_cast<const char8_t*>(fullPath.toRawUTF8())));
-                        ok = !synth::MoveFileExport(fileExport, destination);
-                    } else {
-                        file.deleteFile();
-                        auto fileStream = std::make_unique<juce::FileOutputStream>(file);
-                        ok = fileStream->openedOk() &&
-                             fileStream->write(fileExport.bytes.data(), fileExport.bytes.size());
-                        fileStream->flush();
-                    }
-                } else {
-                    // Android's save screen hands over a content:// URI no
-                    // rename can reach: the take's bytes are streamed into
-                    // it, and the take file deleted once they are in.
+                    const juce::String fullPath = url.getLocalFile().getFullPathName();
+                    const std::filesystem::path destination(
+                        std::u8string(reinterpret_cast<const char8_t*>(fullPath.toRawUTF8())));
+                    const std::string note = fileExport.note;
+                    synth::CompleteFileExport(
+                        std::move(fileExport), destination, [note](synth::FileExportCompletion completion) {
+                            juce::MessageManager::callAsync([note, completion = std::move(completion)] {
+                                ShowSaveResult(completion.outcome == synth::FileExportOutcome::Saved, note,
+                                               completion.keptAt);
+                            });
+                        });
+                    return;
+                }
+
+                // Android's save screen hands over a content:// URI no rename
+                // can reach: the take's bytes are streamed into it on a thread
+                // of their own, and the take file deleted once they are in.
+                std::thread([url, fileExport = std::move(fileExport)]() mutable {
+                    bool ok = false;
                     std::unique_ptr<juce::OutputStream> stream = url.createOutputStream();
                     if (stream != nullptr) {
                         if (!fileExport.filePath.empty()) {
@@ -457,21 +476,13 @@ private:
                         }
                         stream->flush();
                     }
+                    stream.reset();
                     if (ok) {
                         synth::DiscardFileExport(fileExport);
                     }
-                }
-
-                juce::String message =
-                    ok ? juce::String("Recording saved.") : juce::String("Failed to write recording.");
-                if (ok && !fileExport.note.empty()) {
-                    message += " (" + juce::String(fileExport.note) + ")";
-                }
-                if (!ok && !fileExport.filePath.empty()) {
-                    message += " The take is kept at " + JuceString(fileExport.filePath) + ".";
-                }
-                juce::AlertWindow::showMessageBoxAsync(
-                    ok ? juce::AlertWindow::InfoIcon : juce::AlertWindow::WarningIcon, "Recording", message);
+                    juce::MessageManager::callAsync(
+                        [ok, note = fileExport.note, keptAt = fileExport.filePath] { ShowSaveResult(ok, note, keptAt); });
+                }).detach();
             });
         });
     }

@@ -21,6 +21,7 @@
 #include "Froggers.hpp"
 #include "FroggersParameters.hpp"
 #include "FroggersTakeRecorder.hpp"
+#include "FroggersTakeTestSinks.hpp"
 #include "FroggersUiSurface.hpp"
 #include "support/SynthRig.hpp"
 
@@ -34,6 +35,7 @@
 #error "Froggers surface tests must not see JUCE headers"
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -41,11 +43,13 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <set>
@@ -3294,6 +3298,147 @@ TEST_CASE(play_plate_is_held_while_the_transport_runs) {
 // core's public API directly through rig.Application(), same convention as
 // the other runtime tests in this file.
 
+// A take's export arrives once its writer thread has finished it
+// (FroggersTakeRecorder.hpp), not on the first poll after it is queued. Polls
+// TakePendingFileExport() every 1 ms until it returns an export or 2,000
+// calls (2 s) have been made; the takes these cases record are at most a
+// few thousand frames, which the writer finishes in well under a
+// millisecond, so this bound leaves the wait deterministic in practice.
+std::optional<synth::FileExport> PollForFileExport(synth_froggers::FroggersApp& app) {
+    for (int attempt = 0; attempt < 2000; ++attempt) {
+        std::optional<synth::FileExport> fileExport = app.TakePendingFileExport();
+        if (fileExport.has_value()) {
+            return fileExport;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return std::nullopt;
+}
+
+// An export's contents, from its bytes or from the file it names.
+std::vector<std::uint8_t> ExportContents(const synth::FileExport& fileExport) {
+    if (fileExport.filePath.empty()) {
+        return fileExport.bytes;
+    }
+    std::ifstream in(fileExport.filePath, std::ios::binary);
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::uint64_t WavLittleEndian(const std::vector<std::uint8_t>& bytes, std::size_t offset, int width) {
+    std::uint64_t value = 0;
+    for (int ix = width - 1; ix >= 0; --ix) {
+        value = (value << 8) | bytes[offset + static_cast<std::size_t>(ix)];
+    }
+    return value;
+}
+
+// Where a WAV's samples start and how many channels and frames it states,
+// found by walking its chunks as a player does.
+struct WavLayout {
+    bool valid = false;
+    std::uint64_t channels = 0;
+    std::size_t dataOffset = 0;
+    std::uint64_t dataBytes = 0;
+};
+
+WavLayout ReadWavLayout(const std::vector<std::uint8_t>& bytes) {
+    WavLayout layout;
+    if (bytes.size() < 12 || std::string(bytes.begin(), bytes.begin() + 4) != "RIFF" ||
+        std::string(bytes.begin() + 8, bytes.begin() + 12) != "WAVE") {
+        return layout;
+    }
+    std::size_t pos = 12;
+    while (pos + 8 <= bytes.size()) {
+        const std::string tag(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
+                              bytes.begin() + static_cast<std::ptrdiff_t>(pos) + 4);
+        const std::uint64_t size = WavLittleEndian(bytes, pos + 4, 4);
+        if (tag == "fmt ") {
+            layout.channels = WavLittleEndian(bytes, pos + 10, 2);
+        } else if (tag == "data") {
+            layout.dataOffset = pos + 8;
+            layout.dataBytes = size;
+            layout.valid = true;
+            return layout;
+        }
+        pos += 8 + size;
+    }
+    return layout;
+}
+
+// Runs the engine one block at a time on buffers of its own, without the
+// message-thread tick that RunBlocks() pairs with every block (SynthRig.hpp):
+// for a test that needs the audio thread to run while nothing ticks, or on a
+// thread of its own. Block shape comes from FroggersApp::Config().
+class DirectBlocks {
+public:
+    explicit DirectBlocks(synth_rig::SynthRig<synth_froggers::FroggersApp>& rig)
+        : rig_(rig), config_(synth_froggers::FroggersApp::Config()),
+          blockFrames_(static_cast<std::size_t>(config_.preferredBlockSize)),
+          inputs_(static_cast<std::size_t>(config_.numAudioInputs), std::vector<float>(blockFrames_, 0.0f)),
+          outputs_(static_cast<std::size_t>(config_.numAudioOutputs), std::vector<float>(blockFrames_, 0.0f)),
+          inputPointers_(inputs_.size()), outputPointers_(outputs_.size()) {
+        for (std::size_t ch = 0; ch < inputs_.size(); ++ch) {
+            inputPointers_[ch] = inputs_[ch].data();
+        }
+        for (std::size_t ch = 0; ch < outputs_.size(); ++ch) {
+            outputPointers_[ch] = outputs_[ch].data();
+        }
+    }
+
+    std::size_t BlockFrames() const { return blockFrames_; }
+    int OutputChannels() const { return config_.numAudioOutputs; }
+    // What the last block wrote to output channel `channel`.
+    const std::vector<float>& Output(std::size_t channel) const { return outputs_[channel]; }
+
+    void Process(std::uint64_t timestamp) {
+        synth::AudioBlock block;
+        block.inputs = inputPointers_.empty() ? nullptr : inputPointers_.data();
+        block.outputs = outputPointers_.empty() ? nullptr : outputPointers_.data();
+        block.numInputChannels = config_.numAudioInputs;
+        block.numOutputChannels = config_.numAudioOutputs;
+        block.numFrames = blockFrames_;
+        block.numRequestedInputChannels = config_.numAudioInputs;
+        rig_.Engine().ProcessBlock(block, timestamp);
+    }
+
+private:
+    synth_rig::SynthRig<synth_froggers::FroggersApp>& rig_;
+    synth::RuntimeConfig config_;
+    std::size_t blockFrames_;
+    std::vector<std::vector<float>> inputs_;
+    std::vector<std::vector<float>> outputs_;
+    std::vector<const float*> inputPointers_;
+    std::vector<float*> outputPointers_;
+};
+
+// Releases a gate when a test leaves its scope, however it leaves, so a writer
+// held on the gate never keeps the app from being torn down.
+struct ReleaseOnExit {
+    std::shared_ptr<synth_froggers_test::Gate> gate;
+    ~ReleaseOnExit() { gate->Release(); }
+};
+
+std::size_t FilesIn(const std::filesystem::path& folder) {
+    std::size_t count = 0;
+    if (std::filesystem::exists(folder)) {
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            (void)entry;
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Runs blocks, each paired with a message-thread tick, until `done` or 3,000
+// blocks (a writer thread answers in milliseconds, not blocks).
+template <typename Done>
+void RunBlocksUntil(synth_rig::SynthRig<synth_froggers::FroggersApp>& rig, Done done) {
+    for (int attempt = 0; attempt < 3000 && !done(); ++attempt) {
+        rig.RunBlocks(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 TEST_CASE(record_arm_refuses_when_transport_stopped) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
         /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("record_refusal"));
@@ -3336,14 +3481,21 @@ TEST_CASE(record_captures_audio_while_playing) {
     REQUIRE_TRUE(app.RecordedFrameCount() == framesTransportRan);
     REQUIRE_TRUE(!app.RecordingTruncated());
 
-    // A silent capture proves nothing -- report the max |sample|
-    // actually observed, not just that the count moved.
+    // A silent capture proves nothing -- report the max |sample| the
+    // finished take holds, not just that the count moved.
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // Stop
+    const std::optional<synth::FileExport> fileExport = PollForFileExport(app);
+    REQUIRE_TRUE(fileExport.has_value());
+    const std::vector<std::uint8_t> contents = ExportContents(*fileExport);
+    const WavLayout layout = ReadWavLayout(contents);
+    REQUIRE_TRUE(layout.valid);
+    REQUIRE_TRUE(layout.dataBytes / 4 == framesTransportRan);
     std::int16_t maxSample = 0;
-    for (std::int16_t s : app.RecordedPcm16()) {
-        maxSample = std::max<std::int16_t>(maxSample, static_cast<std::int16_t>(std::abs(s)));
+    for (std::size_t at = layout.dataOffset; at + 2 <= contents.size(); at += 2) {
+        const auto sample = static_cast<std::int16_t>(WavLittleEndian(contents, at, 2));
+        maxSample = std::max<std::int16_t>(maxSample, static_cast<std::int16_t>(std::abs(sample)));
     }
-    std::cout << "  [capture] frames captured=" << app.RecordedFrameCount()
-              << "  max|sample|=" << maxSample << "\n";
+    std::cout << "  [capture] frames captured=" << framesTransportRan << "  max|sample|=" << maxSample << "\n";
     REQUIRE_TRUE(maxSample > 0);
 
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
@@ -3370,7 +3522,10 @@ TEST_CASE(record_truncates_at_capacity_and_stops_growing) {
     // without yet flagging truncation -- the flag only sets on the first
     // frame that finds the buffer already full, i.e. early in the next
     // block; 16 blocks is a wide margin past that).
-    rig.RunBlocks(16);
+    // The writer meets the full buffer a few milliseconds after the audio
+    // thread pushes the frame that does not fit, and the audio thread
+    // disarms on its next block.
+    RunBlocksUntil(rig, [&] { return app.RecordingTruncated() && !app.RecordArmed(); });
     REQUIRE_TRUE(app.RecordedFrameCount() == kCapacityFrames);
     REQUIRE_TRUE(app.RecordingTruncated());
 
@@ -3393,7 +3548,7 @@ TEST_CASE(record_truncates_at_capacity_and_stops_growing) {
 // the surface's own transport notice (transportNotice_, shown as a Label
 // beside the Record plate) and the core's queued file export
 // (QueueRecordingExport/TakePendingFileExport, FroggersAppCore.hpp), and
-// the pure std:: WAV encoder (EncodeWavPcm16Stereo), kept in the core
+// the take recorder's WAV writer, kept in the core
 // specifically so it is testable headlessly here -- no binary this
 // Makefile builds compiles FroggersMain.cpp (verified by reading
 // app/Makefile: every target's source list stops at Main.cpp/
@@ -3522,74 +3677,6 @@ TEST_CASE(record_action_refused_while_stopped_shows_the_transport_notice) {
     rig.RunBlocks(4);
 }
 
-// A take's export arrives once its worker has finished it -- the recorder's
-// writer thread for a file, the encode worker for an in-memory take
-// (FroggersTakeRecorder.hpp) -- not on the first poll after it is queued. Polls
-// TakePendingFileExport() every 1 ms until it returns an export or 2,000
-// calls (2 s) have been made; the takes these cases record are at most a
-// few thousand frames, which the worker encodes in well under a
-// millisecond, so this bound leaves the wait deterministic in practice.
-std::optional<synth::FileExport> PollForFileExport(synth_froggers::FroggersApp& app) {
-    for (int attempt = 0; attempt < 2000; ++attempt) {
-        std::optional<synth::FileExport> fileExport = app.TakePendingFileExport();
-        if (fileExport.has_value()) {
-            return fileExport;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    return std::nullopt;
-}
-
-// An export's contents, from its bytes or from the file it names.
-std::vector<std::uint8_t> ExportContents(const synth::FileExport& fileExport) {
-    if (fileExport.filePath.empty()) {
-        return fileExport.bytes;
-    }
-    std::ifstream in(fileExport.filePath, std::ios::binary);
-    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-}
-
-std::uint64_t WavLittleEndian(const std::vector<std::uint8_t>& bytes, std::size_t offset, int width) {
-    std::uint64_t value = 0;
-    for (int ix = width - 1; ix >= 0; --ix) {
-        value = (value << 8) | bytes[offset + static_cast<std::size_t>(ix)];
-    }
-    return value;
-}
-
-// Where a WAV's samples start and how many channels and frames it states,
-// found by walking its chunks as a player does.
-struct WavLayout {
-    bool valid = false;
-    std::uint64_t channels = 0;
-    std::size_t dataOffset = 0;
-    std::uint64_t dataBytes = 0;
-};
-
-WavLayout ReadWavLayout(const std::vector<std::uint8_t>& bytes) {
-    WavLayout layout;
-    if (bytes.size() < 12 || std::string(bytes.begin(), bytes.begin() + 4) != "RIFF" ||
-        std::string(bytes.begin() + 8, bytes.begin() + 12) != "WAVE") {
-        return layout;
-    }
-    std::size_t pos = 12;
-    while (pos + 8 <= bytes.size()) {
-        const std::string tag(bytes.begin() + static_cast<std::ptrdiff_t>(pos),
-                              bytes.begin() + static_cast<std::ptrdiff_t>(pos) + 4);
-        const std::uint64_t size = WavLittleEndian(bytes, pos + 4, 4);
-        if (tag == "fmt ") {
-            layout.channels = WavLittleEndian(bytes, pos + 10, 2);
-        } else if (tag == "data") {
-            layout.dataOffset = pos + 8;
-            layout.dataBytes = size;
-            layout.valid = true;
-            return layout;
-        }
-        pos += 8 + size;
-    }
-    return layout;
-}
-
 TEST_CASE(record_action_stop_with_data_queues_one_named_wav_export) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
         /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("record_wav_export"));
@@ -3644,12 +3731,11 @@ TEST_CASE(record_action_stop_with_data_queues_one_named_wav_export) {
     rig.RunBlocks(4);
 }
 
-// Guards the in-memory take's encode worker (FroggersTakeRecorder.hpp's
-// FroggersExportEncoder), the browser's path: the export's bytes are the
-// worker's encode of the samples as they stood when Stop queued the job, and
-// EncodedCount() -- incremented only by the worker, after an encode -- reads
-// 1, not 0. Fails with the encode moved back into the Stop press (no worker
-// thread ever runs), under which EncodedCount() stays 0 forever.
+// The browser's take is written by the same writer thread as the standalone's,
+// into a buffer laid out as the file: its bytes are exactly what a one-pass
+// encode of the frames the app produced gives (the 80-byte header stating
+// their count, then each frame's two channels converted to 16 bits), handed
+// over as the export's own bytes.
 TEST_CASE(a_stopped_take_is_encoded_off_the_message_thread_to_the_same_bytes) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
         /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("record_worker_encode"));
@@ -3661,22 +3747,26 @@ TEST_CASE(a_stopped_take_is_encoded_off_the_message_thread_to_the_same_bytes) {
 
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
     rig.RunBlocks(8);
+    rig.ClearOutput();
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
     rig.RunBlocks(8);
     REQUIRE_TRUE(app.RecordedFrameCount() > 0);
-    const std::vector<std::int16_t> samplesAtStop(app.RecordedPcm16().begin(), app.RecordedPcm16().end());
-    const float sampleRate = app.RecordSampleRate();
-    REQUIRE_TRUE(app.TestExportEncoderCount() == 0);
-
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
+    const auto capturedOutput = rig.Output();
 
     const std::optional<synth::FileExport> fileExport = PollForFileExport(app);
     REQUIRE_TRUE(fileExport.has_value());
 
-    const std::vector<std::uint8_t> expectedBytes = synth_froggers::EncodeWavPcm16Stereo(samplesAtStop, sampleRate);
+    std::vector<std::uint8_t> expectedBytes = synth_froggers::BuildWavHeader(app.RecordSampleRate(), capturedOutput.size());
+    for (const auto& frame : capturedOutput) {
+        for (const float sample : {frame.channels[0], frame.channels[1]}) {
+            const auto pcm = static_cast<std::uint16_t>(synth_froggers::FloatToPcm16(sample));
+            expectedBytes.push_back(static_cast<std::uint8_t>(pcm & 0xff));
+            expectedBytes.push_back(static_cast<std::uint8_t>(pcm >> 8));
+        }
+    }
     REQUIRE_TRUE(fileExport->filePath.empty());
     REQUIRE_TRUE(fileExport->bytes == expectedBytes);
-    REQUIRE_TRUE(app.TestExportEncoderCount() == 1);
 
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
     rig.RunBlocks(4);
@@ -3714,15 +3804,13 @@ TEST_CASE(truncated_capture_queues_its_export_without_a_stop_press) {
     // handler above is only ever reached through the engine's own per-tick
     // TakePendingFileExport() poll (also in External/Sheaf/projects/synth/include/synth/Engine.hpp), driven automatically by
     // every RunBlocks() call's MessageThreadTick.
-    rig.RunBlocks(16);
+    RunBlocksUntil(rig, [&] { return app.RecordingTruncated() && !app.RecordArmed(); });
     REQUIRE_TRUE(app.RecordedFrameCount() == kCapacityFrames);
     REQUIRE_TRUE(app.RecordingTruncated());
     REQUIRE_TRUE(!app.RecordArmed());
 
-    // The export encoder runs on its own worker thread now
-    // (FroggersTakeRecorder.hpp's FroggersExportEncoder), so the handler
-    // above receives the export once the worker has encoded it, not on the
-    // tick that queued the job. One block at a time (each pairs a
+    // The take's writer thread finishes it, so the handler above receives
+    // the export once the writer is done, not on the tick that queued it. One block at a time (each pairs a
     // MessageThreadTick, which drains a finished export to the handler),
     // sleeping 1 ms between, until the handler has received one or 2,000
     // blocks have run.
@@ -3732,10 +3820,10 @@ TEST_CASE(truncated_capture_queues_its_export_without_a_stop_press) {
     }
     REQUIRE_TRUE(exportedFiles.size() == 1);
     const synth::FileExport& fileExport = exportedFiles.front();
-    REQUIRE_TRUE(fileExport.note == "stopped at the 30-minute limit");
+    REQUIRE_TRUE(fileExport.note == "Recording stopped at the 60-minute limit.");
     REQUIRE_TRUE(fileExport.mediaType == "audio/wav");
-    REQUIRE_TRUE(fileExport.bytes.size() >= 44);
-    REQUIRE_TRUE((fileExport.bytes.size() - 44) / 4 == kCapacityFrames);  // two 16-bit channels per frame
+    REQUIRE_TRUE(fileExport.bytes.size() >= 80);
+    REQUIRE_TRUE((fileExport.bytes.size() - 80) / 4 == kCapacityFrames);  // two 16-bit channels per frame
 
     static const std::regex kFileNamePattern("^\\d{4}-\\d{2}-\\d{2}\\.wav$");
     std::cout << "  [truncated export via engine tick] fileName=" << fileExport.fileName << "\n";
@@ -3778,36 +3866,21 @@ TEST_CASE(arming_after_an_unpolled_truncated_capture_flushes_it_first) {
     // via rig.Engine(); the block it needs is built here from
     // FroggersApp::Config() rather than the rig's own block buffers, which
     // are private.
-    const synth::RuntimeConfig config = synth_froggers::FroggersApp::Config();
-    const std::size_t blockFrames = static_cast<std::size_t>(config.preferredBlockSize);
-    std::vector<std::vector<float>> inputBuffers(static_cast<std::size_t>(config.numAudioInputs),
-                                                  std::vector<float>(blockFrames, 0.0f));
-    std::vector<std::vector<float>> outputBuffers(static_cast<std::size_t>(config.numAudioOutputs),
-                                                   std::vector<float>(blockFrames, 0.0f));
-    std::vector<const float*> inputPointers(inputBuffers.size());
-    std::vector<float*> outputPointers(outputBuffers.size());
-    for (std::size_t ch = 0; ch < inputPointers.size(); ++ch) {
-        inputPointers[ch] = inputBuffers[ch].data();
-    }
-    for (std::size_t ch = 0; ch < outputPointers.size(); ++ch) {
-        outputPointers[ch] = outputBuffers[ch].data();
-    }
+    DirectBlocks direct(rig);
 
     // preferredBlockSize == kCapacityFrames, so the first direct block only
     // fills the buffer exactly full; the truncation flag itself only sets
     // on the first frame that finds it already full, early in the next
     // block -- same wide margin record_truncates_at_capacity_and_stops_growing
     // above uses, just driven without a tick.
+    // The take's writer meets the full buffer on its own thread, a few
+    // milliseconds after the frame that does not fit, and the audio thread
+    // disarms on the block after that: keep processing blocks, still with no
+    // tick, until it has.
     std::uint64_t directTimestamp = 1;
-    for (int i = 0; i < 16; ++i) {
-        synth::AudioBlock block;
-        block.inputs = inputPointers.empty() ? nullptr : inputPointers.data();
-        block.outputs = outputPointers.empty() ? nullptr : outputPointers.data();
-        block.numInputChannels = config.numAudioInputs;
-        block.numOutputChannels = config.numAudioOutputs;
-        block.numFrames = blockFrames;
-        block.numRequestedInputChannels = config.numAudioInputs;
-        rig.Engine().ProcessBlock(block, directTimestamp++);
+    for (int i = 0; i < 3000 && (app.RecordArmed() || !app.RecordingTruncated()); ++i) {
+        direct.Process(directTimestamp++);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     REQUIRE_TRUE(app.RecordedFrameCount() == kCapacityFrames);
     REQUIRE_TRUE(app.RecordingTruncated());
@@ -3827,11 +3900,186 @@ TEST_CASE(arming_after_an_unpolled_truncated_capture_flushes_it_first) {
 
     const std::optional<synth::FileExport> fileExport = PollForFileExport(app);
     REQUIRE_TRUE(fileExport.has_value());
-    REQUIRE_TRUE(fileExport->note == "stopped at the 30-minute limit");
-    REQUIRE_TRUE((fileExport->bytes.size() - 44) / 4 == kCapacityFrames);  // two 16-bit channels per frame
+    REQUIRE_TRUE(fileExport->note == "Recording stopped at the 60-minute limit.");
+    REQUIRE_TRUE((fileExport->bytes.size() - 80) / 4 == kCapacityFrames);  // two 16-bit channels per frame
 
     // A further take, with nothing new queued, yields none.
     REQUIRE_TRUE(!app.TakePendingFileExport().has_value());
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+// --- standalone takes: the disk ends one, Stop always finishes one ---------
+
+TEST_CASE(a_standalone_take_that_ends_itself_is_handed_over_without_a_stop_press) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("standalone_take_ends_itself"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    constexpr std::uint64_t kAcceptedFrames = 1000;
+    app.SetTakeSinkFactory([](const std::filesystem::path& path) {
+        return std::unique_ptr<synth_froggers::TakeSink>(std::make_unique<synth_froggers_test::LimitedSink>(
+            synth_froggers::OpenFileTakeSink(path), kAcceptedFrames * 4, synth_froggers::TakeSinkStatus::DiskFull));
+    });
+    std::vector<synth::FileExport> exportedFiles;
+    rig.Engine().SetFileExportHandler(
+        [&exportedFiles](synth::FileExport fileExport) { exportedFiles.push_back(std::move(fileExport)); });
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+    REQUIRE_TRUE(app.ArmRecording());
+    // No Record press follows: the disk ends the take, and the engine's tick
+    // hands it over.
+    RunBlocksUntil(rig, [&] { return !exportedFiles.empty(); });
+    REQUIRE_TRUE(exportedFiles.size() == 1);
+    const synth::FileExport& fileExport = exportedFiles.front();
+    REQUIRE_TRUE(!fileExport.filePath.empty());
+    REQUIRE_TRUE(fileExport.bytes.empty());
+    REQUIRE_TRUE(fileExport.note == "Recording stopped: the disk is full.");
+    REQUIRE_TRUE(!app.RecordArmed());
+    const std::vector<std::uint8_t> contents = ExportContents(fileExport);
+    const WavLayout layout = ReadWavLayout(contents);
+    REQUIRE_TRUE(layout.valid);
+    REQUIRE_TRUE(layout.dataBytes == kAcceptedFrames * 4);
+    REQUIRE_TRUE(contents.size() == layout.dataOffset + kAcceptedFrames * 4);
+
+    rig.RunBlocks(16);
+    REQUIRE_TRUE(exportedFiles.size() == 1);
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+TEST_CASE(arming_while_a_take_drains_hands_over_both_in_order) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("arm_while_take_drains"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    // The first take's disk fills and is then slow to close, so the take is
+    // still draining when the next one arms; the second take's disk is fine.
+    auto closeGate = std::make_shared<synth_froggers_test::Gate>();
+    const ReleaseOnExit releaseOnExit{closeGate};
+    int takesBegun = 0;
+    app.SetTakeSinkFactory([&takesBegun, closeGate](const std::filesystem::path& path) {
+        std::unique_ptr<synth_froggers::TakeSink> file = synth_froggers::OpenFileTakeSink(path);
+        if (takesBegun++ == 0) {
+            return std::unique_ptr<synth_froggers::TakeSink>(std::make_unique<synth_froggers_test::LimitedSink>(
+                std::move(file), 4000, synth_froggers::TakeSinkStatus::DiskFull, closeGate));
+        }
+        return file;
+    });
+    std::vector<synth::FileExport> exportedFiles;
+    rig.Engine().SetFileExportHandler(
+        [&exportedFiles](synth::FileExport fileExport) { exportedFiles.push_back(std::move(fileExport)); });
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+    REQUIRE_TRUE(app.ArmRecording());
+    RunBlocksUntil(rig, [&] { return app.RecordEnding() == synth_froggers::FroggersTakeRecorder::Ending::DiskFull; });
+    // The audio thread disarms on its next block, and the engine's tick after
+    // that queues the ended take; its writer is then held in Close().
+    RunBlocksUntil(rig, [&] { return !app.RecordArmed() && closeGate->entered; });
+    rig.RunBlocks(2);
+    REQUIRE_TRUE(!app.RecordArmed());
+    REQUIRE_TRUE(closeGate->entered);
+    REQUIRE_TRUE(exportedFiles.empty());  // it is still draining
+    REQUIRE_TRUE(app.TestLiveWriterThreads() == 1);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // arms the second
+    REQUIRE_TRUE(app.RecordArmed());
+    rig.RunBlocks(8);
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // stops it
+    closeGate->Release();
+    RunBlocksUntil(rig, [&] { return exportedFiles.size() >= 2; });
+    REQUIRE_TRUE(exportedFiles.size() == 2);
+    REQUIRE_TRUE(exportedFiles[0].note == "Recording stopped: the disk is full.");
+    REQUIRE_TRUE(exportedFiles[1].note.empty());
+    REQUIRE_TRUE(exportedFiles[0].filePath != exportedFiles[1].filePath);
+    REQUIRE_TRUE(ReadWavLayout(ExportContents(exportedFiles[0])).dataBytes == 4000);
+    REQUIRE_TRUE(ReadWavLayout(ExportContents(exportedFiles[1])).dataBytes > 0);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+TEST_CASE(a_take_stopped_before_its_first_frame_leaves_nothing_behind) {
+    const synth::RuntimeDataPaths paths = UseScratchRuntimeDataPaths("stop_before_first_frame");
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(/*patchPumpBudgetBlocks=*/64, paths);
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    std::vector<synth::FileExport> exportedFiles;
+    rig.Engine().SetFileExportHandler(
+        [&exportedFiles](synth::FileExport fileExport) { exportedFiles.push_back(std::move(fileExport)); });
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+    // Armed and stopped with no block between: no frame was captured.
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
+    REQUIRE_TRUE(app.RecordArmed());
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
+    REQUIRE_TRUE(!app.RecordArmed());
+    REQUIRE_TRUE(app.RecordedFrameCount() == 0);
+
+    rig.RunBlocks(16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    rig.RunBlocks(4);
+    REQUIRE_TRUE(exportedFiles.empty());
+    REQUIRE_TRUE(!app.TakePendingFileExport().has_value());
+    REQUIRE_TRUE(FilesIn(paths.dataRoot / "takes") == 0);
+    REQUIRE_TRUE(app.TestLiveWriterThreads() == 0);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+TEST_CASE(a_block_in_flight_at_stop_is_kept) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("block_in_flight_at_stop"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+
+    // The one block this take sees is held after its frames are pushed and
+    // before they are published, until Stop has disarmed the take: it is in
+    // flight when Stop is pressed.
+    std::promise<void> inFlight;
+    std::future<void> inFlightSeen = inFlight.get_future();
+    std::atomic<bool> first{true};
+    app.SetTakeBlockHook([&] {
+        if (first.exchange(false)) {
+            inFlight.set_value();
+            for (int attempt = 0; attempt < 5000 && app.RecordArmed(); ++attempt) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // Stop has disarmed; give it time to reach whatever it does next.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    });
+    REQUIRE_TRUE(app.ArmRecording());
+
+    DirectBlocks direct(rig);
+    const std::size_t blockFrames = direct.BlockFrames();
+    std::thread audioThread([&] {
+        direct.Process(1);
+    });
+    const bool sawInFlight = inFlightSeen.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    if (sawInFlight) {
+        surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // Stop
+    }
+    audioThread.join();
+    app.SetTakeBlockHook({});
+    REQUIRE_TRUE(sawInFlight);
+
+    const std::optional<synth::FileExport> fileExport = PollForFileExport(app);
+    REQUIRE_TRUE(fileExport.has_value());
+    const WavLayout layout = ReadWavLayout(ExportContents(*fileExport));
+    REQUIRE_TRUE(layout.valid);
+    REQUIRE_TRUE(layout.dataBytes == blockFrames * 4);
 
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
     rig.RunBlocks(4);
@@ -3874,38 +4122,29 @@ TEST_CASE(rearmed_take_starts_at_its_first_frame) {
     // arming_after_an_unpolled_truncated_capture_flushes_it_first above),
     // so the assertions below are about that one block's own frames, not
     // whatever RunBlocks()'s internal block count happens to be.
-    const synth::RuntimeConfig config = synth_froggers::FroggersApp::Config();
-    const std::size_t blockFrames = static_cast<std::size_t>(config.preferredBlockSize);
-    std::vector<std::vector<float>> inputBuffers(static_cast<std::size_t>(config.numAudioInputs),
-                                                  std::vector<float>(blockFrames, 0.0f));
-    std::vector<std::vector<float>> outputBuffers(static_cast<std::size_t>(config.numAudioOutputs),
-                                                   std::vector<float>(blockFrames, 0.0f));
-    std::vector<const float*> inputPointers(inputBuffers.size());
-    std::vector<float*> outputPointers(outputBuffers.size());
-    for (std::size_t ch = 0; ch < inputPointers.size(); ++ch) {
-        inputPointers[ch] = inputBuffers[ch].data();
-    }
-    for (std::size_t ch = 0; ch < outputPointers.size(); ++ch) {
-        outputPointers[ch] = outputBuffers[ch].data();
-    }
+    DirectBlocks direct(rig);
+    const std::size_t blockFrames = direct.BlockFrames();
 
-    synth::AudioBlock block;
-    block.inputs = inputPointers.empty() ? nullptr : inputPointers.data();
-    block.outputs = outputPointers.empty() ? nullptr : outputPointers.data();
-    block.numInputChannels = config.numAudioInputs;
-    block.numOutputChannels = config.numAudioOutputs;
-    block.numFrames = blockFrames;
-    block.numRequestedInputChannels = config.numAudioInputs;
-    rig.Engine().ProcessBlock(block, /*timestamp=*/1);
+    direct.Process(/*timestamp=*/1);
 
     REQUIRE_TRUE(app.RecordedFrameCount() == blockFrames);
     // The record hook (FroggersAppCore.hpp, ProcessBlock()'s per-sample
     // loop) pushes the same `sample` this call writes to the two output
     // channels just after -- frame 0 of the recorded take is exactly frame 0
     // of this block's own stereo output.
-    REQUIRE_TRUE(config.numAudioOutputs >= 2);
-    REQUIRE_TRUE(app.RecordedPcm16()[0] == synth_froggers::FloatToPcm16(outputBuffers[0][0]));
-    REQUIRE_TRUE(app.RecordedPcm16()[1] == synth_froggers::FloatToPcm16(outputBuffers[1][0]));
+    REQUIRE_TRUE(direct.OutputChannels() >= 2);
+    app.StopRecording();
+    app.QueueRecordingExport();
+    const std::optional<synth::FileExport> rearmedExport = PollForFileExport(app);
+    REQUIRE_TRUE(rearmedExport.has_value());
+    const std::vector<std::uint8_t> rearmedBytes = ExportContents(*rearmedExport);
+    const WavLayout rearmedLayout = ReadWavLayout(rearmedBytes);
+    REQUIRE_TRUE(rearmedLayout.valid);
+    REQUIRE_TRUE(rearmedLayout.dataBytes == blockFrames * 4);
+    REQUIRE_TRUE(static_cast<std::int16_t>(WavLittleEndian(rearmedBytes, rearmedLayout.dataOffset, 2)) ==
+                 synth_froggers::FloatToPcm16(direct.Output(0)[0]));
+    REQUIRE_TRUE(static_cast<std::int16_t>(WavLittleEndian(rearmedBytes, rearmedLayout.dataOffset + 2, 2)) ==
+                 synth_froggers::FloatToPcm16(direct.Output(1)[0]));
 
     surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
     rig.RunBlocks(4);
@@ -3938,61 +4177,7 @@ TEST_CASE(record_draw_commands_genuinely_invert_plate_and_glyph_colours) {
     REQUIRE_TRUE(unarmed[0].color != unarmed[1].color);  // the two colours are genuinely distinct to begin with.
 }
 
-// Pure function of (samples, sampleRate) -- no rig needed. A known 64-frame
-// stereo ramp across [-0.5, +0.5] (the right channel its negative) at 48000
-// Hz, converted to 16 bits as the capture converts it, then decoded back by
-// hand (not via any WAV-reading library this app has) to check the header
-// fields land at their canonical byte offsets and the first frame round-trips
-// within one 16-bit LSB.
-TEST_CASE(wav_encoding_produces_a_correct_pcm16_header_and_round_trips_sample_zero) {
-    constexpr std::size_t kNumFrames = 64;
-    constexpr float kSampleRate = 48000.0f;
-    std::vector<float> ramp(kNumFrames);
-    std::vector<std::int16_t> interleaved;
-    for (std::size_t ix = 0; ix < kNumFrames; ++ix) {
-        ramp[ix] = -0.5f + (static_cast<float>(ix) / static_cast<float>(kNumFrames - 1)) * 1.0f;
-        interleaved.push_back(synth_froggers::FloatToPcm16(ramp[ix]));
-        interleaved.push_back(synth_froggers::FloatToPcm16(-ramp[ix]));
-    }
-
-    const std::vector<std::uint8_t> wav = synth_froggers::EncodeWavPcm16Stereo(interleaved, kSampleRate);
-
-    REQUIRE_TRUE(wav.size() == 44 + 4 * kNumFrames);
-    REQUIRE_TRUE(wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F');
-    REQUIRE_TRUE(wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E');
-    REQUIRE_TRUE(wav[12] == 'f' && wav[13] == 'm' && wav[14] == 't' && wav[15] == ' ');
-    REQUIRE_TRUE(wav[36] == 'd' && wav[37] == 'a' && wav[38] == 't' && wav[39] == 'a');
-
-    const auto readU32 = [&wav](std::size_t offset) {
-        return static_cast<std::uint32_t>(wav[offset]) | (static_cast<std::uint32_t>(wav[offset + 1]) << 8) |
-               (static_cast<std::uint32_t>(wav[offset + 2]) << 16) |
-               (static_cast<std::uint32_t>(wav[offset + 3]) << 24);
-    };
-    const auto readU16 = [&wav](std::size_t offset) {
-        return static_cast<std::uint16_t>(static_cast<std::uint16_t>(wav[offset]) |
-                                          static_cast<std::uint16_t>(wav[offset + 1] << 8));
-    };
-
-    REQUIRE_TRUE(readU32(4) == 36 + 4 * kNumFrames);  // RIFF size: everything after this field.
-    REQUIRE_TRUE(readU32(24) == 48000);               // fmt chunk sample rate field, little-endian read.
-    REQUIRE_TRUE(readU32(28) == 48000 * 4);           // byte rate.
-    REQUIRE_TRUE(readU16(22) == 2);                   // channels.
-    REQUIRE_TRUE(readU16(32) == 4);                   // block align.
-    REQUIRE_TRUE(readU16(34) == 16);                  // bits per sample.
-    REQUIRE_TRUE(readU32(40) == 4 * kNumFrames);      // data chunk size.
-
-    const std::int16_t left0 = static_cast<std::int16_t>(readU16(44));
-    const std::int16_t right0 = static_cast<std::int16_t>(readU16(46));
-    const float decodedLeft0 = static_cast<float>(left0) / 32767.0f;
-    // Report the actual read-back values, not just that the
-    // assertions passed.
-    std::cout << "  [WAV header] sampleRateField=" << readU32(24) << "  dataChunkSize=" << readU32(40)
-              << "  left0 input=" << ramp[0] << "  left0 decoded=" << decodedLeft0 << "\n";
-    REQUIRE_TRUE(std::fabs(decodedLeft0 - ramp[0]) <= (1.0f / 32767.0f) + 1.0e-6f);
-    REQUIRE_TRUE(right0 == -left0);
-}
-
-// The conversion both the file and the in-memory capture use: scaled by
+// The conversion the writer thread applies to every take: scaled by
 // 32767 so +1.0 round-trips, and clamped to full scale either side.
 TEST_CASE(float_to_pcm16_scales_by_32767_and_clamps_to_full_scale) {
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(1.0f) == 32767);
@@ -4000,6 +4185,9 @@ TEST_CASE(float_to_pcm16_scales_by_32767_and_clamps_to_full_scale) {
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(0.0f) == 0);
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(2.5f) == 32767);
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(-2.5f) == -32767);
+    // A sample that is not a number is silence.
+    REQUIRE_TRUE(synth_froggers::FloatToPcm16(std::numeric_limits<float>::quiet_NaN()) == 0);
+    REQUIRE_TRUE(synth_froggers::FloatToPcm16(-std::numeric_limits<float>::quiet_NaN()) == 0);
 }
 
 // --- LooP page (openspec/specs/froggers-loop-page) -------------------------
@@ -4449,5 +4637,8 @@ int main() {
             std::cerr << "[FAIL] " << test.name << ": " << ex.what() << "\n";
         }
     }
+    // Every take the tests exported lives under the scratch root; none is kept.
+    std::error_code ignored;
+    std::filesystem::remove_all(std::filesystem::temp_directory_path() / "froggers-surface-tests", ignored);
     return failed == 0 ? 0 : 1;
 }

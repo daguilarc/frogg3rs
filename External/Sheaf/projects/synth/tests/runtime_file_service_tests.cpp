@@ -1,12 +1,17 @@
 #include "synth/AppConcepts.hpp"
 #include "synth/RuntimeFileService.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <iostream>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -189,13 +194,186 @@ void TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel()
     std::filesystem::remove_all(scratch);
 }
 
+// The refusal a copy across volumes needs: the rename fails, so the file is
+// copied and the original removed.
+void RefuseRename(const std::filesystem::path&, const std::filesystem::path&, std::error_code& ec)
+{
+    ec = std::make_error_code(std::errc::cross_device_link);
+}
+
+// Runs CompleteFileExport and waits for its completion, recording which thread
+// reported it and whether the caller had already returned by then.
+struct Completion
+{
+    synth::FileExportCompletion result;
+    std::thread::id reportedOn;
+    bool callerHadReturned = false;
+};
+
+Completion CompleteAndWait(synth::FileExport fileExport, std::optional<std::filesystem::path> destination)
+{
+    std::promise<Completion> promise;
+    std::future<Completion> future = promise.get_future();
+    std::atomic<bool> callerReturned{false};
+    synth::CompleteFileExport(std::move(fileExport), std::move(destination),
+                              [&promise, &callerReturned](synth::FileExportCompletion result) {
+                                  Completion completion;
+                                  completion.result = std::move(result);
+                                  completion.reportedOn = std::this_thread::get_id();
+                                  // Give the caller the chance to return first: a
+                                  // synchronous completion cannot see this flag set.
+                                  for (int attempt = 0; attempt < 2000 && !callerReturned; ++attempt)
+                                  {
+                                      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                  }
+                                  completion.callerHadReturned = callerReturned;
+                                  promise.set_value(std::move(completion));
+                              });
+    callerReturned = true;
+    Require(future.wait_for(std::chrono::seconds(10)) == std::future_status::ready, "the completion is reported");
+    return future.get();
+}
+
+void TestCompleteFileExportMovesDeletesOrKeepsOffTheCallingThread()
+{
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "sheaf-complete-export-tests";
+    std::filesystem::remove_all(scratch);
+    const std::filesystem::path takes = scratch / "takes";
+    const std::filesystem::path chosen = scratch / "chosen";
+    std::filesystem::create_directories(chosen);
+
+    // A destination: the take is moved there.
+    synth::FileExport saved;
+    saved.filePath = WriteTake(takes, "saved.wav", "saved-contents");
+    const Completion savedResult = CompleteAndWait(saved, chosen / "saved.wav");
+    Require(savedResult.result.outcome == synth::FileExportOutcome::Saved, "a destination saves");
+    Require(ReadAll(chosen / "saved.wav") == "saved-contents", "the saved take is at the destination");
+    Require(!std::filesystem::exists(saved.filePath), "the saved take is gone from takes/");
+    Require(savedResult.reportedOn != std::this_thread::get_id(), "a save is reported off the calling thread");
+    Require(savedResult.callerHadReturned, "the caller returned before the save finished");
+
+    // No destination: cancelled, the take is deleted.
+    synth::FileExport cancelled;
+    cancelled.filePath = WriteTake(takes, "cancelled.wav", "cancelled-contents");
+    const Completion cancelledResult = CompleteAndWait(cancelled, std::nullopt);
+    Require(cancelledResult.result.outcome == synth::FileExportOutcome::Discarded, "no destination discards");
+    Require(!std::filesystem::exists(cancelled.filePath), "the cancelled take is deleted");
+    Require(cancelledResult.reportedOn != std::this_thread::get_id(), "a cancel is reported off the calling thread");
+    Require(cancelledResult.callerHadReturned, "the caller returned before the cancel finished");
+
+    // A destination whose save fails: kept, with its path reported.
+    synth::FileExport unsaveable;
+    unsaveable.filePath = WriteTake(takes, "unsaveable.wav", "kept-contents");
+    const Completion keptResult = CompleteAndWait(unsaveable, chosen / "no-such-folder" / "x.wav");
+    Require(keptResult.result.outcome == synth::FileExportOutcome::Kept, "a failed save keeps the take");
+    Require(static_cast<bool>(keptResult.result.error), "a failed save reports its error");
+    Require(keptResult.result.keptAt == unsaveable.filePath, "a failed save reports where the take is");
+    Require(ReadAll(unsaveable.filePath) == "kept-contents", "the kept take is untouched");
+    Require(keptResult.reportedOn != std::this_thread::get_id(), "a failure is reported off the calling thread");
+    Require(keptResult.callerHadReturned, "the caller returned before the failure was reported");
+
+    std::filesystem::remove_all(scratch);
+}
+
+void TestFileExportCopyNeverDamagesTheDestination()
+{
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "sheaf-copy-damage-tests";
+    std::filesystem::remove_all(scratch);
+    const std::filesystem::path takes = scratch / "takes";
+    const std::filesystem::path chosen = scratch / "chosen";
+    std::filesystem::create_directories(chosen);
+
+    const std::filesystem::path destination = WriteTake(chosen, "existing.wav", "the user's existing recording");
+    synth::FileExport fileExport;
+    fileExport.filePath = WriteTake(takes, "take.wav", "a new take that is long enough to be cut off partway");
+
+    // A copy that writes part of the take into whatever it is given and then fails.
+    std::vector<std::filesystem::path> copiedInto;
+    const auto failingCopy = [&copiedInto](const std::filesystem::path& from, const std::filesystem::path& to,
+                                           std::error_code& ec) {
+        copiedInto.push_back(to);
+        std::string whole = ReadAll(from);
+        std::ofstream(to, std::ios::binary) << whole.substr(0, whole.size() / 2);
+        ec = std::make_error_code(std::errc::no_space_on_device);
+    };
+    const std::error_code ec = synth::MoveFileExport(fileExport, destination, RefuseRename, failingCopy);
+    Require(static_cast<bool>(ec), "a copy that fails reports the failure");
+    Require(!copiedInto.empty() && copiedInto.front() != destination, "the copy is made beside the destination, not onto it");
+    Require(ReadAll(destination) == "the user's existing recording", "a failed copy leaves the destination's bytes unchanged");
+    Require(ReadAll(fileExport.filePath) == "a new take that is long enough to be cut off partway",
+            "a failed copy keeps the take");
+    std::size_t filesBesideDestination = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(chosen))
+    {
+        (void)entry;
+        ++filesBesideDestination;
+    }
+    Require(filesBesideDestination == 1, "a failed copy leaves no partial file beside the destination");
+
+    // A copy that succeeds replaces the destination whole.
+    const std::error_code replaced = synth::MoveFileExport(fileExport, destination, RefuseRename);
+    Require(!replaced, "a copy that succeeds reports success");
+    Require(ReadAll(destination) == "a new take that is long enough to be cut off partway", "the destination holds the whole take");
+
+    std::filesystem::remove_all(scratch);
+}
+
+void TestFileExportCopyThatCannotRemoveTheTakeStillSucceeds()
+{
+    const std::filesystem::path scratch = std::filesystem::temp_directory_path() / "sheaf-copy-remove-tests";
+    std::filesystem::remove_all(scratch);
+    const std::filesystem::path takes = scratch / "takes";
+    const std::filesystem::path chosen = scratch / "chosen";
+    std::filesystem::create_directories(chosen);
+
+    synth::FileExport fileExport;
+    fileExport.filePath = WriteTake(takes, "take.wav", "take-contents");
+    // A folder that cannot be written to: the take cannot be removed from it.
+    std::filesystem::permissions(takes, std::filesystem::perms::owner_write | std::filesystem::perms::group_write |
+                                            std::filesystem::perms::others_write,
+                                 std::filesystem::perm_options::remove);
+    const std::error_code ec = synth::MoveFileExport(fileExport, chosen / "saved.wav", RefuseRename);
+    const bool takeStillThere = std::filesystem::exists(fileExport.filePath);
+    std::filesystem::permissions(takes, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
+    Require(takeStillThere, "the take could not be removed, so the case is exercised");
+    Require(ReadAll(chosen / "saved.wav") == "take-contents", "the copy is at the destination");
+    Require(!ec, "a copy that cannot remove the take still reports success");
+
+    std::filesystem::remove_all(scratch);
+}
+
 }  // namespace
 
 int main()
 {
-    TestRefreshProjectsPatchState();
-    TestDispatchMapsDirectAndConfirmedActions();
-    TestRawBrowserActionsRemainSurfaceOwned();
-    TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel();
-    return 0;
+    struct Case
+    {
+        const char* name;
+        void (*run)();
+    };
+    const Case cases[] = {
+        {"TestRefreshProjectsPatchState", TestRefreshProjectsPatchState},
+        {"TestDispatchMapsDirectAndConfirmedActions", TestDispatchMapsDirectAndConfirmedActions},
+        {"TestRawBrowserActionsRemainSurfaceOwned", TestRawBrowserActionsRemainSurfaceOwned},
+        {"TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel", TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel},
+        {"TestCompleteFileExportMovesDeletesOrKeepsOffTheCallingThread",
+         TestCompleteFileExportMovesDeletesOrKeepsOffTheCallingThread},
+        {"TestFileExportCopyNeverDamagesTheDestination", TestFileExportCopyNeverDamagesTheDestination},
+        {"TestFileExportCopyThatCannotRemoveTheTakeStillSucceeds", TestFileExportCopyThatCannotRemoveTheTakeStillSucceeds},
+    };
+    int failed = 0;
+    for (const Case& test : cases)
+    {
+        try
+        {
+            test.run();
+            std::cout << "[PASS] " << test.name << "\n";
+        }
+        catch (const std::exception& ex)
+        {
+            ++failed;
+            std::cerr << "[FAIL] " << test.name << ": " << ex.what() << "\n";
+        }
+    }
+    return failed == 0 ? 0 : 1;
 }

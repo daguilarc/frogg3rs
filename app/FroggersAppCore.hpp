@@ -595,14 +595,12 @@ public:
     // recording." via RecordRefusalReason() below -- and when the take has
     // nowhere to go. On the standalone and Android the take is written to a
     // file in `<dataRoot>/takes/` as it records and has no length limit; in
-    // the browser it is held in memory and stops at 30 minutes
-    // (FroggersTakeRecorder's own comment covers both modes).
+    // the browser it is held in memory and stops at its limit (60 minutes,
+    // fewer above 48 kHz); FroggersTakeRecorder's own comment covers both.
     // Allocation happens here, on the UI thread, never on the audio thread --
     // `capacityFramesOverride` lets tests bound the in-memory buffer far below
-    // the real 30 minutes (~346 MB at 48 kHz); production callers pass the
-    // default (0). A re-arm at the same in-memory capacity reuses the buffer,
-    // which MessageThreadTick() (below) zeroes across ticks, so the audio
-    // thread never first-touches an unprepared page.
+    // its real limit (an hour, 691 MB at 48 kHz); production callers pass the
+    // default (0). A take whose buffer cannot be allocated is refused.
     bool ArmRecording(std::size_t capacityFramesOverride = 0) {
         if (!FroggersTransportIsRunning(context_)) {
             recordRefusalReason_ = kRecordRefusalReason;
@@ -641,6 +639,9 @@ public:
             case FroggersTakeRecorder::BeginResult::CannotCreate:
                 recordRefusalReason_ = kRecordCannotCreateReason;
                 return false;
+            case FroggersTakeRecorder::BeginResult::OutOfMemory:
+                recordRefusalReason_ = kRecordOutOfMemoryReason;
+                return false;
         }
         recordRefusalReason_ = nullptr;
         recordArmed_.store(true, std::memory_order_release);
@@ -656,6 +657,10 @@ public:
     // Where Disk takes are written; empty means a file in the take folder.
     // For tests that stand in for the disk.
     void SetTakeSinkFactory(TakeSinkFactory factory) { recorder_.SetSinkFactory(std::move(factory)); }
+    // Test seams: a hook run inside a block just before its frames are
+    // published, and how many writer threads are still running.
+    void SetTakeBlockHook(std::function<void()> hook) { recorder_.SetBeforePublishHook(std::move(hook)); }
+    std::size_t TestLiveWriterThreads() const { return recorder_.LiveWriterThreads(); }
 
     // UI-thread call to end a capture -- clears the armed flag only.
     // seq_cst, not release: QueueRecordingExport()'s own comment (below)
@@ -666,11 +671,9 @@ public:
     // comment rules out.
     void StopRecording() { recordArmed_.store(false, std::memory_order_seq_cst); }
 
-    // Read-back for the capture (UI thread). The in-memory take's samples,
-    // left then right per frame; empty for a take that is written to a file.
-    std::span<const std::int16_t> RecordedPcm16() const { return recorder_.MemoryPcm(); }
+    // Read-back for the capture (UI thread): the frames the take holds.
     std::uint64_t RecordedFrameCount() const { return recorder_.Frames(); }
-    // Whether the take stopped at the browser's 30-minute limit.
+    // Whether the take stopped at the browser's length limit.
     bool RecordingTruncated() const { return recorder_.GetEnding() == FroggersTakeRecorder::Ending::Limit; }
     // Why the take stopped on its own, or None.
     FroggersTakeRecorder::Ending RecordEnding() const { return recorder_.GetEnding(); }
@@ -684,12 +687,11 @@ public:
     bool RecordArmed() const { return recordArmed_.load(std::memory_order_acquire); }
 
     // Queues the just-stopped recording as a file export -- called by the
-    // SURFACE (FroggersUiSurface::HandleAction) once it decides a stop
-    // counted as "finished with data," never internally by StopRecording()
-    // itself. UI-thread call: names the take from today's local date and
-    // hands it to the recorder, which finishes the file (or encodes the
-    // in-memory take off this thread); the finished export reaches the
-    // host's engine through TakePendingFileExport() below once it is done,
+    // SURFACE (FroggersUiSurface::HandleAction) on every stop, never
+    // internally by StopRecording() itself. UI-thread call: names the take
+    // from today's local date and hands it to the recorder, which finishes the
+    // take on its writer thread (a take that captured nothing is thrown away
+    // instead); the finished export reaches the host's engine through TakePendingFileExport() below once it is done,
     // to hand to whatever it installed through Engine::SetFileExportHandler
     // -- this class only names the file; the host decides how (and whether)
     // to save it.
@@ -721,15 +723,12 @@ public:
 
     // Satisfies synth::HasMessageThreadTick -- the engine calls this once
     // per message-thread tick, after the file exports above are drained
-    // (Engine::MessageThreadTick's own comment). Prepares the next part of
-    // the in-memory capture buffer (FroggersTakeRecorder::PrepareStep()) so
-    // its zeroing never lands on the UI thread in one block.
+    // (Engine::MessageThreadTick's own comment).
     void MessageThreadTick() {
         // Leading is switched off while the tempo comes from outside: MIDI
         // clock received, or a DAW's tempo in the plugin, which engages the
         // same receive-clock setting (FroggersPluginProcessor.cpp).
         externalTempo_.store(FroggersExternallyClocked(context_), std::memory_order_relaxed);
-        recorder_.PrepareStep();
         PrepareLoopMemoryPart();
     }
 
@@ -752,13 +751,6 @@ public:
     float LoopTempoBpm() const { return loopTempoShown_.load(std::memory_order_relaxed); }
     // Surface: true once after a refused take, so it shows the notice.
     bool TakeLoopRefusal() { return loopTakeRefused_.exchange(false, std::memory_order_acq_rel); }
-
-    // How many in-memory takes the recorder's encode worker has actually
-    // encoded -- test-only, same "TestXxx() convention read-only,
-    // measurement not control" as TestDelay()/TestReverb() above, so a case
-    // can wait for a real encode to have run rather than racing the worker
-    // thread.
-    std::uint64_t TestExportEncoderCount() const { return recorder_.EncodedCount(); }
 
     // Audio-thread publication, once per block from ProcessBlock()'s
     // existing end-of-block section below -- lets the surface (message
@@ -2619,7 +2611,7 @@ private:
 
     // A take that ends on its own disarms itself on the audio thread the
     // instant it happens (recordArmed_.store(false) inside ProcessBlock's
-    // per-sample loop above) -- the browser's 30-minute limit, a full ring,
+    // per-sample loop above) -- the browser's length limit, a full ring,
     // a failed write -- and no Stop/Record press ever follows it, so nothing
     // else would ever call QueueRecordingExport() for that take.
     // TakePendingFileExport() and ArmRecording() both call this first
@@ -2808,6 +2800,7 @@ private:
     static constexpr const char* kRecordRefusalReason = "Press Play before recording.";
     static constexpr const char* kRecordNoFolderReason = "Cannot record: there is nowhere to keep the take.";
     static constexpr const char* kRecordCannotCreateReason = "Cannot record: the take file could not be created.";
+    static constexpr const char* kRecordOutOfMemoryReason = "Cannot record: there is not enough memory for a take.";
     const char* recordRefusalReason_ = nullptr;
 
     // DIAGNOSTIC (2026-08-07). "Stop does not stop" has never

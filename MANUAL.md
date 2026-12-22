@@ -156,10 +156,15 @@ over 4 GB (about six hours) is saved as RF64, the large-file form of WAV, which 
 If the disk fills, or cannot keep up with the sound, recording stops and the file you are offered
 holds everything written up to then, with a note saying why. If the app crashes while recording, the
 take stays in the `takes` folder and nothing deletes it: look there. Its length is refreshed about
-once a second, so a player may end the take up to a second early.
+once a second, so a player may end the take up to a second early. Quitting while the save dialog is open
+leaves the take in the `takes` folder the same way, and quitting while the disk is stalled waits for the
+disk to finish its write.
 
-In the browser the recording is held in memory and stops itself after 30 minutes. It is offered at that
-moment with a note that it stopped at the limit.
+In the browser the recording is held in memory, as the finished WAV file, and stops itself after 60
+minutes (691 MB at 48 kHz). Above 48 kHz the limit is shorter so the take still fits in 768 MiB: 34
+minutes at 96 kHz and 17 at 192 kHz. It is offered at that moment with a note naming the limit it
+stopped at. If the browser cannot find the memory for a take, Record refuses with "Cannot record: there
+is not enough memory for a take." and the app keeps running.
 
 ### Modulation assignment
 
@@ -444,7 +449,7 @@ the power button still locks it.
 
 The Android app is the browser build (Browser build, above), installed from Chrome, so everything there
 applies: Chrome asks for the microphone when you choose an input, a stopped recording downloads as
-`YYYY-MM-DD.wav` (a recording stops itself after 30 minutes, as in the browser), and the screen stays on while the sound is running. Installed, it opens full screen
+`YYYY-MM-DD.wav` (a recording stops itself after 60 minutes, as in the browser, and sooner above 48 kHz), and the screen stays on while the sound is running. Installed, it opens full screen
 with no browser bar. It keeps playing if you lock the phone. If you choose Pass with the phone's own
 microphone and speaker, expect feedback (Feedback in Pass, above).
 

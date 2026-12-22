@@ -2624,10 +2624,12 @@ private:
                 }
                 return;
             }
+            // Stop always finishes the take. The frame count is read inside
+            // QueueRecordingExport(), after it has waited out a block still in
+            // flight; read here it would miss that block's frames, and a take
+            // that captured nothing is thrown away there, not left running.
             app_->StopRecording();
-            if (app_->RecordedFrameCount() > 0) {
-                app_->QueueRecordingExport();
-            }
+            app_->QueueRecordingExport();
             return;
         }
         if (action.name == FroggersActions::kSceneSelect) {
