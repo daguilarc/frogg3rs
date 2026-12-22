@@ -1240,7 +1240,7 @@ void TestAppAudioPageSectionSurvivesRefreshAndRoutesToTheApp()
             "an app without AudioPageSection gets no section");
 }
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The selector
+// openspec/specs/froggers-engine-rate/spec.md, "The selector
 // and its default". The services here replace the whole snapshot on refresh, as
 // the browser host's do, so the row must survive that too.
 struct EngineRateReportingServices : FakeServices

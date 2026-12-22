@@ -106,7 +106,7 @@ inline int CrispyBits(float knob) {
 // The instrument's own Crispy function at `k` bits on an 8-bit step, keyed
 // by column so each loop differs. It scrambles the low k bits and keeps the
 // rest, so it is a permutation of 0..255 (checked in FroggersLoopTests.cpp
-// and LoopGrains.lean).
+// and openspec/specs/froggers-loop-page/LoopGrains.lean).
 inline std::uint8_t LoopScramble(int k, std::size_t column, std::uint8_t step) {
     if (k <= 0) return step;
     const float out = Fuegoize((static_cast<float>(step) + 0.5f) / 255.0f, static_cast<float>(k) / 8.0f,

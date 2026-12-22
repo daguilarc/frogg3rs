@@ -544,7 +544,7 @@ TEST_CASE(a_sample_rate_change_keeps_the_loops) {
 }
 
 TEST_CASE(an_engine_rate_change_keeps_the_loops) {
-    // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "Up to 48
+    // openspec/specs/froggers-engine-rate/spec.md, "Up to 48
     // kHz reduces the engine rate, and switching back matches the device
     // again". A host at 96 kHz with no saved choice runs the engine at 96 kHz,
     // then at 48 kHz once "Up to 48 kHz" is chosen, then at 96 kHz again once
@@ -647,7 +647,7 @@ TEST_CASE(the_scramble_is_the_instruments_crispy_and_a_permutation) {
         }
 }
 
-// The integer scramble that openspec/changes/loop-page/LoopGrains.lean
+// The integer scramble that openspec/specs/froggers-loop-page/LoopGrains.lean
 // proves things about, transcribed from Fuegoize.
 int IntegerScramble(int k, int column, int x) {
     const int mask = (1 << k) - 1;

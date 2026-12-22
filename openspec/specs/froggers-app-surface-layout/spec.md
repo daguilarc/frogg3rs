@@ -68,7 +68,7 @@ The surface SHALL additionally provide a back/forward arrow pair as secondary na
 - **THEN** the band's bounds are identical to its bounds at the top level
 
 ### Requirement: Sixteen-slot encoder grid with in-place modulation swap
-The surface SHALL render the active page as a sixteen-slot encoder grid indexed `0..15`, with the local Crispy control at slot index 14 and global Crunchy at slot index 15 in every page, and empty cells wherever the page has no parameter. Entering a modulation view SHALL replace the grid contents in place with the modulation detail cells, occupying the same region; it SHALL NOT open a separate window or push a new page.
+The surface SHALL render the active page as a sixteen-slot encoder grid indexed `0..15`, with the local Crispy control at slot index 14 and global Crunchy at slot index 15 in every page, and empty cells wherever the page has no parameter. Entering a modulation view SHALL replace the grid contents in place with the modulation detail cells, occupying the same region; it SHALL NOT open a separate window or push a new page. In this requirement "page" and "bank" mean the six pages and their banks; the LooP page has its own layout, defined by `froggers-loop-page`.
 
 #### Scenario: Empty cells render as empty
 - **WHEN** the active page uses fewer than fourteen parameter slots
@@ -196,3 +196,4 @@ The page selector, the back and forward arrows and every list of pages the surfa
 - **THEN** the first addresses the Filter page's slot 0 and the second shows the Filter page, exactly as before
 - **AND** a build that renumbered the page identifiers instead fails this scenario, which is the liveness control
 - Check: not yet delivered; execution task E10.
+

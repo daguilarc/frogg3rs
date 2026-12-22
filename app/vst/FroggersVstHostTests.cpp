@@ -1996,7 +1996,7 @@ TEST_CASE(a_session_round_trips_every_loop_knob) {
 }
 
 TEST_CASE(the_plugin_always_reduces_the_engine_rate) {
-    // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The plugin
+    // openspec/specs/froggers-engine-rate/spec.md, "The plugin
     // always reduces" (R28): prepared at 96 kHz and then at 192 kHz, the engine
     // runs at 48 kHz both times, and the plugin has no engine-rate state to save
     // or restore -- there is nothing a saved session could set that would make a

@@ -789,7 +789,7 @@ TEST_CASE(engine_save_runtime_configuration_snapshots_current_midi_and_audio_sta
     EngineTestApp::wantEncoderMidiInput = false;
 }
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "At 48 kHz or
+// openspec/specs/froggers-engine-rate/spec.md, "At 48 kHz or
 // below the choice re-prepares nothing".
 TEST_CASE(TestEngineRateChoiceReprepareOnlyWhenTheRateChanges) {
     for (const double rate : {44100.0, 48000.0}) {
@@ -807,7 +807,7 @@ TEST_CASE(TestEngineRateChoiceReprepareOnlyWhenTheRateChanges) {
     }
 }
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The choice is
+// openspec/specs/froggers-engine-rate/spec.md, "The choice is
 // saved and an old configuration loads as the default".
 TEST_CASE(TestEngineRateChoiceRoundTripsAndDefaultsToTheDevice) {
     const synth::AudioDeviceState reduced{.outputDeviceName = "Out", .inputDeviceName = "In",

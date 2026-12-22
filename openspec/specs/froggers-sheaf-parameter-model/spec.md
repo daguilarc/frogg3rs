@@ -182,7 +182,7 @@ Ping-pong's second repeat reaches the right at full level (delay-knobs-do-what-t
 - **THEN** slot 13 is Tuned (short name `Tund`), the tank's own delay-line lengths driven directly by this parameter's resolved value, with no pitch tracker
 
 ### Requirement: Fixed global control slots
-Bank slots SHALL be indexed from zero (`0..15`). In every bank, the local **Crispy** control SHALL occupy slot index **14** and the global **Crunchy** control SHALL occupy slot index **15**. These positions SHALL be identical across all banks and SHALL NOT change when the active bank changes.
+Bank slots SHALL be indexed from zero (`0..15`). In every bank, the local **Crispy** control SHALL occupy slot index **14** and the global **Crunchy** control SHALL occupy slot index **15**. These positions SHALL be identical across all banks and SHALL NOT change when the active bank changes. In this requirement "page" and "bank" mean the six pages and their banks; the LooP page has its own layout, defined by `froggers-loop-page`.
 
 #### Scenario: Global controls never move
 - **WHEN** the operator switches from one bank to another

@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { SIDEBAR_BUTTON_SELECTORS, SYNTH_ROOT_SELECTOR, waitForSurfaceReady } from "./helpers.mjs";
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The browser
+// openspec/specs/froggers-engine-rate/spec.md, "The browser
 // page offers it and keeps it across a reload" (task 1b.4, R27, R48): the
 // browser's Audio I/O page shows the "Engine rate" selector with "Match device"
 // and "Up to 48 kHz", starting at "Match device"; choosing "Up to 48 kHz" is

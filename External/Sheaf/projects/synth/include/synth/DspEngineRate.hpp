@@ -4,7 +4,7 @@
 //
 // The engine runs at the host rate divided by EngineRateDivider(): the
 // smallest power of two that brings it to 48 kHz or below (proved in the
-// Frogg3rs change loop-page, EngineRateDivider.lean). At 48 kHz and below the
+// Frogg3rs openspec/specs/froggers-engine-rate/EngineRateDivider.lean). At 48 kHz and below the
 // divider is 1 and Process() calls the engine with the host's own buffers,
 // so nothing changes. Above it, input is decimated and output interpolated by
 // a linear-phase Kaiser lowpass of 72 * N - 1 taps, cut off at 11 / (24 * N)

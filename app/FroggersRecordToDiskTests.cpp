@@ -721,7 +721,7 @@ TEST_CASE(the_file_sink_reports_enospc_and_edquot_as_a_full_disk) {
     REQUIRE_TRUE(TakeSinkStatusForWriteError(0) == TakeSinkStatus::Failed);
 }
 
-// openspec/changes/record-to-disk/specs/froggers-transport-and-reset-controls/spec.md,
+// openspec/specs/froggers-transport-and-reset-controls/spec.md,
 // "Save moves, cancel deletes, quit keeps": quitting mid-take keeps the take
 // in takes/ with its true length, as a crash leaves it.
 TEST_CASE(quitting_mid_take_keeps_the_take_with_its_length) {

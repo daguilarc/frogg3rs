@@ -2437,7 +2437,7 @@ void TestBrowserRuntimeDequeuesQueuedFileExportsInOrder()
             "the queue is empty once both exports have been dequeued");
 }
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "At 48 kHz or
+// openspec/specs/froggers-engine-rate/spec.md, "At 48 kHz or
 // below the choice re-prepares nothing": both choices run the engine at 48 kHz,
 // so switching records the choice and leaves the engine (and its transport) as it is.
 void TestBrowserEngineRateChoiceAt48kDoesNotReprepare()
@@ -2482,7 +2482,7 @@ void TestBrowserEngineRateChoiceAt48kDoesNotReprepare()
     Require(app.preparedRate.load() == 48000.0, "the engine stays at 48 kHz");
 }
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "Up to 48 kHz
+// openspec/specs/froggers-engine-rate/spec.md, "Up to 48 kHz
 // reduces the engine rate, and switching back matches the device again". A thread
 // plays the part of the audio worklet while the page's selector is used on this
 // one: every block it runs must see one whole configuration, and a prepare must

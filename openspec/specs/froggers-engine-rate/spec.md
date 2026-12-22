@@ -1,5 +1,8 @@
-## ADDED Requirements
+# froggers-engine-rate Specification
 
+## Purpose
+TBD - created by archiving change loop-page. Update Purpose after archive.
+## Requirements
 ### Requirement: The Audio I/O page sets the engine rate: the device's by default, or up to 48 kHz
 The desktop app's and the browser's Audio I/O page SHALL show, beneath the device rows, a selector captioned "Engine rate" with two options in this order: "Match device", the default, which runs the engine at the device rate, and "Up to 48 kHz", which above 48 kHz runs the engine at the device rate divided by the smallest power of two that brings it to 48 kHz or below (R26, R27, R48, R49). The choice SHALL be saved with the audio device selection and restored at launch. A configuration with no saved choice SHALL load as "Match device". A change SHALL take effect without a relaunch or a page reload; a change that leaves the engine at the same rate, as every change does at 48 kHz or below, SHALL NOT re-prepare the engine, so the transport keeps running. Otherwise a change SHALL take effect by re-preparing the engine the way a device change does, so loops keep their pitch (R22), and the engine SHALL never be prepared inside the audio callback. The plugin SHALL have no such setting and SHALL always reduce (R28). A Sheaf app that does not set `RuntimeConfig::offerEngineRateReduction` SHALL show no such selector and run the engine at the device rate, as before.
 
@@ -41,3 +44,4 @@ The desktop app's and the browser's Audio I/O page SHALL show, beneath the devic
 - **WHEN** the plugin is prepared at 96 kHz, then at 192 kHz
 - **THEN** its engine runs at 48 kHz both times, and the plugin has no engine-rate state to save or restore
 - Check: `app/vst/FroggersVstHostTests.cpp`, `the_plugin_always_reduces_the_engine_rate`
+

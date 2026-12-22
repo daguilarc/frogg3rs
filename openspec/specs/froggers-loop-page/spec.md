@@ -1,5 +1,8 @@
-## ADDED Requirements
+# froggers-loop-page Specification
 
+## Purpose
+TBD - created by archiving change loop-page. Update Purpose after archive.
+## Requirements
 ### Requirement: A LooP button opens a page of four loops
 The transport row SHALL show a LooP button beside Record, or beside Freeze where Record is absent, with the two o's replaced by the typed character ∞. It SHALL select the LooP page through the same selection authority as the page buttons, and pressed again while the LooP page shows, SHALL return to the page shown before it (R41). In the MIDI Fighter Twister preset, pushing Crunchy's encoder while Shift is held SHALL press the LooP button, and pushing it with Shift released SHALL do what it did before (R46). The page arrows SHALL NOT visit it. The page SHALL hold four columns, one per loop, with Loop, Speed, Crispy and Pull from top to bottom, all in Crunchy's yellow. The Loop knobs SHALL read LOOP 1 to LOOP 4. Each knob below SHALL read its row name followed by its loop number with no space, from SPEED1, CRISPY1 and PULL1 to SPEED4, CRISPY4 and PULL4.
 
@@ -266,3 +269,4 @@ The plugin SHALL expose Loop, Speed, Crispy and Pull for each loop as host param
 - **WHEN** a host saves and restores a session with every LooP knob off its default and the default modulation present
 - **THEN** every LooP knob and every other parameter reads back its saved value
 - Check: `a_session_round_trips_every_loop_knob`
+

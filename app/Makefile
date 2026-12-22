@@ -113,7 +113,7 @@ SCOPE_ADVANCE_INDEX_BIN := $(BUILD_DIR)/froggers_scope_advance_index_tests
 MARBLES_CLOCK_SOURCES := $(APP_DIR)/FroggersMarblesClockTests.cpp
 MARBLES_CLOCK_BIN := $(BUILD_DIR)/froggers_marbles_clock_tests
 
-# --- LooP loop tests (openspec/changes/loop-page) ---------------------
+# --- LooP loop tests (openspec/specs/froggers-loop-page) --------------
 LOOP_SOURCES := $(APP_DIR)/FroggersLoopTests.cpp
 LOOP_BIN := $(BUILD_DIR)/froggers_loop_tests
 
@@ -128,7 +128,7 @@ LOOP_BIN := $(BUILD_DIR)/froggers_loop_tests
 SURFACE_SOURCES := $(APP_DIR)/FroggersSurfaceTests.cpp
 SURFACE_BIN := $(BUILD_DIR)/froggers_surface_tests
 
-# --- record-to-disk tests (openspec/changes/record-to-disk) -----------
+# --- record-to-disk tests (openspec/specs/froggers-transport-and-reset-controls) 
 # Drives the take recorder directly into sinks the tests control, and
 # FroggersApp through synth_rig::SynthRig for the one case that needs the
 # whole app.

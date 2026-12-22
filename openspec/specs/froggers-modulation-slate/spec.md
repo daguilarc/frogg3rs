@@ -200,7 +200,7 @@ The framework's own randomization entry point SHALL remain the sole mutator of r
 - **THEN** the app's role is limited to selecting which targets and how much reach are passed into that call, never writing a randomized value itself
 
 ### Requirement: Two randomize affordances
-The app SHALL provide exactly two randomize affordances: **Randomize All** (global) and **Randomize Page** (per-page). Randomize All, pressed while a parameter page is active, SHALL randomize every page parameter value in every bank plus all first-level modulation depths, SHALL randomize the local Crispy control of at most two banks — chosen as distinct banks, with a count that is zero on about half of presses — SHALL leave the global Crunchy control untouched, and SHALL NOT descend to the second level. Randomize All, pressed while a first-level modulation detail grid is active, SHALL randomize that parameter's depths and SHALL also materialize and randomize their second-level depths. Randomize All pressed at the second level SHALL behave identically to Randomize Page. Randomize Page SHALL always randomize exactly what is displayed: on a parameter page, that bank's values including that bank's own Crispy, with no depths; on a modulation detail grid, that grid's depths only.
+The app SHALL provide exactly two randomize affordances: **Randomize All** (global) and **Randomize Page** (per-page). Randomize All, pressed while a parameter page is active, SHALL randomize every page parameter value in every bank plus all first-level modulation depths, SHALL randomize the local Crispy control of at most two banks — chosen as distinct banks, with a count that is zero on about half of presses — SHALL leave the global Crunchy control untouched, and SHALL NOT descend to the second level. Randomize All, pressed while a first-level modulation detail grid is active, SHALL randomize that parameter's depths and SHALL also materialize and randomize their second-level depths. Randomize All pressed at the second level SHALL behave identically to Randomize Page. Randomize Page SHALL always randomize exactly what is displayed: on a parameter page, that bank's values including that bank's own Crispy, with no depths; on a modulation detail grid, that grid's depths only. Randomize All pressed while a parameter page or the LooP page is active SHALL also randomize the volume, Speed, Crispy and Pull of every loop, recorded or empty, and the first-level modulation depths of Speed, Crispy and Pull, the way it does any page parameter; the limit of two on local Crispy controls counts the six page banks only. Randomize Page on the LooP page SHALL randomize volume, Speed, Crispy and Pull. No randomize affordance SHALL start or stop a take, or alter loop audio.
 
 #### Scenario: The global press moves at most two banks' Crispy
 - **WHEN** Randomize All is pressed while a parameter page is active
@@ -218,6 +218,18 @@ The app SHALL provide exactly two randomize affordances: **Randomize All** (glob
 #### Scenario: Crunchy is never randomized
 - **WHEN** either randomize affordance is pressed, at any level
 - **THEN** the global Crunchy control holds its value
+
+#### Scenario: The global press reaches every loop
+- **WHEN** Randomize All is pressed many times from a parameter page
+- **THEN** volume, Speed, Crispy and Pull of each of the four loops have each changed, with no loop recorded
+- **THEN** Speed, Crispy and Pull have each been given first-level modulation
+- **THEN** the empty loops stay silent, and one recorded afterwards plays with the values it was given
+- Check: not yet delivered
+
+#### Scenario: Randomizing never disturbs a take
+- **WHEN** either affordance is pressed, on any page, with loops recorded and one recording
+- **THEN** every recorded sample is unchanged and every loop is still empty, recording or playing as it was
+- Check: not yet delivered
 
 ### Requirement: Randomized source count is biased toward few, and depth storage is allocated once
 The randomizer SHALL draw its source count geometrically, each count half as likely as the one below it, from a floor that depends on WHICH GESTURE was pressed and where: Randomize All at a drilled-in modulation level draws from a floor of one, so every such press draws at least one source and one source is the most likely outcome; every other randomize draw — Randomize All on a parameter page, and Randomize Page at any level — draws from a floor of zero, so about half of those calls draw no sources at all. Depth storage for a given source SHALL be allocated once, on first use, rather than reallocated on each press; and storage for a source the current roll did not pick SHALL be released as part of the press, so that repeated randomization presses do not accumulate depth parameters no current source assignment accounts for.

@@ -69,7 +69,7 @@ The sources' character constants SHALL be new behavior implemented for this capa
 - **THEN** period, fresh-value probability, spread, quantization and slew are each monotone from source 1 to source 6
 
 ### Requirement: Sources advance on the master clock quarter-note pulse
-Every stepped source SHALL derive its rate from the master clock's quarter-note pulse, rather than from a free-running internal timer, each at its own fixed multiple or division of that pulse. WHILE Swing is above 0%, that pulse SHALL be the swung pulse defined by `froggers-swing`. These per-source rates SHALL be fixed: Random S&H 1 advances three times per quarter note (eighth-note triplets); Random S&H 2 advances twice per quarter note (eighth notes); Random S&H 3 advances once per quarter note; Random S&H 4 advances once per two quarter notes; Random S&H 5 advances once per four quarter notes; Random S&H 6 is smooth and is not stepped at all, per its own requirement.
+Every stepped source SHALL derive its rate from the master clock's quarter-note pulse, rather than from a free-running internal timer, each at its own fixed multiple or division of that pulse. WHILE a LooP loop leads the tempo, that pulse SHALL be the master clock as bent by the loop, per `froggers-loop-page`. WHILE Swing is above 0%, that pulse SHALL be swung as defined by `froggers-swing`. These per-source rates SHALL be fixed: Random S&H 1 advances three times per quarter note (eighth-note triplets); Random S&H 2 advances twice per quarter note (eighth notes); Random S&H 3 advances once per quarter note; Random S&H 4 advances once per two quarter notes; Random S&H 5 advances once per four quarter notes; Random S&H 6 is smooth and is not stepped at all, per its own requirement.
 
 #### Scenario: Advances track the clock
 - **WHEN** the transport runs for a known number of quarter notes
@@ -133,3 +133,4 @@ Before its first wait-and-glide round, Random S&H 6 SHALL rest at a value drawn 
 - **THEN** across eight seeds the eight starting values are distinct and none is the bottom of the range
 - **THEN** the same seed gives the same starting value
 - Check: `random_sh_six_first_round_starts_from_a_drawn_value`, `ganged_random_lfo_first_round_starts_from_drawn_resting_values`
+
