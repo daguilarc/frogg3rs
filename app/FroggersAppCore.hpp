@@ -655,6 +655,10 @@ public:
     // Where Disk takes are written; empty means a file in the take folder.
     // For tests that stand in for the disk.
     void SetTakeSinkFactory(TakeSinkFactory factory) { recorder_.SetSinkFactory(std::move(factory)); }
+    // Test seams: a hook run inside a block just before its frames are
+    // published, and how many writer threads are still running.
+    void SetTakeBlockHook(std::function<void()> hook) { recorder_.SetBeforePublishHook(std::move(hook)); }
+    std::size_t TestLiveWriterThreads() const { return recorder_.LiveWriterThreads(); }
 
     // UI-thread call to end a capture -- clears the armed flag only.
     // seq_cst, not release: QueueRecordingExport()'s own comment (below)

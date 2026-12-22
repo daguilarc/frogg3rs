@@ -156,7 +156,9 @@ over 4 GB (about six hours) is saved as RF64, the large-file form of WAV, which 
 If the disk fills, or cannot keep up with the sound, recording stops and the file you are offered
 holds everything written up to then, with a note saying why. If the app crashes while recording, the
 take stays in the `takes` folder and nothing deletes it: look there. Its length is refreshed about
-once a second, so a player may end the take up to a second early.
+once a second, so a player may end the take up to a second early. Quitting while the save dialog is open
+leaves the take in the `takes` folder the same way, and quitting while the disk is stalled waits for the
+disk to finish its write.
 
 In the browser the recording is held in memory and stops itself after 30 minutes. It is offered at that
 moment with a note that it stopped at the limit.

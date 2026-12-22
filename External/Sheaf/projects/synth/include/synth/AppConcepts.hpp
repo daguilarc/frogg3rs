@@ -6,10 +6,12 @@
 #include <concepts>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -113,25 +115,46 @@ struct FileExport {
 };
 
 // Moves the file a FileExport names to `destination`, replacing what is
-// there. It renames when it can and copies then deletes when it cannot (the
-// destination is on another volume). The named file is gone on success and
-// left where it was on failure. `rename` is the rename to try first, a
-// parameter so a test can stand in for a refusal across volumes.
-template <typename Rename>
+// there. It renames when it can and otherwise copies (the destination is on
+// another volume). A copy is made to a temporary name beside the destination
+// and renamed over it once whole, so a copy that fails partway leaves an
+// existing destination as it was. The named file is gone on success and left
+// where it was on failure; a take that is in place but cannot be removed
+// afterwards is still a success, the save having happened. `rename` is the
+// rename to try first and `copy` the copy to fall back on, parameters so a test
+// can stand in for a refusal across volumes and for a copy that fails partway.
+template <typename Rename, typename Copy>
 inline std::error_code MoveFileExport(const FileExport& fileExport, const std::filesystem::path& destination,
-                                      Rename rename) {
+                                      Rename rename, Copy copy) {
     std::error_code ec;
     rename(fileExport.filePath, destination, ec);
     if (!ec) {
         return {};
     }
-    std::filesystem::copy_file(fileExport.filePath, destination,
-                               std::filesystem::copy_options::overwrite_existing, ec);
+    std::filesystem::path partial = destination;
+    partial += ".saving";
+    std::error_code ignored;
+    copy(fileExport.filePath, partial, ec);
+    if (!ec) {
+        std::filesystem::rename(partial, destination, ec);
+    }
     if (ec) {
+        std::filesystem::remove(partial, ignored);
         return ec;
     }
-    std::filesystem::remove(fileExport.filePath, ec);
-    return ec;
+    std::filesystem::remove(fileExport.filePath, ignored);
+    return {};
+}
+
+template <typename Rename>
+inline std::error_code MoveFileExport(const FileExport& fileExport, const std::filesystem::path& destination,
+                                      Rename rename) {
+    return MoveFileExport(fileExport, destination, rename,
+                          [](const std::filesystem::path& from, const std::filesystem::path& to,
+                             std::error_code& ec) {
+                              std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing,
+                                                         ec);
+                          });
 }
 
 inline std::error_code MoveFileExport(const FileExport& fileExport, const std::filesystem::path& destination) {
@@ -147,6 +170,63 @@ inline void DiscardFileExport(const FileExport& fileExport) {
     }
     std::error_code ignored;
     std::filesystem::remove(fileExport.filePath, ignored);
+}
+
+// What became of a FileExport once the user had decided: saved at the chosen
+// place, discarded because they cancelled, or kept where it was because the save
+// failed (`error` says why and `keptAt` where the file is).
+enum class FileExportOutcome { Saved, Discarded, Kept };
+struct FileExportCompletion {
+    FileExportOutcome outcome = FileExportOutcome::Discarded;
+    std::error_code error;
+    std::filesystem::path keptAt;
+};
+
+// Carries out the user's decision on a FileExport: `destination` saves it
+// there, none (the dialog was cancelled) deletes it. The work, which for a
+// multi-gigabyte take is a copy, runs on its own thread, so this returns at
+// once, and `done` is called on that thread when it has finished; a host that
+// needs the result on its UI thread posts it there. JUCE-free so the decision
+// can be tested without a dialog.
+inline void CompleteFileExport(FileExport fileExport, std::optional<std::filesystem::path> destination,
+                               std::function<void(FileExportCompletion)> done) {
+    std::thread([fileExport = std::move(fileExport), destination = std::move(destination),
+                 done = std::move(done)]() mutable {
+        FileExportCompletion result;
+        if (!destination.has_value()) {
+            DiscardFileExport(fileExport);
+        } else if (!fileExport.filePath.empty()) {
+            result.error = MoveFileExport(fileExport, *destination);
+            result.outcome = result.error ? FileExportOutcome::Kept : FileExportOutcome::Saved;
+            if (result.error) {
+                result.keptAt = fileExport.filePath;
+            }
+        } else {
+            std::filesystem::path partial = *destination;
+            partial += ".saving";
+            {
+                std::ofstream out(partial, std::ios::binary);
+                out.write(reinterpret_cast<const char*>(fileExport.bytes.data()),
+                          static_cast<std::streamsize>(fileExport.bytes.size()));
+                if (!out) {
+                    result.error = std::make_error_code(std::errc::io_error);
+                }
+            }
+            if (!result.error) {
+                std::filesystem::rename(partial, *destination, result.error);
+            }
+            if (result.error) {
+                std::error_code ignored;
+                std::filesystem::remove(partial, ignored);
+                result.outcome = FileExportOutcome::Kept;
+            } else {
+                result.outcome = FileExportOutcome::Saved;
+            }
+        }
+        if (done) {
+            done(std::move(result));
+        }
+    }).detach();
 }
 
 // Optional file-export hook: an app that declares it queues exports and

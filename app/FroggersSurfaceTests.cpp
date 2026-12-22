@@ -21,6 +21,7 @@
 #include "Froggers.hpp"
 #include "FroggersParameters.hpp"
 #include "FroggersTakeRecorder.hpp"
+#include "FroggersTakeTestSinks.hpp"
 #include "FroggersUiSurface.hpp"
 #include "support/SynthRig.hpp"
 
@@ -34,6 +35,7 @@
 #error "Froggers surface tests must not see JUCE headers"
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -41,11 +43,13 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <regex>
 #include <set>
@@ -3837,6 +3841,228 @@ TEST_CASE(arming_after_an_unpolled_truncated_capture_flushes_it_first) {
     rig.RunBlocks(4);
 }
 
+// --- standalone takes: the disk ends one, Stop always finishes one ---------
+
+// Releases a gate when a test leaves its scope, however it leaves, so a writer
+// held on the gate never keeps the app from being torn down.
+struct ReleaseOnExit {
+    std::shared_ptr<synth_froggers_test::Gate> gate;
+    ~ReleaseOnExit() { gate->Release(); }
+};
+
+std::size_t FilesIn(const std::filesystem::path& folder) {
+    std::size_t count = 0;
+    if (std::filesystem::exists(folder)) {
+        for (const auto& entry : std::filesystem::directory_iterator(folder)) {
+            (void)entry;
+            ++count;
+        }
+    }
+    return count;
+}
+
+// Runs blocks, each paired with a message-thread tick, until `done` or 3,000
+// blocks (a writer thread answers in milliseconds, not blocks).
+template <typename Done>
+void RunBlocksUntil(synth_rig::SynthRig<synth_froggers::FroggersApp>& rig, Done done) {
+    for (int attempt = 0; attempt < 3000 && !done(); ++attempt) {
+        rig.RunBlocks(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
+TEST_CASE(a_standalone_take_that_ends_itself_is_handed_over_without_a_stop_press) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("standalone_take_ends_itself"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    constexpr std::uint64_t kAcceptedFrames = 1000;
+    app.SetTakeSinkFactory([](const std::filesystem::path& path) {
+        return std::unique_ptr<synth_froggers::TakeSink>(std::make_unique<synth_froggers_test::LimitedSink>(
+            synth_froggers::OpenFileTakeSink(path), kAcceptedFrames * 4, synth_froggers::TakeSinkStatus::DiskFull));
+    });
+    std::vector<synth::FileExport> exportedFiles;
+    rig.Engine().SetFileExportHandler(
+        [&exportedFiles](synth::FileExport fileExport) { exportedFiles.push_back(std::move(fileExport)); });
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+    REQUIRE_TRUE(app.ArmRecording());
+    // No Record press follows: the disk ends the take, and the engine's tick
+    // hands it over.
+    RunBlocksUntil(rig, [&] { return !exportedFiles.empty(); });
+    REQUIRE_TRUE(exportedFiles.size() == 1);
+    const synth::FileExport& fileExport = exportedFiles.front();
+    REQUIRE_TRUE(!fileExport.filePath.empty());
+    REQUIRE_TRUE(fileExport.bytes.empty());
+    REQUIRE_TRUE(fileExport.note == "Recording stopped: the disk is full.");
+    REQUIRE_TRUE(!app.RecordArmed());
+    const std::vector<std::uint8_t> contents = ExportContents(fileExport);
+    const WavLayout layout = ReadWavLayout(contents);
+    REQUIRE_TRUE(layout.valid);
+    REQUIRE_TRUE(layout.dataBytes == kAcceptedFrames * 4);
+    REQUIRE_TRUE(contents.size() == layout.dataOffset + kAcceptedFrames * 4);
+
+    rig.RunBlocks(16);
+    REQUIRE_TRUE(exportedFiles.size() == 1);
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+TEST_CASE(arming_while_a_take_drains_hands_over_both_in_order) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("arm_while_take_drains"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    // The first take's disk fills and is then slow to close, so the take is
+    // still draining when the next one arms; the second take's disk is fine.
+    auto closeGate = std::make_shared<synth_froggers_test::Gate>();
+    const ReleaseOnExit releaseOnExit{closeGate};
+    int takesBegun = 0;
+    app.SetTakeSinkFactory([&takesBegun, closeGate](const std::filesystem::path& path) {
+        std::unique_ptr<synth_froggers::TakeSink> file = synth_froggers::OpenFileTakeSink(path);
+        if (takesBegun++ == 0) {
+            return std::unique_ptr<synth_froggers::TakeSink>(std::make_unique<synth_froggers_test::LimitedSink>(
+                std::move(file), 4000, synth_froggers::TakeSinkStatus::DiskFull, closeGate));
+        }
+        return file;
+    });
+    std::vector<synth::FileExport> exportedFiles;
+    rig.Engine().SetFileExportHandler(
+        [&exportedFiles](synth::FileExport fileExport) { exportedFiles.push_back(std::move(fileExport)); });
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+    REQUIRE_TRUE(app.ArmRecording());
+    RunBlocksUntil(rig, [&] { return app.RecordEnding() == synth_froggers::FroggersTakeRecorder::Ending::DiskFull; });
+    // The audio thread disarms on its next block, and the engine's tick after
+    // that queues the ended take; its writer is then held in Close().
+    RunBlocksUntil(rig, [&] { return !app.RecordArmed() && closeGate->entered; });
+    rig.RunBlocks(2);
+    REQUIRE_TRUE(!app.RecordArmed());
+    REQUIRE_TRUE(closeGate->entered);
+    REQUIRE_TRUE(exportedFiles.empty());  // it is still draining
+    REQUIRE_TRUE(app.TestLiveWriterThreads() == 1);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // arms the second
+    REQUIRE_TRUE(app.RecordArmed());
+    rig.RunBlocks(8);
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // stops it
+    closeGate->Release();
+    RunBlocksUntil(rig, [&] { return exportedFiles.size() >= 2; });
+    REQUIRE_TRUE(exportedFiles.size() == 2);
+    REQUIRE_TRUE(exportedFiles[0].note == "Recording stopped: the disk is full.");
+    REQUIRE_TRUE(exportedFiles[1].note.empty());
+    REQUIRE_TRUE(exportedFiles[0].filePath != exportedFiles[1].filePath);
+    REQUIRE_TRUE(ReadWavLayout(ExportContents(exportedFiles[0])).dataBytes == 4000);
+    REQUIRE_TRUE(ReadWavLayout(ExportContents(exportedFiles[1])).dataBytes > 0);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+TEST_CASE(a_take_stopped_before_its_first_frame_leaves_nothing_behind) {
+    const synth::RuntimeDataPaths paths = UseScratchRuntimeDataPaths("stop_before_first_frame");
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(/*patchPumpBudgetBlocks=*/64, paths);
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    std::vector<synth::FileExport> exportedFiles;
+    rig.Engine().SetFileExportHandler(
+        [&exportedFiles](synth::FileExport fileExport) { exportedFiles.push_back(std::move(fileExport)); });
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+    // Armed and stopped with no block between: no frame was captured.
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
+    REQUIRE_TRUE(app.RecordArmed());
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
+    REQUIRE_TRUE(!app.RecordArmed());
+    REQUIRE_TRUE(app.RecordedFrameCount() == 0);
+
+    rig.RunBlocks(16);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    rig.RunBlocks(4);
+    REQUIRE_TRUE(exportedFiles.empty());
+    REQUIRE_TRUE(!app.TakePendingFileExport().has_value());
+    REQUIRE_TRUE(FilesIn(paths.dataRoot / "takes") == 0);
+    REQUIRE_TRUE(app.TestLiveWriterThreads() == 0);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
+TEST_CASE(a_block_in_flight_at_stop_is_kept) {
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
+        /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("block_in_flight_at_stop"));
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+
+    // The one block this take sees is held after its frames are pushed and
+    // before they are published, until Stop has disarmed the take: it is in
+    // flight when Stop is pressed.
+    std::promise<void> inFlight;
+    std::future<void> inFlightSeen = inFlight.get_future();
+    std::atomic<bool> first{true};
+    app.SetTakeBlockHook([&] {
+        if (first.exchange(false)) {
+            inFlight.set_value();
+            for (int attempt = 0; attempt < 5000 && app.RecordArmed(); ++attempt) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // Stop has disarmed; give it time to reach whatever it does next.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    });
+    REQUIRE_TRUE(app.ArmRecording());
+
+    const synth::RuntimeConfig config = synth_froggers::FroggersApp::Config();
+    const std::size_t blockFrames = static_cast<std::size_t>(config.preferredBlockSize);
+    std::vector<std::vector<float>> inputBuffers(static_cast<std::size_t>(config.numAudioInputs),
+                                                  std::vector<float>(blockFrames, 0.0f));
+    std::vector<std::vector<float>> outputBuffers(static_cast<std::size_t>(config.numAudioOutputs),
+                                                   std::vector<float>(blockFrames, 0.0f));
+    std::vector<const float*> inputPointers(inputBuffers.size());
+    std::vector<float*> outputPointers(outputBuffers.size());
+    for (std::size_t ch = 0; ch < inputPointers.size(); ++ch) {
+        inputPointers[ch] = inputBuffers[ch].data();
+    }
+    for (std::size_t ch = 0; ch < outputPointers.size(); ++ch) {
+        outputPointers[ch] = outputBuffers[ch].data();
+    }
+    std::thread audioThread([&] {
+        synth::AudioBlock block;
+        block.inputs = inputPointers.empty() ? nullptr : inputPointers.data();
+        block.outputs = outputPointers.empty() ? nullptr : outputPointers.data();
+        block.numInputChannels = config.numAudioInputs;
+        block.numOutputChannels = config.numAudioOutputs;
+        block.numFrames = blockFrames;
+        block.numRequestedInputChannels = config.numAudioInputs;
+        rig.Engine().ProcessBlock(block, 1);
+    });
+    const bool sawInFlight = inFlightSeen.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    if (sawInFlight) {
+        surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));  // Stop
+    }
+    audioThread.join();
+    app.SetTakeBlockHook({});
+    REQUIRE_TRUE(sawInFlight);
+
+    const std::optional<synth::FileExport> fileExport = PollForFileExport(app);
+    REQUIRE_TRUE(fileExport.has_value());
+    const WavLayout layout = ReadWavLayout(ExportContents(*fileExport));
+    REQUIRE_TRUE(layout.valid);
+    REQUIRE_TRUE(layout.dataBytes == blockFrames * 4);
+
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
+}
+
 // A re-arm mid-session (Stop, then Record again with the transport still
 // running) starts the new take at its own frame 0, not wherever
 // the previous take's frame count left off. Guards the recorder's reset of
@@ -4000,6 +4226,9 @@ TEST_CASE(float_to_pcm16_scales_by_32767_and_clamps_to_full_scale) {
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(0.0f) == 0);
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(2.5f) == 32767);
     REQUIRE_TRUE(synth_froggers::FloatToPcm16(-2.5f) == -32767);
+    // A sample that is not a number is silence.
+    REQUIRE_TRUE(synth_froggers::FloatToPcm16(std::numeric_limits<float>::quiet_NaN()) == 0);
+    REQUIRE_TRUE(synth_froggers::FloatToPcm16(-std::numeric_limits<float>::quiet_NaN()) == 0);
 }
 
 // --- LooP page (openspec/specs/froggers-loop-page) -------------------------
@@ -4449,5 +4678,8 @@ int main() {
             std::cerr << "[FAIL] " << test.name << ": " << ex.what() << "\n";
         }
     }
+    // Every take the tests exported lives under the scratch root; none is kept.
+    std::error_code ignored;
+    std::filesystem::remove_all(std::filesystem::temp_directory_path() / "froggers-surface-tests", ignored);
     return failed == 0 ? 0 : 1;
 }

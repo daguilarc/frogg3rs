@@ -51,6 +51,12 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace synth_froggers {
 
 static_assert(std::endian::native == std::endian::little,
@@ -60,6 +66,9 @@ static_assert(std::endian::native == std::endian::little,
 // (not 32768) so +1.0f round-trips exactly and the one negative value 32768
 // would otherwise reach needs no rule of its own.
 inline std::int16_t FloatToPcm16(float sample) {
+    if (std::isnan(sample)) {
+        return 0;  // not a number is silence; lround(NaN) is unspecified
+    }
     const float clamped = std::clamp(sample, -1.0f, 1.0f);
     return static_cast<std::int16_t>(
         std::clamp(std::lround(clamped * 32767.0f), static_cast<long>(-32768), static_cast<long>(32767)));
@@ -173,15 +182,32 @@ enum class TakeSinkStatus { Ok, DiskFull, Failed };
 // Where a take's bytes go. The writer thread is its only caller. Append()
 // adds at the end; WriteAt() replaces bytes already written (the header);
 // `accepted` is how many bytes of an Append() the sink took even when it
-// reports a failure, so the file can say exactly what it holds.
+// reports a failure, so the file can say exactly what it holds; Truncate()
+// cuts the file to `size` bytes, which the writer uses to drop the part of a
+// frame a failed Append() left.
 class TakeSink {
 public:
     virtual ~TakeSink() = default;
     virtual TakeSinkStatus Append(const std::uint8_t* data, std::size_t size, std::size_t& accepted) = 0;
     virtual TakeSinkStatus WriteAt(std::uint64_t offset, const std::uint8_t* data, std::size_t size) = 0;
+    virtual TakeSinkStatus Truncate(std::uint64_t size) = 0;
     virtual TakeSinkStatus Close() = 0;
 };
 using TakeSinkFactory = std::function<std::unique_ptr<TakeSink>(const std::filesystem::path&)>;
+
+// How a failed write is reported: a full disk, or its quota, is DiskFull and
+// any other error is Failed.
+inline TakeSinkStatus TakeSinkStatusForWriteError(int error) {
+    if (error == ENOSPC) {
+        return TakeSinkStatus::DiskFull;
+    }
+#ifdef EDQUOT
+    if (error == EDQUOT) {
+        return TakeSinkStatus::DiskFull;
+    }
+#endif
+    return TakeSinkStatus::Failed;
+}
 
 // The real sink: one file, unbuffered, so a full disk is reported by the write
 // that met it and not by a later flush.
@@ -216,6 +242,21 @@ public:
             return TakeSinkStatus::Failed;
         }
         return WriteHere(data, size, nullptr);
+    }
+
+    TakeSinkStatus Truncate(std::uint64_t size) override {
+        if (file_ == nullptr) {
+            return TakeSinkStatus::Failed;
+        }
+        std::fflush(file_);
+#ifdef _WIN32
+        const bool ok = _chsize_s(_fileno(file_), static_cast<__int64>(size)) == 0;
+#else
+        const bool ok = ftruncate(fileno(file_), static_cast<off_t>(size)) == 0;
+#endif
+        position_ = kPositionUnknown;  // the next write seeks
+        end_ = std::min(end_, size);
+        return ok ? TakeSinkStatus::Ok : TakeSinkStatus::Failed;
     }
 
     TakeSinkStatus Close() override {
@@ -254,14 +295,11 @@ private:
         if (written == size) {
             return TakeSinkStatus::Ok;
         }
-        bool full = errno == ENOSPC;
-#ifdef EDQUOT
-        full = full || errno == EDQUOT;
-#endif
-        return full ? TakeSinkStatus::DiskFull : TakeSinkStatus::Failed;
+        return TakeSinkStatusForWriteError(errno);
     }
 
     std::FILE* file_ = nullptr;
+    static constexpr std::uint64_t kPositionUnknown = ~std::uint64_t{0};
     std::uint64_t position_ = 0;  // where the file's write position is
     std::uint64_t end_ = 0;       // how long the file is
 };
@@ -537,6 +575,25 @@ public:
         return static_cast<std::size_t>(active_->publishedHead.load(std::memory_order_acquire) - tail);
     }
     std::uint64_t EncodedCount() const { return encoder_.EncodedCount(); }
+    // Writer threads still running, in the take in progress and in those
+    // finishing: 0 once every take has been finished and handed over, or
+    // thrown away.
+    std::size_t LiveWriterThreads() const {
+        std::size_t live = 0;
+        if (active_ != nullptr && !active_->done.load(std::memory_order_acquire)) {
+            ++live;
+        }
+        for (const std::unique_ptr<DiskTake>& take : finishing_) {
+            if (!take->done.load(std::memory_order_acquire)) {
+                ++live;
+            }
+        }
+        return live;
+    }
+    // A test's stand-in for a block caught between its last pushed frame and
+    // its publish: called on the audio thread at the start of every
+    // PublishBlock(). Set it while no block can be running.
+    void SetBeforePublishHook(std::function<void()> hook) { beforePublishHook_ = std::move(hook); }
 
     // --- audio thread ------------------------------------------------------
 
@@ -553,6 +610,9 @@ public:
 
     // Makes the frames pushed so far visible to the writer and to Frames().
     void PublishBlock() {
+        if (beforePublishHook_) {
+            beforePublishHook_();
+        }
         if (mode_ == Mode::Memory) {
             memPublished_.store(memFrames_, std::memory_order_release);
             return;
@@ -699,6 +759,7 @@ private:
         };
         const auto framesPerHeaderPatch = static_cast<std::uint64_t>(take.sampleRate);
         std::uint64_t sincePatch = 0;
+        bool headerIsLarge = false;  // the header on disk is the RF64 form
         bool failed = false;
 
         while (!take.abort.load(std::memory_order_acquire)) {
@@ -723,12 +784,21 @@ private:
                 if (status != TakeSinkStatus::Ok) {
                     sinkEnded(status);
                     failed = true;
+                    if (accepted % 4 != 0) {
+                        // The sink took part of a frame: the file holds whole frames only.
+                        take.sink->Truncate(kWavLargeFileHeaderBytes +
+                                            take.framesWritten.load(std::memory_order_relaxed) * 4);
+                    }
                     break;
                 }
                 take.tail.store(tail + frames, std::memory_order_release);
                 sincePatch += frames;
-                if (sincePatch >= framesPerHeaderPatch) {
+                // Once a second, and at once when the take outgrows a plain WAV.
+                const bool outgrewPlain =
+                    !headerIsLarge && WavNeedsRf64(take.framesWritten.load(std::memory_order_relaxed) * 4);
+                if (sincePatch >= framesPerHeaderPatch || outgrewPlain) {
                     sincePatch = 0;
+                    headerIsLarge = headerIsLarge || outgrewPlain;
                     const TakeSinkStatus patched = patchHeader();
                     if (patched != TakeSinkStatus::Ok) {
                         sinkEnded(patched);
@@ -815,6 +885,12 @@ private:
         activeRaw_.store(nullptr, std::memory_order_relaxed);
         lastFrames_ = active_->publishedHead.load(std::memory_order_acquire);
         lastEnding_ = static_cast<Ending>(active_->ending.load(std::memory_order_acquire));
+        if (lastFrames_ == 0) {
+            // Nothing was captured: there is nothing to offer, so the writer
+            // ends and the file goes.
+            active_.reset();
+            return;
+        }
         active_->exportName = TodayWavName();
         active_->stopRequested.store(true, std::memory_order_release);
         active_->Wake();
@@ -841,6 +917,9 @@ private:
     }
 
     void FinishMemory() {
+        if (memPublished_.load(std::memory_order_acquire) == 0) {
+            return;  // nothing was captured, so there is nothing to offer
+        }
         FroggersExportEncoder::Job job;
         job.storage = std::move(mem_);
         job.capacityFrames = memCapacity_;
@@ -874,6 +953,7 @@ private:
 
     Mode mode_ = Mode::Disk;
     TakeSinkFactory sinkFactory_;
+    std::function<void()> beforePublishHook_;
     float sampleRate_ = 48000.0f;
 
     // Message thread.
