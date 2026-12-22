@@ -12,13 +12,14 @@ Record stops itself at 30 minutes, so a longer session is lost from that point. 
 |---|---|---|
 | R1 | 2026-12-19 | "we might want to uncap the recording time possible with froggers (on the non-vst of course) and let a wav that is too big to save as the user's problem if they accidentally leave it recording for a million hours or whatever" |
 | R2 | 2026-12-21 | "record to disk should have been implemented by now, this was an oversight you must now correct" |
+| R3 | 2026-12-21 | "ok, raise the browser build's ceiling to an hour then" |
 
 ## Decided by convention (R2, and R45 in `loop-page`)
 
 | Id | Question | Answer |
 |---|---|---|
 | P1 | Record in stereo? | Yes, on every host that records: a DAW records a stereo instrument as a stereo file. |
-| P2 | Does the browser keep a limit? | Yes, 30 minutes. Its memory ceiling is 2 GB, and writing to disk there is separate work. |
+| P2 | Does the browser keep a limit? | Yes, 60 minutes (R3). Its memory ceiling is 2 GB, and writing to disk there is separate work. An hour of 16-bit stereo is 691 MB at 48 kHz, so the take's WAV bytes are the capture buffer itself, with no second copy, and the take never holds more than 768 MiB of samples: above 48 kHz the limit is the whole minutes that fit (34 at 96 kHz, 17 at 192 kHz). |
 | P3 | What about files past 4 GB? | Switch that file to RF64, the large-file form of WAV standardised as EBU Tech 3306. A file under 4 GB stays a plain WAV. |
 
 ## How it works
@@ -28,14 +29,14 @@ Record stops itself at 30 minutes, so a longer session is lost from that point. 
 - Sheaf's `FileExport` gains a file path. The standalone's save step moves that file to the chosen place, copying across volumes, and deletes it on cancel. The browser keeps exports by bytes.
 - If the ring fills, the take stops with the note "Recording stopped: the disk could not keep up." If a write fails because the disk is full, the note is "Recording stopped: the disk is full." Any other write failure gives "Recording stopped: the take could not be written." In each case the file holds every frame written and opens.
 - Quitting mid-take deletes the take file. A crash leaves it in `takes/`, where the manual says to look; nothing deletes it.
-- The browser stores the take in memory as 16-bit stereo and keeps the 30-minute limit and its note.
+- The browser stores the take in memory as 16-bit stereo, in a buffer laid out as the finished WAV file, and stops it at 60 minutes, or at the whole minutes that fit in 768 MiB above 48 kHz, with a note naming that limit.
 
 ## What changes
 
 - On the standalone desktop app the take is written to a file as it records, with no time limit. The Android app runs the browser build, so it keeps the browser's limit. The audio thread hands samples to a writer thread and never waits for the disk.
 - When it stops, the save dialog opens as today and the file is moved to the chosen place. Cancelling deletes it, as cancelling loses the take today.
 - If the disk fills, or the disk falls too far behind, recording stops, keeps what was written and says why.
-- The browser keeps its limit and stores 16-bit samples, so 30 stereo minutes take 346 MB, about what mono takes now.
+- The browser stores 16-bit stereo samples, so its 60-minute limit takes 691 MB at 48 kHz.
 
 | 16-bit, 48 kHz | Per hour | Time to 4 GB |
 |---|---|---|

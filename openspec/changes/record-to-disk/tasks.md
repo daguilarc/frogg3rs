@@ -11,3 +11,4 @@ Approved 2026-12-21 (R2). Every check's assertion is written in `specs/froggers-
 - [x] 7. Save, cancel and quitting mid-take leave no take file. Done 2026-12-21.
 - [x] 8. Update MANUAL.md and QUICK_DICT.md for a first-time reader, including where a crash leaves a take. Someone who wrote none of it checks each sentence is needed and true. Done 2026-12-21 for the writing; the check by someone who wrote none of it is still to do and rides with task 9.
 - [ ] 9. One review by a context that did not build it, then fixes. Operator step: record past 30 minutes on the standalone and open the file.
+- [ ] 10. Browser limit to 60 minutes (R3): the capture buffer is the WAV file, the limit shrinks above 48 kHz to fit 768 MiB, and a failed allocation refuses the take. Checks in the spec's browser requirement.
