@@ -141,12 +141,25 @@ the transport to where it was when Freeze engaged: if it was running, the transp
 same as pressing Play; if it was already stopped, releasing only silences the drone, the same teardown
 Stop triggers. Pressing Play always disarms Freeze and starts the transport.
 
-**Record** arms a capture of what you hear; press again to stop it. A finished recording is
+**Record** arms a capture of what you hear, in stereo; press again to stop it. A finished recording is
 offered as a file named from today's date, `YYYY-MM-DD.wav` — the standalone through a save dialog on
 that name in the Documents folder, with a warning before it overwrites an existing file of the same
-name. Record refuses to arm while the transport is stopped: "Press Play before recording." shows
-beneath the transport buttons until Play is pressed or a recording arms. A capture stops itself after
-30 minutes and is offered at that moment with a note that it stopped at the limit.
+name; the browser build, and so the Android app, as a download. Record refuses to arm while the
+transport is stopped: "Press Play before recording." shows beneath the transport buttons until Play is
+pressed or a recording arms.
+
+On the standalone a recording has no length limit. It is written to disk as it records, into the
+`takes` folder inside the standalone's data folder (macOS: `~/Library/Sheaf/synth/sheaf-patch/takes`;
+Windows: `%APPDATA%\Sheaf\synth\sheaf-patch\takes`), and moved to the place you choose when you save.
+Cancelling the save dialog deletes the take, and so does quitting the app while it is recording. A take
+over 4 GB (about six hours) is saved as RF64, the large-file form of WAV, which most audio editors open.
+If the disk fills, or cannot keep up with the sound, recording stops and the file you are offered
+holds everything written up to then, with a note saying why. If the app crashes while recording, the
+take stays in the `takes` folder and nothing deletes it: look there. Its length is refreshed about
+once a second, so a player may end the take up to a second early.
+
+In the browser the recording is held in memory and stops itself after 30 minutes. It is offered at that
+moment with a note that it stopped at the limit.
 
 ### Modulation assignment
 
@@ -428,7 +441,7 @@ the power button still locks it.
 
 The Android app is the browser build (Browser build, above), installed from Chrome, so everything there
 applies: Chrome asks for the microphone when you choose an input, a stopped recording downloads as
-`YYYY-MM-DD.wav`, and the screen stays on while the sound is running. Installed, it opens full screen
+`YYYY-MM-DD.wav` (a recording stops itself after 30 minutes, as in the browser), and the screen stays on while the sound is running. Installed, it opens full screen
 with no browser bar. It keeps playing if you lock the phone. If you choose Pass with the phone's own
 microphone and speaker, expect feedback (Feedback in Pass, above).
 

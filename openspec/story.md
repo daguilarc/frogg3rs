@@ -35,7 +35,7 @@ The bounds come from OP and SR. The story follows one user through the full rang
 It covers one full modulation drill-down (MOD-01 to MOD-12, to the deepest level main allows) and one
 level-1 randomization (RND-01). It has one branch per shipped controller default plus Custom, and no
 WRLD.Bldr branch. Two controllers at once is one representative pair (SWX-01). The plugin branch
-covers only what differs from the standalone. Recording is capped at 30 minutes.
+covers only what differs from the standalone. Recording is capped at 30 minutes in the browser only.
 `mod-blend-semantics`, `mod-rack-dual-midi-jacks` and planned features are left out. MIDI out
 (pitch as notes) is a separate change. Loading from a Sheaf launcher catalog and hand-edited
 configuration or patch files are outside the story.
@@ -213,19 +213,20 @@ Release artifacts: a macOS disk image, a Windows zip, VST3 for macOS and Windows
 - **REC-04** `[SWEEP]` (A:REC-04; B:REC-04, REC-05) **Start:** REC-03, with no `YYYY-MM-DD.wav` in
   Documents. **Action:** press Record, then accept the dialog. **Result:** a "Save Recording" dialog
   opens in Documents on today's `YYYY-MM-DD.wav`. Accepting writes the file and shows "Recording
-  saved." The file is 16-bit PCM mono (`EncodeWavPcm16Mono`, `app/FroggersAppCore.hpp`). **Caps:**
+  saved." The file is 16-bit PCM stereo (`FloatToPcm16`, `app/FroggersTakeRecorder.hpp`); on S it is the take file moved from the `takes` folder. **Caps:**
   B downloads the file instead (WEB-11). A second Record press with no captured frames queues nothing.
 - **REC-05** `[SWEEP]` (A:REC-05; B:REC-06, REC-07) **Start:** REC-03, with today's file already
   present. **Action:** press Record, keep the name, confirm, and in a second run decline the warning.
   **Result:** a warning appears before the overwrite, and confirming replaces the file. **CHECK:** the
   JUCE `warnAboutOverwriting` native dialog decides what declining does; neither draft states it.
 - **REC-06** `[SWEEP]` (A:REC-06; B:REC-08) **Start:** the REC-04 dialog is open. **Action:** press
-  Cancel. **Result:** nothing is written, and that take is not offered again. **CODE:** the chooser
+  Cancel. **Result:** nothing is written, the take file is deleted, and that take is not offered again. **CODE:** the chooser
   callback returns on an empty result (`RegisterFileExportHandler`, `app/FroggersMain.cpp`).
 - **REC-07** `[SWEEP]` (A:REC-07; B:REC-10) **Start:** REC-03. **Action:** let it run for 30 minutes.
-  **Result:** the capture stops itself and is offered at once. The completion message carries a note
-  that it stopped at the limit. **Caps:** S and B 30 minutes (`kMaxRecordSeconds = 30*60`), about
-  345 MB of buffer at 48 kHz. **RULED** (OP).
+  **Result:** on B the capture stops itself and is offered at once; the completion message carries a
+  note that it stopped at the limit. On S it keeps recording to disk. **Caps:** B 30 minutes
+  (`FroggersTakeRecorder::kMemoryLimitSeconds`), about 346 MB of buffer at 48 kHz in 16-bit stereo; S
+  none. **RULED** (OP).
 - **REC-08** `[SWEEP]` (A:REC-08; B:REC-11) **Start:** a take stopped at the limit and not yet handed
   over. **Action:** press Record. **Result:** the stopped take is offered first, then the new take
   arms (`QueueTruncatedExportIfPending`).
@@ -1290,8 +1291,8 @@ noise is dropped. A cost between the two is reported as numbers.
 
 | Quantity | S | B | P | Symbol |
 |---|---|---|---|---|
-| Recording length | 30 min, then offered | 30 min, then downloaded | none (the DAW records) | `kMaxRecordSeconds` (OP) |
-| Recording buffer | ~345 MB at 48 kHz, 16-bit mono WAV | same | n/a | `ArmRecording` comment |
+| Recording length | none, written to disk | 30 min, then downloaded | none (the DAW records) | `FroggersTakeRecorder::kMemoryLimitSeconds` (OP) |
+| Recording buffer | 10 s ring (3.84 MB at 48 kHz), 16-bit stereo WAV | ~346 MB at 48 kHz, 16-bit stereo | n/a | `FroggersTakeRecorder::kRingSeconds` |
 | Tempo | 30–300, step 1.0 | 30–300 | host tempo, or 30–300 without one | `kFroggersBpmMin/Max` |
 | PPQN | 1–960 | 1–960 | n/a (no Sync page) | `SyncConfig::IsValid` |
 | Modulation levels | 3 | 3 | 3 | `kMaxDrillLevel` |

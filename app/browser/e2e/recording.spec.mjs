@@ -1,4 +1,4 @@
-// Recording reaches the browser's own save flow. The capture buffer fills
+// Recording reaches the browser's own save flow. The in-memory stereo capture fills
 // inside the AudioWorklet's process callback while the runtime is armed
 // (main.ts's `offerDownload`, called once the runtime hands back the
 // recorded bytes), the same worklet callback whose block counts Sheaf's own
@@ -49,13 +49,15 @@ test.describe("recording", () => {
     expect(buffer.length).toBeGreaterThan(44);
     expect(buffer.subarray(0, 4).toString("ascii")).toBe("RIFF");
 
-    // EncodeWavPcm16Mono writes a canonical 44-byte PCM header followed by samples.
+    // EncodeWavPcm16Stereo writes a canonical 44-byte PCM header followed by
+    // interleaved left and right samples.
     expect(buffer.readUInt16LE(20)).toBe(1);
+    expect(buffer.readUInt16LE(22)).toBe(2);
     expect(buffer.readUInt16LE(34)).toBe(16);
     expect(buffer.subarray(36, 40).toString("ascii")).toBe("data");
     const dataBytes = buffer.readUInt32LE(40);
     expect(dataBytes).toBe(buffer.length - 44);
-    expect(dataBytes % 2).toBe(0);
+    expect(dataBytes % 4).toBe(0);
     let peakPcm16 = 0;
     for (let offset = 44; offset < buffer.length; offset += 2) {
       peakPcm16 = Math.max(peakPcm16, Math.abs(buffer.readInt16LE(offset)));
