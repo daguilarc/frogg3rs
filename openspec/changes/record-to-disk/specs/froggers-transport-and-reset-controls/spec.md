@@ -1,0 +1,76 @@
+## MODIFIED Requirements
+
+### Requirement: A stopped recording is offered for saving under today's date on every host that records
+WHEN a recording stops with captured audio, THE app SHALL encode it as a stereo 16-bit WAV file, name it with the current local date in the form `YYYY-MM-DD` and a `.wav` extension, computed when the recording stops, and hand it to the runtime as a file export carrying the name, the media type, the bytes or the file holding them and, when anything other than the operator ended the capture, a note saying why. Only the browser build SHALL have a length limit, of 30 minutes. A capture the length limit stops SHALL be handed over the same way without a stop press, and arming a new take SHALL hand over an unsaved one first. The app SHALL do this the same way on every host; how the file is saved is the host's: THE standalone SHALL open its save dialog on that name in the user's documents folder, keep its overwrite warning, and show the note in its completion message; THE browser build SHALL offer the file as a download under that name. A recording SHALL never be captured and then discarded for want of a host that saves it.
+
+#### Scenario: The app queues one named export per stopped recording
+- **WHEN** Play, Record and Record are dispatched with the transport running
+- **THEN** exactly one file export is pending, named for today with `.wav`, whose contents, from its bytes or from the file it names, begin with the RIFF header, state two channels, and decode to the captured frame count
+- **AND** each channel equals the captured left or right output converted to 16 bits as the encoder converts it
+- **AND** taking it leaves none pending
+- Check: `app/FroggersSurfaceTests.cpp: record_action_stop_with_data_queues_one_named_wav_export`
+
+#### Scenario: A truncated capture carries its note and needs no stop press
+- **WHEN** a capture stops at its length limit
+- **THEN** the engine's next tick hands the host one export whose note says the recording stopped at the limit
+- **AND** arming a new take before that tick hands it over first
+- Check: `app/FroggersSurfaceTests.cpp: truncated_capture_queues_its_export_without_a_stop_press`, `arming_after_an_unpolled_truncated_capture_flushes_it_first`
+
+#### Scenario: The standalone dialog opens on today's date
+- **WHEN** the operator presses Record, Play, then Record on the standalone
+- **THEN** the save dialog's file name is today's date followed by `.wav`
+- Check: operator step with `date +%Y-%m-%d` (no automated check builds the dialog)
+
+#### Scenario: The browser downloads the recording
+- **WHEN** Play, Record and Record are clicked in the browser build
+- **THEN** the page offers a download whose suggested name is today's date followed by `.wav` and whose body is a WAV file
+- Check: `app/browser/e2e/recording.spec.mjs`, `a stopped recording downloads under today's date`
+
+## ADDED Requirements
+
+### Requirement: A desktop or Android take has no time limit
+WHEN recording on the standalone or Android, THE app SHALL write the take to a file in `<dataRoot>/takes/` while it records, through a ring holding 10 seconds of stereo audio, with memory use that does not grow with its length, and SHALL NOT stop it for its length. The audio thread SHALL NOT wait for the disk. A file under 4 GB SHALL be a plain WAV, and a larger one SHALL be written as RF64 (EBU Tech 3306) stating its true length. WHEN the ring fills, recording SHALL stop with the note "Recording stopped: the disk could not keep up."; WHEN the disk is full, with "Recording stopped: the disk is full."; on any other write failure, with "Recording stopped: the take could not be written."; and in each case the file offered SHALL open and hold every frame written. Saving SHALL move the file to the chosen place, cancelling SHALL delete it, and quitting mid-take SHALL delete it.
+
+#### Scenario: Past the old limit, in constant memory
+- **WHEN** 31 minutes of frames at 48 kHz are pushed through the capture into a sink that counts what it receives
+- **THEN** recording is still running, the sink received every frame, and the capture's allocated bytes after 31 minutes equal those after 1 minute and are at most 10 × 48000 × 2 × 4 bytes plus 64 KB
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_desktop_take_runs_past_thirty_minutes_in_constant_memory`
+
+#### Scenario: A take under 4 GB is a plain WAV
+- **WHEN** a take of 1000 stereo frames is written to a real file and stopped
+- **THEN** the file begins `RIFF`, `WAVE`, its RIFF and data sizes equal the bytes written, and it holds no `ds64` chunk
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_take_under_4_gb_is_a_plain_wav`
+
+#### Scenario: Past 4 GB
+- **WHEN** a take of 2^30 + 7 stereo frames, 4 GiB and 28 bytes of data, is written to a sink that keeps only the header bytes and a count
+- **THEN** the header begins `RF64`, its RIFF and data size fields hold 0xFFFFFFFF, and its `ds64` chunk states a data size of 4 × (2^30 + 7) and a sample count of 2^30 + 7
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_take_past_4_gb_is_written_as_rf64_with_its_true_length`
+
+#### Scenario: The disk fills
+- **WHEN** the sink refuses further data as a full disk does, partway through a take
+- **THEN** recording stops, the export's note is "Recording stopped: the disk is full.", and its file opens with a header stating exactly the frames the sink accepted
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_full_disk_stops_the_take_and_keeps_every_frame_written`
+
+#### Scenario: The disk falls behind
+- **WHEN** the sink blocks while the audio thread keeps pushing blocks for more than 10 seconds of audio
+- **THEN** every push returns without waiting, recording stops with the note "Recording stopped: the disk could not keep up.", and once the sink resumes the file holds every frame the ring held
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_disk_that_falls_behind_stops_the_take_without_blocking_the_audio_thread`
+
+#### Scenario: Save moves, cancel and quit delete
+- **WHEN** a file export naming a file is saved to a chosen place, and another is cancelled
+- **THEN** the first file is at the chosen place and gone from `takes/`, and the second is gone
+- **AND** destroying the app mid-take leaves `takes/` empty
+- Check: `External/Sheaf/projects/synth/tests/runtime_file_service_tests.cpp`, `TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel`; `app/FroggersRecordToDiskTests.cpp`, `quitting_mid_take_leaves_no_take_file`
+
+### Requirement: The browser keeps its 30-minute limit and stores 16-bit stereo
+THE browser build SHALL capture both output channels as 16-bit samples in memory, SHALL stop a take at 30 minutes with the note it gives today, and SHALL offer it as a stereo WAV download.
+
+#### Scenario: The browser capture
+- **WHEN** the capture runs in its in-memory mode for 30 minutes and 1 second of frames
+- **THEN** it stops at 30 minutes with today's limit note, and its allocated bytes are at most 30 × 60 × rate × 2 × 2 plus 64 KB
+- Check: `app/FroggersRecordToDiskTests.cpp`, `the_browser_capture_keeps_its_limit_and_stores_16_bit_stereo`
+
+#### Scenario: The browser download is stereo
+- **WHEN** Play, Record and Record are clicked in the browser build
+- **THEN** the downloaded WAV states two channels
+- Check: `app/browser/e2e/recording.spec.mjs`, `a stopped recording downloads under today's date`

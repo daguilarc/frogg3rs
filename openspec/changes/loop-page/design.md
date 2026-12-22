@@ -226,11 +226,9 @@ What others do (research on 2026-12-20; the first two were read at the source, t
 | B. A setting, like VCV Rack's, whose default is option A | Same as A, and a player with CPU to spare can run the engine at the device rate. |
 | C. Leave the work growing with the rate | Not allowed by R24: 192 kHz cannot keep up today. |
 
-## Waiting for Diego
+## The engine-rate setting (task 1b.4, R48)
 
-| Question | Facts |
-|---|---|
-| What does option B's setting say? | It goes on the Audio I/O page (R27) in the desktop app and the browser. The plugin always uses option A, with no setting (R28). Wording comes with a mockup before task 1b.4. |
+The Audio I/O page shows a selector captioned "Engine rate" beneath the device rows, with "Up to 48 kHz" (option A, the default) and "Match device" (option B). VCV Rack, the one product found with this setting, puts it on its own engine menu as a sample rate apart from the device's; the caption here says engine rate because the device row above already names a rate. The runtime owns the row because it owns device setup: it is built by Sheaf's Audio page for any app that sets `RuntimeConfig::reduceEngineRateAbove48k`, saved in the runtime configuration beside the device names, and applied by re-preparing the engine as a device change does, never from inside the audio callback. "Match device" at 192 kHz costs what today's tree costs there (table above), more than a block can hold, which is the trade the player chooses; the CPU meter shows it. The plugin has no setting and always reduces (R28).
 
 ## Risks
 
