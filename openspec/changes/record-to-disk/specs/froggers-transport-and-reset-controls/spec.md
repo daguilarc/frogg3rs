@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: A stopped recording is offered for saving under today's date on every host that records
-WHEN a recording stops with captured audio, THE app SHALL encode it as a stereo 16-bit WAV file, name it with the current local date in the form `YYYY-MM-DD` and a `.wav` extension, computed when the recording stops, and hand it to the runtime as a file export carrying the name, the media type, the bytes or the file holding them and, when anything other than the operator ended the capture, a note saying why. Only the browser build SHALL have a length limit, of 30 minutes. A capture the length limit stops SHALL be handed over the same way without a stop press, and arming a new take SHALL hand over an unsaved one first. The app SHALL do this the same way on every host; how the file is saved is the host's: THE standalone SHALL open its save dialog on that name in the user's documents folder, keep its overwrite warning, and show the note in its completion message; THE browser build SHALL offer the file as a download under that name. A recording SHALL never be captured and then discarded for want of a host that saves it.
+WHEN a recording stops with captured audio, THE app SHALL encode it as a stereo 16-bit WAV file, name it with the current local date in the form `YYYY-MM-DD` and a `.wav` extension, computed when the recording stops, and hand it to the runtime as a file export carrying the name, the media type, the bytes or the file holding them and, when anything other than the operator ended the capture, a note saying why. Only the browser build SHALL have a length limit: 60 minutes, or above 48 kHz the whole minutes whose 16-bit stereo samples fit in 768 MiB. A capture the length limit stops SHALL be handed over the same way without a stop press, and arming a new take SHALL hand over an unsaved one first. The app SHALL do this the same way on every host; how the file is saved is the host's: THE standalone SHALL open its save dialog on that name in the user's documents folder, keep its overwrite warning, and show the note in its completion message; THE browser build SHALL offer the file as a download under that name. A recording SHALL never be captured and then discarded for want of a host that saves it.
 
 <!-- RESTATES-EXCEPT
 whose bytes begin with the RIFF header and decode to the captured frame count
@@ -129,13 +129,24 @@ WHEN recording on the standalone, THE app SHALL write the take to a file in `<da
 - **AND** destroying the app mid-take leaves `takes/` empty
 - Check: `External/Sheaf/projects/synth/tests/runtime_file_service_tests.cpp`, `TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel`; `app/FroggersRecordToDiskTests.cpp`, `quitting_mid_take_leaves_no_take_file`
 
-### Requirement: The browser keeps its 30-minute limit and stores 16-bit stereo
-THE browser build, which the Android app also runs, SHALL capture both output channels as 16-bit samples in memory, SHALL stop a take at 30 minutes with the note it gives today, and SHALL offer it as a stereo WAV download.
+### Requirement: The browser keeps a 60-minute limit and stores 16-bit stereo
+THE browser build, which the Android app also runs, SHALL capture both output channels as 16-bit samples in memory, in one buffer laid out as the finished WAV file, so that stopping makes no second copy (R3). It SHALL stop a take at its limit, 60 minutes, or above 48 kHz the whole minutes whose samples fit in 768 MiB, with the note "Recording stopped at the N-minute limit." naming that limit, and SHALL offer it as a stereo WAV download. WHEN the buffer cannot be allocated, arming SHALL be refused with the notice "Cannot record: there is not enough memory for a take." and the app SHALL keep running.
 
 #### Scenario: The browser capture
-- **WHEN** the capture runs in its in-memory mode for 30 minutes and 1 second of frames
-- **THEN** it stops at 30 minutes with today's limit note, and its allocated bytes are at most 30 × 60 × rate × 2 × 2 plus 64 KB
+- **WHEN** the capture runs in its in-memory mode at 44.1 and 48 kHz for 60 minutes and 1 second of frames
+- **THEN** it stops at 60 minutes with the note "Recording stopped at the 60-minute limit.", and its allocated bytes are at most 80 + 60 × 60 × rate × 4 plus 64 KB
+- **AND** at 96 and 192 kHz its limit is 34 and 17 minutes, and the note names that limit
 - Check: `app/FroggersRecordToDiskTests.cpp`, `the_browser_capture_keeps_its_limit_and_stores_16_bit_stereo`
+
+#### Scenario: Stopping a browser take makes no second copy
+- **WHEN** a 1-minute in-memory take is stopped and its export taken
+- **THEN** no allocation larger than 64 KB happens between the stop and the export being taken, and the export's bytes are the WAV file
+- Check: `app/FroggersRecordToDiskTests.cpp`, `stopping_a_browser_take_makes_no_second_copy`
+
+#### Scenario: Not enough memory refuses the take
+- **WHEN** the in-memory buffer cannot be allocated
+- **THEN** Record is refused with "Cannot record: there is not enough memory for a take.", no take is armed, and the next Record press tries again
+- Check: `app/FroggersRecordToDiskTests.cpp`, `a_browser_take_that_cannot_be_allocated_is_refused`
 
 #### Scenario: The browser download is stereo
 - **WHEN** Play, Record and Record are clicked in the browser build
