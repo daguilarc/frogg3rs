@@ -721,9 +721,13 @@ TEST_CASE(the_file_sink_reports_enospc_and_edquot_as_a_full_disk) {
     REQUIRE_TRUE(TakeSinkStatusForWriteError(0) == TakeSinkStatus::Failed);
 }
 
-TEST_CASE(quitting_mid_take_leaves_no_take_file) {
+// openspec/changes/record-to-disk/specs/froggers-transport-and-reset-controls/spec.md,
+// "Save moves, cancel deletes, quit keeps": quitting mid-take keeps the take
+// in takes/ with its true length, as a crash leaves it.
+TEST_CASE(quitting_mid_take_keeps_the_take_with_its_length) {
     const synth::RuntimeDataPaths paths = UseScratchRuntimeDataPaths("quit_mid_take");
     const std::filesystem::path takes = paths.dataRoot / "takes";
+    std::uint64_t framesRecorded = 0;
     {
         synth_rig::SynthRig<synth_froggers::FroggersApp> rig(/*patchPumpBudgetBlocks=*/64, paths);
         rig.RunBlocks(4);
@@ -733,18 +737,21 @@ TEST_CASE(quitting_mid_take_leaves_no_take_file) {
         surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kRecord));
         rig.RunBlocks(8);
         REQUIRE_TRUE(rig.Application().RecordArmed());
-        REQUIRE_TRUE(rig.Application().RecordedFrameCount() > 0);
-        // The setup does leave a take behind while it records, so an empty
-        // folder afterwards is the quit's doing.
-        std::size_t filesWhileRecording = 0;
-        for (const auto& entry : std::filesystem::directory_iterator(takes)) {
-            (void)entry;
-            ++filesWhileRecording;
-        }
-        REQUIRE_TRUE(filesWhileRecording == 1);
+        framesRecorded = rig.Application().RecordedFrameCount();
+        REQUIRE_TRUE(framesRecorded > 0);
     }
-    REQUIRE_TRUE(std::filesystem::exists(takes));
-    REQUIRE_TRUE(std::filesystem::directory_iterator(takes) == std::filesystem::directory_iterator());
+    std::vector<std::filesystem::path> left;
+    for (const auto& entry : std::filesystem::directory_iterator(takes)) {
+        left.push_back(entry.path());
+    }
+    REQUIRE_TRUE(left.size() == 1);
+    const std::vector<std::uint8_t> bytes = ReadFile(left.front());
+    const ParsedWav wav = ParseWav(bytes);
+    REQUIRE_TRUE(wav.valid);
+    REQUIRE_TRUE(wav.channels == 2);
+    REQUIRE_TRUE(wav.dataSizeField == framesRecorded * 4);
+    REQUIRE_TRUE(bytes.size() == wav.dataOffset + framesRecorded * 4);
+    std::filesystem::remove_all(paths.dataRoot);
 }
 
 // Pushes frames the way real time lets the writer keep up (see PushPaced) until

@@ -28,7 +28,7 @@ Record stops itself at 30 minutes, so a longer session is lost from that point. 
 - The take file lives in `<dataRoot>/takes/` (the host-injected `RuntimeDataPaths::dataRoot`), so tests use scratch paths. When recording stops the writer patches the header with the true length, RF64 past 4 GB, then hands the host a `synth::FileExport` that names the file instead of carrying bytes.
 - Sheaf's `FileExport` gains a file path. The standalone's save step moves that file to the chosen place, copying across volumes, and deletes it on cancel. The browser keeps exports by bytes.
 - If the ring fills, the take stops with the note "Recording stopped: the disk could not keep up." If a write fails because the disk is full, the note is "Recording stopped: the disk is full." Any other write failure gives "Recording stopped: the take could not be written." In each case the file holds every frame written and opens.
-- Quitting mid-take deletes the take file. A crash leaves it in `takes/`, where the manual says to look; nothing deletes it.
+- Quitting mid-take stops the take and keeps it in `takes/` with its true length, as a crash leaves it, because a recording app does not throw away captured audio on quit. The manual says where to look; nothing deletes it.
 - The browser stores the take in memory as 16-bit stereo, in a buffer laid out as the finished WAV file, and stops it at 60 minutes, or at the whole minutes that fit in 768 MiB above 48 kHz, with a note naming that limit.
 
 ## What changes

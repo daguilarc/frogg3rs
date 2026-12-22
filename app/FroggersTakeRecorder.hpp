@@ -590,7 +590,6 @@ private:
         alignas(64) std::atomic<std::uint64_t> tail{0};
         std::atomic<int> ending{static_cast<int>(Ending::None)};
         std::atomic<bool> stopRequested{false};
-        std::atomic<bool> abort{false};
         std::atomic<bool> done{false};
         std::atomic<std::uint64_t> framesWritten{0};
 
@@ -622,14 +621,18 @@ private:
             ending.compare_exchange_strong(expected, static_cast<int>(reason), std::memory_order_acq_rel);
         }
 
+        // A take destroyed before the host has it (the app quitting mid-take)
+        // is finished like a stop: the writer drains the ring and writes the
+        // true length, and the file stays in takes/ as a crash would leave it.
+        // Only a take that holds no frame is deleted.
         ~Take() {
-            abort.store(true, std::memory_order_release);
+            stopRequested.store(true, std::memory_order_release);
             Wake();
             if (thread.joinable()) {
                 thread.join();
             }
             sink.reset();
-            if (owned && !path.empty()) {
+            if (owned && !path.empty() && framesWritten.load(std::memory_order_acquire) == 0) {
                 std::error_code ignored;
                 std::filesystem::remove(path, ignored);
             }
@@ -682,7 +685,7 @@ private:
         bool headerIsLarge = false;  // the header on disk is the RF64 form
         bool failed = false;
 
-        while (!take.abort.load(std::memory_order_acquire)) {
+        while (true) {
             // Flags first, then the head they were set after.
             const bool stop = take.stopRequested.load(std::memory_order_acquire);
             const bool ringFull = take.ending.load(std::memory_order_acquire) == static_cast<int>(Ending::RingFull);
@@ -735,13 +738,11 @@ private:
             take.wake.wait_for(lock, std::chrono::milliseconds(2));
         }
 
-        if (!take.abort.load(std::memory_order_acquire)) {
-            // The header states exactly the frames the sink took, including
-            // after a failure; a header that cannot be written is one more.
-            const TakeSinkStatus patched = patchHeader();
-            if (patched != TakeSinkStatus::Ok && !failed) {
-                sinkEnded(patched);
-            }
+        // The header states exactly the frames the sink took, including after a
+        // failure; a header that cannot be written is one more.
+        const TakeSinkStatus patched = patchHeader();
+        if (patched != TakeSinkStatus::Ok && !failed) {
+            sinkEnded(patched);
         }
         take.sink->Close();
         take.done.store(true, std::memory_order_release);

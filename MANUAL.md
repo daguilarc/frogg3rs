@@ -151,14 +151,15 @@ pressed or a recording arms.
 On the standalone a recording has no length limit. It is written to disk as it records, into the
 `takes` folder inside the standalone's data folder (macOS: `~/Library/Sheaf/synth/sheaf-patch/takes`;
 Windows: `%APPDATA%\Sheaf\synth\sheaf-patch\takes`), and moved to the place you choose when you save.
-Cancelling the save dialog deletes the take, and so does quitting the app while it is recording. A take
+Cancelling the save dialog deletes the take. Quitting the app while it is recording stops the take and keeps it in the `takes` folder with its full length. A take
 over 4 GB (about six hours) is saved as RF64, the large-file form of WAV, which most audio editors open.
 If the disk fills, or cannot keep up with the sound, recording stops and the file you are offered
 holds everything written up to then, with a note saying why. If the app crashes while recording, the
-take stays in the `takes` folder and nothing deletes it: look there. Its length is refreshed about
+take stays in the `takes` folder too, and nothing deletes it: look there. Its length is refreshed about
 once a second, so a player may end the take up to a second early. Quitting while the save dialog is open
 leaves the take in the `takes` folder the same way, and quitting while the disk is stalled waits for the
-disk to finish its write.
+disk to finish its write. Quitting while a save to another drive is still copying can leave a file ending in
+`.saving` beside the place you chose; the take itself is still in the `takes` folder.
 
 In the browser the recording is held in memory, as the finished WAV file, and stops itself after 60
 minutes (691 MB at 48 kHz). Above 48 kHz the limit is shorter so the take still fits in 768 MiB: 34
