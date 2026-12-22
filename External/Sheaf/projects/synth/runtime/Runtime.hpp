@@ -427,18 +427,26 @@ public:
     // Prepare never runs inside a block, and the first block after it runs at
     // the new rate. Verified against juce_AudioDeviceManager.cpp in the JUCE
     // checkout this tree builds with (addAudioCallback/removeAudioCallback).
-    // With no device open both calls do nothing and the next device start
+    // With no device open nothing is re-prepared and the next device start
     // reads the choice.
     void ApplyEngineRateChoice(bool matchDevice) {
         synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
         if (state.engineRateMatchesDevice == matchDevice) {
             return;
         }
+        const bool wasReduced = synth::ReducesEngineRate(engine_.Config(), state);
         state.engineRateMatchesDevice = matchDevice;
         engine_.SetAudioDeviceFromHost(state);
         SaveRuntimeConfiguration();
-        deviceManager_.removeAudioCallback(this);
-        deviceManager_.addAudioCallback(this);
+        // At 48 kHz and below both choices run the engine at the same rate:
+        // nothing to re-prepare, and the transport keeps running.
+        juce::AudioIODevice* device = deviceManager_.getCurrentAudioDevice();
+        if (device != nullptr &&
+            synth::EngineRateChoiceNeedsReprepare(device->getCurrentSampleRate(), wasReduced,
+                                                  synth::ReducesEngineRate(engine_.Config(), state))) {
+            deviceManager_.removeAudioCallback(this);
+            deviceManager_.addAudioCallback(this);
+        }
         SetAudioStatus(matchDevice ? "Engine rate: Match device" : "Engine rate: Up to 48 kHz");
     }
 

@@ -2442,6 +2442,51 @@ void TestBrowserRuntimeDequeuesQueuedFileExportsInOrder()
 // plays the part of the audio worklet while the page's selector is used on this
 // one: every block it runs must see one whole configuration, and a prepare must
 // never overlap a block.
+// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "At 48 kHz or
+// below the choice re-prepares nothing": both choices run the engine at 48 kHz,
+// so switching records the choice and leaves the engine (and its transport) as it is.
+void TestBrowserEngineRateChoiceAt48kDoesNotReprepare()
+{
+    constexpr std::size_t kHostFrames = 128;
+    synth_browser::Runtime<EngineRateProbeApp> runtime;
+    runtime.Start();
+    runtime.Prepare(48000.0, kHostFrames);
+    EngineRateProbeApp& app = runtime.Engine().Application();
+    app.blocks.reserve(1 << 18);
+    Require(app.prepareCount.load() == 1, "one prepare at the start");
+
+    std::atomic<bool> stop{false};
+    std::thread audio([&] {
+        std::vector<float> output(2 * kHostFrames, 0.0f);
+        synth_browser::BrowserAudioSampleFrameDescriptor outputs[] = {
+            {.numberOfChannels = 2,
+             .samplesPerChannel = static_cast<int>(kHostFrames),
+             .data = output.data()},
+        };
+        std::uint64_t timestamp = 1000;
+        while (!stop.load())
+        {
+            runtime.ProcessAudioWorkletPlanarBlock(0, nullptr, 1, outputs, timestamp);
+            timestamp += 2666;
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+        }
+    });
+
+    for (int toggle = 0; toggle < 10; ++toggle)
+    {
+        const bool match = toggle % 2 == 0;
+        runtime.DispatchAction("runtime.audio.engine_rate.select", match ? "device" : "reduced");
+        Require(runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice == match,
+                "each choice is recorded");
+        std::this_thread::sleep_for(std::chrono::microseconds(300));
+    }
+    stop.store(true);
+    audio.join();
+    runtime.Stop();
+    Require(app.prepareCount.load() == 1, "at 48 kHz switching the choice never prepares the engine again");
+    Require(app.preparedRate.load() == 48000.0, "the engine stays at 48 kHz");
+}
+
 void TestBrowserEngineRateChoiceReprepares()
 {
     constexpr std::size_t kHostFrames = 128;
@@ -2565,6 +2610,7 @@ int main()
     TestBrowserAudioWorkletTreatsNullInputAsSafeSilence();
     TestBrowserAudioWorkletSilencesOutputWhenProcessingFails();
     TestBrowserEngineRateChoiceReprepares();
+    TestBrowserEngineRateChoiceAt48kDoesNotReprepare();
     TestNativeAudioCallbackRemainsTheSoleProcessImplementation();
     TestBrowserRuntimeAdapterRejectsIncompatibleRuntimeConfigVersion();
     TestBrowserPersistenceIdentityDerivesSharedAndIsolatedRoots();

@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Above 48 kHz the engine runs at a reduced rate by default, and the Audio I/O page can match the device instead
-Above 48 kHz the desktop app and the browser SHALL run the engine at the device rate divided by the smallest power of two that brings it to 48 kHz or below (R26). Their Audio I/O page SHALL show, beneath the device rows, a selector captioned "Engine rate" with two options in this order: "Up to 48 kHz", the default, and "Match device", which runs the engine at the device rate (R26, R27, R48). The choice SHALL be saved with the audio device selection and restored at launch. A configuration saved before this setting existed SHALL load as "Up to 48 kHz". A change SHALL take effect without a relaunch or a page reload, by re-preparing the engine the way a device change does, so loops keep their pitch (R22), and the engine SHALL never be prepared inside the audio callback. The plugin SHALL have no such setting and SHALL always reduce (R28). A Sheaf app that does not set `RuntimeConfig::reduceEngineRateAbove48k` SHALL show no such selector and run as before.
+Above 48 kHz the desktop app and the browser SHALL run the engine at the device rate divided by the smallest power of two that brings it to 48 kHz or below (R26). Their Audio I/O page SHALL show, beneath the device rows, a selector captioned "Engine rate" with two options in this order: "Up to 48 kHz", the default, and "Match device", which runs the engine at the device rate (R26, R27, R48). The choice SHALL be saved with the audio device selection and restored at launch. A configuration saved before this setting existed SHALL load as "Up to 48 kHz". A change SHALL take effect without a relaunch or a page reload; a change that leaves the engine at the same rate, as every change does at 48 kHz or below, SHALL NOT re-prepare the engine, so the transport keeps running. Otherwise a change SHALL take effect by re-preparing the engine the way a device change does, so loops keep their pitch (R22), and the engine SHALL never be prepared inside the audio callback. The plugin SHALL have no such setting and SHALL always reduce (R28). A Sheaf app that does not set `RuntimeConfig::reduceEngineRateAbove48k` SHALL show no such selector and run as before.
 
 #### Scenario: The selector and its default
 - **WHEN** the Audio I/O page is built for an app that sets `reduceEngineRateAbove48k`
@@ -20,6 +20,12 @@ Above 48 kHz the desktop app and the browser SHALL run the engine at the device 
 - **THEN** the engine runs at 48 kHz, then 96 kHz, then 48 kHz, each change applied before the next audio block and never from inside it
 - **AND** a loop recorded before the first change plays at the same pitch after each change
 - Check: `External/Sheaf/projects/synth/tests/browser_runtime_contract_tests.cpp`, `TestBrowserEngineRateChoiceReprepares`; `app/FroggersLoopTests.cpp`, `an_engine_rate_change_keeps_the_loops`
+
+#### Scenario: At 48 kHz or below the choice re-prepares nothing
+- **WHEN** the choice is switched both ways at device rates of 44.1, 48, 96 and 192 kHz
+- **THEN** a re-prepare is needed only at 96 and 192 kHz, and only when the choice actually changed
+- **AND** a browser host prepared at 48 kHz with blocks running prepares once in all, however often the choice is switched, while recording each choice
+- Check: `External/Sheaf/projects/synth/tests/engine_tests.cpp`, `TestEngineRateChoiceReprepareOnlyWhenTheRateChanges`; `External/Sheaf/projects/synth/tests/browser_runtime_contract_tests.cpp`, `TestBrowserEngineRateChoiceAt48kDoesNotReprepare`
 
 #### Scenario: The browser page offers it and keeps it across a reload
 - **WHEN** the browser's Audio I/O page is opened, "Match device" is chosen and the page is reloaded

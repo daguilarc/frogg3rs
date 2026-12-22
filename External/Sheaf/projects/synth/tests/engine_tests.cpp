@@ -1,5 +1,6 @@
 #include "synth/AppRegistry.hpp"
 #include "synth/Engine.hpp"
+#include "synth/EngineRateHost.hpp"
 #include "synth/RuntimePagePolicy.hpp"
 
 #ifdef JUCE_MAJOR_VERSION
@@ -786,6 +787,24 @@ TEST_CASE(engine_save_runtime_configuration_snapshots_current_midi_and_audio_sta
 
     std::filesystem::remove_all(dataRoot);
     EngineTestApp::wantEncoderMidiInput = false;
+}
+
+// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "At 48 kHz or
+// below the choice re-prepares nothing".
+TEST_CASE(TestEngineRateChoiceReprepareOnlyWhenTheRateChanges) {
+    for (const double rate : {44100.0, 48000.0}) {
+        for (const bool was : {false, true}) {
+            for (const bool now : {false, true}) {
+                REQUIRE_TRUE(!synth::EngineRateChoiceNeedsReprepare(rate, was, now));
+            }
+        }
+    }
+    for (const double rate : {96000.0, 192000.0}) {
+        REQUIRE_TRUE(synth::EngineRateChoiceNeedsReprepare(rate, true, false));
+        REQUIRE_TRUE(synth::EngineRateChoiceNeedsReprepare(rate, false, true));
+        REQUIRE_TRUE(!synth::EngineRateChoiceNeedsReprepare(rate, true, true));
+        REQUIRE_TRUE(!synth::EngineRateChoiceNeedsReprepare(rate, false, false));
+    }
 }
 
 // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The choice is

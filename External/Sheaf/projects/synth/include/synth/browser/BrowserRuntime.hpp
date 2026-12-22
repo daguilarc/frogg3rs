@@ -913,7 +913,7 @@ private:
             return;
         }
         const bool reduce = synth::ReducesEngineRate(engine_.Config(), engine_.AudioDeviceSnapshot());
-        if (reduce == preparedReduced_) {
+        if (!synth::EngineRateChoiceNeedsReprepare(preparedHostRate_, preparedReduced_, reduce)) {
             return;
         }
         if (!PrepareEngine(preparedHostRate_, preparedHostBlockSize_)) {

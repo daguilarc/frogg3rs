@@ -19,6 +19,16 @@ inline bool ReducesEngineRate(const RuntimeConfig& config, const AudioDeviceStat
     return config.reduceEngineRateAbove48k && !state.engineRateMatchesDevice;
 }
 
+// Whether changing the "Engine rate" choice from `wasReduced` to `reduce` moves
+// the engine to a different rate for a host at `hostRate`. At 48 kHz and below
+// both choices give the same rate, so a host re-prepares nothing (and its
+// transport keeps running).
+inline bool EngineRateChoiceNeedsReprepare(double hostRate, bool wasReduced, bool reduce) {
+    const std::size_t before = wasReduced ? EngineRateDivider(hostRate) : 1;
+    const std::size_t after = reduce ? EngineRateDivider(hostRate) : 1;
+    return before != after;
+}
+
 template <typename EngineT>
 void ProcessAtEngineRate(EngineRateConverter& converter, EngineT& engine, const AudioBlock& host,
                          std::uint64_t timestamp) {
