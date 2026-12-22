@@ -1,5 +1,8 @@
-## ADDED Requirements
+# froggers-swing Specification
 
+## Purpose
+Swing makes every second quarter note late, by 0% to 50% of a quarter note, for the envelope gate and the stepped random sources, set from a slider under the BPM slider.
+## Requirements
 ### Requirement: Swing delays every second beat
 Swing SHALL delay the second quarter note of each pair, counted from the transport's start, by 0% to 50% of a quarter note, for the envelope gate and the stepped random sources. It SHALL NOT change the length of a pair, the smooth random source, loop playback or outgoing MIDI clock. It SHALL work with the app's own tempo, external MIDI clock and the DAW's tempo. A change SHALL take effect at the start of the next pair.
 
@@ -16,7 +19,7 @@ Swing SHALL delay the second quarter note of each pair, counted from the transpo
 #### Scenario: No beat is lost or doubled
 - **WHEN** Swing is moved continuously across its range while the transport runs for 64 quarter notes
 - **THEN** the envelopes trigger exactly 64 times
-- Check: `app/FroggersMarblesClockTests.cpp: moving_swing_while_playing_loses_and_doubles_no_beat` on the position the envelopes read; proved for every position in `openspec/changes/swing-slider/SwingLaw.lean`
+- Check: `app/FroggersMarblesClockTests.cpp: moving_swing_while_playing_loses_and_doubles_no_beat` on the position the envelopes read; proved for every position in `openspec/specs/froggers-swing/SwingLaw.lean`
 
 ### Requirement: A Swing slider sits under the BPM slider
 The surface SHALL show a Swing slider directly under the BPM slider, the same width, from 0% to 50% in steps of 1%, fully left at launch, reading as one text such as `33% SWING`. It SHALL stay editable while the tempo is external. It SHALL be mappable to a controller. It SHALL NOT be stored in patches, randomized or changed by Reset. In the plugin it SHALL be a host parameter with a stable id.
