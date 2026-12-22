@@ -32,7 +32,7 @@ Record stops itself at 30 minutes, so a longer session is lost from that point. 
 
 ## What changes
 
-- On desktop and Android the take is written to a temporary file as it records, with no time limit. The audio thread hands samples to a writer thread and never waits for the disk.
+- On the standalone desktop app the take is written to a file as it records, with no time limit. The Android app runs the browser build, so it keeps the browser's limit. The audio thread hands samples to a writer thread and never waits for the disk.
 - When it stops, the save dialog opens as today and the file is moved to the chosen place. Cancelling deletes it, as cancelling loses the take today.
 - If the disk fills, or the disk falls too far behind, recording stops, keeps what was written and says why.
 - The browser keeps its limit and stores 16-bit samples, so 30 stereo minutes take 346 MB, about what mono takes now.

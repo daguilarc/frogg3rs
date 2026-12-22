@@ -31,10 +31,25 @@ whose bytes begin with the RIFF header and decode to the captured frame count
 - **THEN** the page offers a download whose suggested name is today's date followed by `.wav` and whose body is a WAV file
 - Check: `app/browser/e2e/recording.spec.mjs`, `a stopped recording downloads under today's date`
 
+### Requirement: Stopping a long take never holds a UI tick
+WHEN a take stops, THE app SHALL finish it on a thread other than the UI and message thread, and SHALL offer the file at the first message-thread tick after it is finished: on the standalone the writer thread drains the ring and writes the true length into the header; in the browser the encode thread encodes the take, and the file's bytes SHALL be the bytes the one-pass encode produces.
+
+<!-- RESTATES-EXCEPT
+a 30-minute take stops
+  keeps: 30-minute
+-->
+
+#### Scenario: A 30-minute take
+- **WHEN** a 30-minute browser take stops
+- **THEN** no UI or message-thread call spends more than 33,333,333 ns on it
+- **AND** the file is offered within one tick of the encode finishing
+- **AND** its bytes equal the one-pass encode's
+- Check: `app/FroggersSurfaceTests.cpp: a_stopped_take_is_encoded_off_the_message_thread_to_the_same_bytes` covers the bytes clause; the 33,333,333 ns and one-tick clauses have no check yet
+
 ## ADDED Requirements
 
-### Requirement: A desktop or Android take has no time limit
-WHEN recording on the standalone or Android, THE app SHALL write the take to a file in `<dataRoot>/takes/` while it records, through a ring holding 10 seconds of stereo audio, with memory use that does not grow with its length, and SHALL NOT stop it for its length. The audio thread SHALL NOT wait for the disk. A file under 4 GB SHALL be a plain WAV, and a larger one SHALL be written as RF64 (EBU Tech 3306) stating its true length. WHEN the ring fills, recording SHALL stop with the note "Recording stopped: the disk could not keep up."; WHEN the disk is full, with "Recording stopped: the disk is full."; on any other write failure, with "Recording stopped: the take could not be written."; and in each case the file offered SHALL open and hold every frame written. Saving SHALL move the file to the chosen place, cancelling SHALL delete it, and quitting mid-take SHALL delete it.
+### Requirement: A standalone take has no time limit
+WHEN recording on the standalone, THE app SHALL write the take to a file in `<dataRoot>/takes/` while it records, through a ring holding 10 seconds of stereo audio, with memory use that does not grow with its length, and SHALL NOT stop it for its length. The audio thread SHALL NOT wait for the disk. A file under 4 GB SHALL be a plain WAV, and a larger one SHALL be written as RF64 (EBU Tech 3306) stating its true length. WHEN the ring fills, recording SHALL stop with the note "Recording stopped: the disk could not keep up."; WHEN the disk is full, with "Recording stopped: the disk is full."; on any other write failure, with "Recording stopped: the take could not be written."; and in each case the file offered SHALL open and hold every frame written. Saving SHALL move the file to the chosen place, cancelling SHALL delete it, and quitting mid-take SHALL delete it.
 
 #### Scenario: Past the old limit, in constant memory
 - **WHEN** 31 minutes of frames at 48 kHz are pushed through the capture into a sink that counts what it receives
@@ -68,7 +83,7 @@ WHEN recording on the standalone or Android, THE app SHALL write the take to a f
 - Check: `External/Sheaf/projects/synth/tests/runtime_file_service_tests.cpp`, `TestFileExportNamingAFileMovesOnSaveAndDeletesOnCancel`; `app/FroggersRecordToDiskTests.cpp`, `quitting_mid_take_leaves_no_take_file`
 
 ### Requirement: The browser keeps its 30-minute limit and stores 16-bit stereo
-THE browser build SHALL capture both output channels as 16-bit samples in memory, SHALL stop a take at 30 minutes with the note it gives today, and SHALL offer it as a stereo WAV download.
+THE browser build, which the Android app also runs, SHALL capture both output channels as 16-bit samples in memory, SHALL stop a take at 30 minutes with the note it gives today, and SHALL offer it as a stereo WAV download.
 
 #### Scenario: The browser capture
 - **WHEN** the capture runs in its in-memory mode for 30 minutes and 1 second of frames
