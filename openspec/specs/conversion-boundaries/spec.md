@@ -1,5 +1,8 @@
-## ADDED Requirements
+# conversion-boundaries Specification
 
+## Purpose
+TBD - created by archiving change conversion-alias-rejection. Update Purpose after archive.
+## Requirements
 ### Requirement: Fixed six-section converter at both rate boundaries
 The Sheaf bridge SHALL filter every modulation source at engine rate before
 matrix-rate evaluation, and SHALL filter every interpolated root before DSP
@@ -79,3 +82,4 @@ tests above are the guard for executed behavior.
 - **WHEN** a commit changes any file under `External/Sheaf/`
 - **THEN** CI builds and runs the native parameter and DSP tests and runs `make formal-test`
 - Check: none — enforced by the CI workflow .github/workflows/parameter-model.yml, not by a test case
+

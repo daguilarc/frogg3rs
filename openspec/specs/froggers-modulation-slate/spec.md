@@ -200,7 +200,7 @@ The framework's own randomization entry point SHALL remain the sole mutator of r
 - **THEN** the app's role is limited to selecting which targets and how much reach are passed into that call, never writing a randomized value itself
 
 ### Requirement: Two randomize affordances
-The app SHALL provide exactly two randomize affordances: **Randomize All** (global) and **Randomize Page** (per-page). Randomize All, pressed while a parameter page is active, SHALL randomize every page parameter value in every bank plus all first-level modulation depths, SHALL randomize the local Crispy control of at most two banks — chosen as distinct banks, with a count that is zero on about half of presses — SHALL leave the global Crunchy control untouched, and SHALL NOT descend to the second level. Randomize All, pressed while a first-level modulation detail grid is active, SHALL randomize that parameter's depths and SHALL also materialize and randomize their second-level depths. Randomize All pressed at the second level SHALL behave identically to Randomize Page. Randomize Page SHALL always randomize exactly what is displayed: on a parameter page, that bank's values including that bank's own Crispy, with no depths; on a modulation detail grid, that grid's depths only. Randomize All pressed while a parameter page or the LooP page is active SHALL also randomize the volume, Speed, Crispy and Pull of every loop, recorded or empty, and the first-level modulation depths of Speed, Crispy and Pull, the way it does any page parameter; the limit of two on local Crispy controls counts the six page banks only. Randomize Page on the LooP page SHALL randomize volume, Speed, Crispy and Pull. No randomize affordance SHALL start or stop a take, or alter loop audio.
+The app SHALL provide exactly two randomize affordances: **Randomize All** (global) and **Randomize Page** (per-page). Randomize All, pressed while a parameter page is active, SHALL randomize every page parameter value in every bank, SHALL randomize the local Crispy control of at most two banks — chosen as distinct banks, with a count that is zero on about half of presses — SHALL leave the global Crunchy control untouched, SHALL select first-level modulation depths over its coverage population (see "Parameter coverage and source counts are separate draws"), and SHALL NOT descend to the second level. Randomize All, pressed in a modulation view at any drill level, SHALL randomize the selected parameter's depths and, below the existing maximum drill level, SHALL also randomize the next-level depths of those of its depths that actually modulate, without changing the current view or its level; the one rule applies at every drilled level, so Randomize All is never identical to Randomize Page there. Randomize All SHALL draw one density quartile per press, which governs only how many targets receive routes (see that requirement); Randomize Page SHALL NOT select or consume a density quartile. Randomize Page SHALL always randomize exactly what is displayed: on a parameter page, that bank's values including that bank's own Crispy, with no depths; on a modulation detail grid, that grid's depths only, its source count keeping the zero-floor geometric law. Randomize All pressed while a parameter page or the LooP page is active SHALL also randomize the volume, Speed, Crispy and Pull of every loop, recorded or empty, and the first-level modulation depths of Speed, Crispy and Pull, the way it does any page parameter; the limit of two on local Crispy controls counts the six page banks only. Randomize Page on the LooP page SHALL randomize volume, Speed, Crispy and Pull. No randomize affordance SHALL start or stop a take, or alter loop audio.
 
 #### Scenario: The global press moves at most two banks' Crispy
 - **WHEN** Randomize All is pressed while a parameter page is active
@@ -231,49 +231,94 @@ The app SHALL provide exactly two randomize affordances: **Randomize All** (glob
 - **THEN** every recorded sample is unchanged and every loop is still empty, recording or playing as it was
 - Check: not yet delivered
 
-### Requirement: Randomized source count is biased toward few, and depth storage is allocated once
-The randomizer SHALL draw its source count geometrically, each count half as likely as the one below it, from a floor that depends on WHICH GESTURE was pressed and where: Randomize All at a drilled-in modulation level draws from a floor of one, so every such press draws at least one source and one source is the most likely outcome; every other randomize draw — Randomize All on a parameter page, and Randomize Page at any level — draws from a floor of zero, so about half of those calls draw no sources at all. Depth storage for a given source SHALL be allocated once, on first use, rather than reallocated on each press; and storage for a source the current roll did not pick SHALL be released as part of the press, so that repeated randomization presses do not accumulate depth parameters no current source assignment accounts for.
+#### Scenario: One quartile follows the drilled-in press
+- **WHEN** Randomize All is pressed at any supported modulation-view level
+- **THEN** the press draws one quartile, the selected parameter keeps its own source-count law, and the quartile chooses coverage among the actually modulating next-level depths
+- **THEN** descent stops at the existing drill cap, and neither the selected view nor its level changes
+- Check: `app/FroggersModulationTests.cpp`, `randomize_all_coverage_respects_every_drill_level_and_cap`
+
+#### Scenario: Randomize Page retains its own scope
+- **WHEN** Randomize Page is pressed on a parameter page, then in a modulation view
+- **THEN** on the page only that bank's values change, with no depths; in the view only the selected parameter's depths change, with its source count drawn geometrically from zero and no quartile drawn
+- Check: `app/FroggersModulationTests.cpp`, `randomize_page_on_parameter_page_changes_no_depths`; `app/FroggersModulationTests.cpp`, `randomize_page_retains_geometric_counts_without_a_quartile_draw`
+
+### Requirement: Parameter coverage and source counts are separate draws
+Randomize All SHALL select one independent fair quartile q in 0..3 per press. On a parameter page, its coverage population SHALL be the 84 ordinary parameters across all six banks together with the Speed, Crispy and Pull of each of the four loops, 96 targets in all, excluding the six banks' Crispy and Crunchy controls (each loop's own Crispy is a target). For T targets it SHALL select floor((q*(T+1)+r)/4) distinct targets, where r is independently uniform in 0..T. It SHALL clear previous depths for every target in scope, including unselected ones. Quartiles SHALL NOT determine source count per selected target.
+
+Conditional on target selection and N>0 connected sources, source count c in 1..N SHALL have weight 2^(-abs(c-min(2,N))), normalized over that finite range. The mode SHALL therefore be two whenever N>=2. Counts at successive steps away from the mode SHALL halve in weight. N=0 SHALL create no routes. Selected sources SHALL be distinct and connected. Source count SHALL be independent per target, of coverage quartile and of independent depth magnitude/sign draws.
+
+In a modulation view, the selected parameter SHALL receive the same source-count law, with a one-source minimum when connected sources exist, so a drilled-in Randomize All press is never a no-op on it. Below the drill cap, the quartile SHALL choose coverage among its actually modulating depth parameters; unselected descendants SHALL be cleared. The view and cap SHALL be preserved. Randomize Page SHALL retain its existing sparse zero-floor count/value laws.
+
+#### Scenario: Dense coverage does not make dense source counts common
+- **WHEN** the same independently scripted two-source draw is used in each quartile
+- **THEN** the number of modulated parameters varies with coverage and every selected parameter still receives two sources
+- Check: `app/FroggersModulationTests.cpp`, `quartile_controls_target_coverage_not_sources_per_target`
+
+#### Scenario: Every target count is equally likely across the four quartiles
+- **WHEN** every quartile and every within-quartile draw is enumerated for any population of 0 to 84 targets
+- **THEN** each selected-target count from zero to the population occurs equally often, so integer boundary counts may fall in adjacent quartiles without reselecting the quartile
+- Check: `app/FroggersModulationTests.cpp`, `coverage_quartiles_have_uniform_marginals_for_every_target_population`
+
+#### Scenario: Source counts retain their two-sided geometric law
+- **WHEN** every sampler entropy ticket is enumerated for each connected-source count from one through fifteen
+- **THEN** two has maximum multiplicity when available and weights halve at each step away from it
+- Check: `app/FroggersModulationTests.cpp`, `modal_source_count_has_exact_geometric_ticket_weights`
+
+#### Scenario: Drilled coverage remains within the current view
+- **WHEN** Randomize All is pressed at any supported drill level
+- **THEN** source counts retain their independent law, deeper target coverage follows the quartile, and no further level is reached beyond the cap
+- Check: `app/FroggersModulationTests.cpp`, `randomize_all_coverage_respects_every_drill_level_and_cap`
+
+#### Scenario: Repeated presses preserve working audio
+- **WHEN** 200 Randomize All draws each process one second of actual app audio
+- **THEN** output remains finite, within full scale and audibly nonzero on both channels
+- Check: `app/FroggersAudioRoutingTests.cpp`, `randomize_all_storm_test_never_blows_out_or_permanently_silences`
+
+### Requirement: Randomized depths are geometric, and depth storage is allocated once
+For every route a Randomize All press selects and each scene pole, the requested nominal base modulation depth, after its depth curve and before further modulation, SHALL be D=S*2^(-G) for bipolar targets, where G is an independent geometric random variable on nonnegative integers with P(G=k)=2^(-(k+1)) and S is an independent fair sign in {-1,+1}. For one-way targets, including drilled Crispy/Crunchy depths and their descendants, D SHALL instead equal positive 2^(-G), without a sign draw. These draws SHALL be independent of the coverage quartile, the source count and other route/scene draws, and SHALL describe the effective depth after the existing depth curve, not the raw knob coordinate. The app SHALL convert into the framework coordinate and use its absolute edit API for unheld nominal commands, retaining the existing randomize mutator while a gesture is selected, without changing the DSP depth curve. Existing held-gesture semantics SHALL take precedence over immediate scene-center assignment, so a selected route is not a guarantee of a non-neutral depth, badge or audible change. Randomize Page, top-level value randomization and Crispy's separate behavior SHALL retain their current laws.
+
+Each press SHALL clear depths within its existing scope before selecting the new set, keeping the same selected source membership in both scene poles and drawing independent depth values per pole through the framework mutator. Depth storage for a source SHALL be allocated once, on first use, rather than reallocated on each press; storage for a source the current roll did not pick SHALL be released as part of the press, so that repeated randomization presses do not accumulate depth parameters no current source assignment accounts for, while storage still used by a route, value or gesture SHALL remain protected. A press SHALL preserve detectable partial-allocation reporting and SHALL NOT deliberately truncate a selected count to make a denser draw fit.
 
 The app SHALL set the group's depth-storage low watermark to the same constant that sizes its launch batch, the most depths one press can create (every parameter carrying a depth for every source), so that the framework's own low-water request, made at every allocation on the audio thread and provisioned at the next message tick, keeps available storage above one press before the next tick's presses; and a patch SHALL get its own storage before it applies, at startup and running (the framework's requirement). Under that, a press SHALL NOT draw fewer routes than it drew, and a patch SHALL NOT open with a depth missing, through any path a player reaches: a page press after a drill session that has grown live depths past the launch storage, a relaunch or session restore that opens a patch saved from such a session, a Load of it while running, or a press in the same tick as a patch that fits.
 
-A parameter the zero-floor draw leaves at no sources SHALL carry no modulation
-depth and SHALL therefore show no modulation badge, so that a randomized bank
-reads as a set of deliberate choices rather than as everything touched at once.
-
-A drilled-in Randomize All press SHALL NOT be a no-op: the floor of one applies
-both to the selected parameter's own depths and to the one-level descent that
-materializes the level below it.
-
-Randomize Page SHALL keep the zero floor at every level, because its contract is
-to randomize exactly what is displayed and a floor is not part of that.
+A parameter the coverage draw leaves unselected SHALL carry no modulation depth and SHALL therefore show no modulation badge, so that a randomized bank reads as a set of deliberate choices rather than as everything touched at once. Randomize Page SHALL keep the zero floor at every level, because its contract is to randomize exactly what is displayed and a floor is not part of that.
 
 #### Scenario: Some parameters come out of a page randomize untouched
 - **WHEN** Randomize All is pressed while a parameter page is active
-- **THEN** about half the parameters carry no modulation depth
-- **AND** those parameters show no modulation badge
-- **AND** the remaining parameters carry at least one non-neutral depth
+- **THEN** every target the coverage draw left unselected carries no modulation depth, and every selected target carries two sources when the scripted source-count draw is two
+- Check: `app/FroggersModulationTests.cpp`, `quartile_controls_target_coverage_not_sources_per_target`
 
 #### Scenario: A drilled-in Randomize All always moves something
-- **WHEN** Randomize All is pressed while a modulation detail grid is active
-- **THEN** the selected parameter carries at least one non-neutral depth, on every press
-- **AND** one source is the most common outcome, two about half as often, three about half as often again
-- **AND** each depth the press materializes is itself randomized under the same floor
+- **WHEN** Randomize All is pressed while a modulation detail grid is active and a source is connected
+- **THEN** the selected parameter carries at least one source, on every press
+- Check: `app/FroggersModulationTests.cpp`, `randomize_all_coverage_respects_every_drill_level_and_cap`
 
 #### Scenario: A drilled-in Randomize Page keeps the zero floor
 - **WHEN** Randomize Page is pressed while a modulation detail grid is active
-- **THEN** the draw is unchanged from a page-level draw: no sources on about half of presses
+- **THEN** the draw is geometric from zero: every source count from zero to fifteen is reachable, with no sources on about half of presses
+- Check: `app/FroggersModulationTests.cpp`, `randomize_page_retains_geometric_counts_without_a_quartile_draw`
 
-#### Scenario: Wide draws stay rare
-- **WHEN** modulation depths are randomized repeatedly on a parameter page
-- **THEN** four or more sources are affected on about one call in sixteen
+#### Scenario: Selected All depths follow the geometric magnitude law
+- **WHEN** Randomize All selects a route for ordinary unheld scene writes
+- **THEN** each scene pole independently requests magnitude 1, 1/2, 1/4, ... of full effective depth with probabilities 1/2, 1/4, 1/8, ... and a fair independent sign for bipolar targets
+- **AND** changing the coverage quartile does not change that depth law, and conversion through the existing framework curve preserves those effective magnitudes rather than applying the curve twice
+- Check: `app/FroggersModulationTests.cpp`, `geometric_depth_prefix_probabilities_signs_and_threshold_are_exact`; `app/FroggersModulationTests.cpp`, `geometric_all_writes_independent_route_scene_and_kind_coordinates`
+
+#### Scenario: One-way descendants take positive amounts only
+- **WHEN** Randomize All reaches drilled one-way depths and their descendants
+- **THEN** their requested magnitudes follow the same geometric law with positive sign only
+- Check: `app/FroggersModulationTests.cpp`, `geometric_all_drilled_one_way_descendants_inherit_positive_only_depth_law`
+
+#### Scenario: A held gesture keeps precedence over scene centers
+- **WHEN** Randomize All selects routes while a gesture is held
+- **THEN** the held gesture is armed instead of the scene centers being assigned
+- Check: `app/FroggersModulationTests.cpp`, `randomize_all_does_not_override_a_held_gestures_scene_centers`
 
 #### Scenario: Fifty re-rolls hold the working set a single re-roll needs
-- **WHEN** the app is driven at its registered defaults and Randomize All is pressed fifty times at a cadence of four blocks per press
-- **THEN** the PEAK live local depth-parameter count observed across those presses is at most 250, rather than the 1072 that fifty presses accumulate today
-- **AND** the assertion is on that peak rather than on the count after the last press, because the release runs in the same frame as the randomize, so the count read after a press is a post-release trough that reads the same whether the release fires every press or every twenty-fifth
-- **AND** that peak is at least 120, so a release that took depths the current roll still uses could not make this pass with a dead instrument
-- **AND** both bounds are counts rather than timings, because the count is deterministic while per-block cost on this hardware varies by more than 2x with machine load
-- Check: `app/FroggersAudioRoutingTests.cpp`'s `randomize_storm_holds_its_depth_working_set`, which asserts the PEAK live depth count across the storm rather than the value after the last press -- that value is a post-release trough and reads 140 whether the release fires every press or every twenty-fifth. Delivered and passing at a peak of 214 against a ceiling of 250; red at 1072 with the release removed and at 284 with it firing every second press. Both of those controls were run. Results in the change's archived results record (2026-09-15-frogg3rs-randomize-depth-reclaim, kept locally).
+- **WHEN** the app is driven at its registered defaults and Randomize All is pressed fifty times at four blocks per press, pressing the densest coverage face on every third press and the sparsest on the rest
+- **THEN** after every press the live local depth count equals the union of the routes assigned by this press and by the previous one, never an accumulation of unused draws
+- **AND** every selected target carries a route from every connected source, so a dead draw cannot satisfy the bound, and a release that is skipped or delayed fails on the second sparse press
+- Check: `app/FroggersAudioRoutingTests.cpp`, `randomize_storm_holds_its_depth_working_set`
 
 #### Scenario: The release keeps what the roll is using and takes what it is not
 - **WHEN** one modulation depth on a parameter carries a non-neutral value and another on the same parameter is left at its neutral default, and a randomize is pressed twenty-five times on a different bank
