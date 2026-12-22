@@ -268,7 +268,11 @@ public:
           randomShLaneVisualizer2_(randomShLaneUiStates_[1], LaneColor(1)),
           randomShLaneVisualizer3_(randomShLaneUiStates_[2], LaneColor(2)),
           randomShLaneVisualizer4_(randomShLaneUiStates_[3], LaneColor(3)),
-          randomShLaneVisualizer5_(randomShLaneUiStates_[4], LaneColor(4)) {}
+          randomShLaneVisualizer5_(randomShLaneUiStates_[4], LaneColor(4)) {
+        // Source 6's first round waits at and glides from a value drawn
+        // from its own seeded stream, not from the bottom of its range.
+        gangedRandomLfo6_.DrawRestingValues();
+    }
 
     FroggersModulationSlate(const FroggersModulationSlate&) = delete;
     FroggersModulationSlate& operator=(const FroggersModulationSlate&) = delete;
@@ -1608,6 +1612,21 @@ inline void ResetGlobalCrunchyToDefaultPatch(FroggersParameterModel& model) {
     ApplyCrunchyDefaultPatch(model);
 }
 
+// The LooP page's 16 knobs to their row defaults. Loop audio is not part of
+// a patch, so nothing here touches a recording.
+inline void ApplyLoopDefaultPatch(FroggersParameterModel& model) {
+    for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) {
+        for (const synth::SceneState& pole : kScenePoles) {
+            model.LoopParameterAtSlot(slot).HandleSetAbsolute(pole, dsp::kLoopRowDefaults[slot / dsp::kLoopColumns]);
+        }
+    }
+}
+
+inline void ResetLoopToDefaultPatch(FroggersParameterModel& model) {
+    for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) model.LoopParameterAtSlot(slot).RevertAllToDefault();
+    ApplyLoopDefaultPatch(model);
+}
+
 // ResetPage/ResetAll below both write the default patch (through
 // `HandleSetAbsolute`, which adds each knob it touches to any selected
 // gesture) and, on the Audio bank, cross-VCO pitch detents (through
@@ -1643,8 +1662,15 @@ inline void ReselectGesturesInMask(synth::ParameterManager& manager, synth::Gest
 //     on the selected parameter (the L1 parameter's own 15 depths).
 //   - level-2 grid (Level()==2): one RandomizeParameterModulationDepths call
 //     on the selected (depth) parameter's own 15 depths.
-inline FroggersRandomizeResult RandomizePage(synth::ParameterManager& manager, FroggersModulationDrillIn& drillIn) {
+inline FroggersRandomizeResult RandomizePage(synth::ParameterManager& manager, FroggersModulationDrillIn& drillIn,
+                                             const synth::Bank* loopBank = nullptr) {
     if (drillIn.Level() == 0) {
+        if (&drillIn.BankRef() == loopBank) {
+            // The LooP page: all 16 knobs, with no depths.
+            for (synth::PhysicalEncoderId e = 0; e < kFroggersSlotsPerBank; ++e)
+                detail::PressBankWithRandomValue(manager, drillIn.BankRef(), e);
+            return {};
+        }
         // Randomize Page: this page's own Crispy IS included -- see the flag's
         // comment on RandomizeBankValues for why the two callers differ.
         detail::RandomizeBankValues(manager, drillIn.BankRef(), /*includeCrispy=*/true);
@@ -1727,6 +1753,14 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
             detail::RandomizeBankValues(manager, bank, /*includeCrispy=*/crispyDrawn[bankIx]);
             for (std::size_t slot = 0; slot < kFroggersParamsPerBank; ++slot)
                 targets.push_back(&model.PageParameter(bankId, slot));
+        }
+        // LooP's four knobs on every loop, recorded or empty (R17, R18), and
+        // the first level of modulation on Speed, Crispy and Pull; the Loop
+        // row takes none. The two-Crispy limit above counts the six page
+        // banks only.
+        for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) {
+            detail::PressBankWithRandomValue(manager, model.LoopBank(), static_cast<synth::PhysicalEncoderId>(slot));
+            if (slot >= dsp::kLoopColumns) targets.push_back(&model.LoopParameterAtSlot(slot));
         }
         partial = detail::RandomizeDepthTargets(manager, std::move(targets), densityQuartile);
         // The gesture that re-rolls the whole patch also re-rolls the five
@@ -1826,6 +1860,7 @@ inline void ResetPage(synth::ParameterManager& manager, FroggersModulationDrillI
     const synth::GestureMask selectedGestures = manager.SelectedGestureMask();
     detail::DeselectGesturesInMask(manager, selectedGestures);
     if (drillIn.Level() == 0) {
+        if (&model.LoopBank() == &drillIn.BankRef()) detail::ResetLoopToDefaultPatch(model);
         for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
             if (&model.BankAt(bankIx) == &drillIn.BankRef()) {
                 detail::ResetBankToDefaultPatch(model, static_cast<FroggersBankId>(bankIx));
@@ -1882,6 +1917,7 @@ inline void ResetAll(synth::ParameterManager& manager, FroggersModulationDrillIn
             detail::ResetBankToDefaultPatch(model, static_cast<FroggersBankId>(bankIx));
         }
         detail::ResetGlobalCrunchyToDefaultPatch(model);
+        detail::ResetLoopToDefaultPatch(model);
         detail::ReselectGesturesInMask(manager, selectedGestures);
         return;
     }
@@ -1914,6 +1950,7 @@ inline void ApplyFroggersDefaultPatch(FroggersParameterModel& model) {
         detail::ApplyBankDefaultPatch(model, static_cast<FroggersBankId>(bankIx));
     }
     detail::ApplyCrunchyDefaultPatch(model);
+    detail::ApplyLoopDefaultPatch(model);
 }
 
 }  // namespace synth_froggers

@@ -11,6 +11,7 @@ Six pages — Audio, Envelope, Drive, Filter, Delay, Reverb — 16 slots each: 1
 - **Crispy** (slot 14, per page) — Fuego (bit-scramble) applied to that page's own 14 parameters only; no-op at 0.
 - **Crunchy** (slot 15, shared across all six pages) — Same fuego scramble applied to every parameter in every page, and to every page's own Crispy; no-op at 0.
 - **Page select** — Six buttons (Audio/Envelope/Drive/Filter/Delay/Reverb) choose which page's slots are on screen; all six keep processing regardless.
+- **L∞P** — Button beside Record (beside Freeze in the plugin); opens the LooP page of four loops, and pressed again returns to the page before it. The page arrows skip it. On a MIDI Fighter Twister: hold Shift and push Crunchy's knob. See LooP below.
 - **Play / Stop** — Transport. No manual note-on: while running, the shared envelope gate auto-pulses open for the first half of every quarter note (at the BPM control's tempo) and closed for the second half. Stop forces a fast ~50 ms fade on all three voices and clears Delay/Reverb tails. Play's plate shows held colours while the transport runs.
 - **Swing** — Slider under BPM, 0 to 50. How late every second beat sounds, as a percentage of one beat: 0 even, about 33 a triplet shuffle, 50 the hardest. The tempo does not change.
 - **Freeze / Record** — Freeze is a latch: engaging it stops the transport but holds the envelope gate open and keeps the delay recirculating, so the instrument drones while frozen. Releasing Freeze resumes the transport if it was running when Freeze engaged, the same as pressing Play; if the transport was already stopped, releasing just silences the drone. Record arms on one press and stops on the next (refusing to arm while the transport is stopped), offering the capture as `YYYY-MM-DD.wav`, up to 30 minutes.
@@ -104,3 +105,13 @@ mean of the three VCO pitch controls in semitones, relative to middle C (261.6 H
 - **Grit** (slot 11) — Digital reorganizer (bit-scramble) on the tank's feedback taps; bypass at 0.
 - **Tilt** (slot 12) — Bipolar tone shave on the final output around ~1 kHz; center = no change.
 - **Tuned** (slot 13) — Static offset on the tank's delay lengths, ±300 samples; center = zero offset.
+
+## LooP
+
+Four columns, one per loop, all yellow: Loop, Speed, Crispy and Pull, top to bottom. Loops keep running whichever page is shown; loop audio is not saved in patches.
+
+- **LOOP 1–4** (top row) — Press: start a take (transport running or Freeze on; a take carries on through Freeze), press again to close it on the nearest whole beat of the tempo you hear (at least one; closes itself at 15 s; Stop keeps the whole beats, discarding a take under one beat). Pressing a recorded loop replaces it. Two presses within 0.3 s clear the loop. Turn: volume, silent to the recorded level (default full); no modulation.
+- **V / +** (where the page arrows are) — What a new take holds: V the instrument alone (default), + the instrument and the other loops as heard. A controller's Page Previous/Next press V/+ here.
+- **SPEED1–4** (second row) — ×1 at centre (default), ×4 fully right; slows to a stop in a band around a quarter of the travel (red bars on the knob; red light on a Twister), then reverse to ×4 fully left. Modulation skips the band; a knob parked in it stays stopped.
+- **CRISPY1–4** (third row) — Grains: 0 plays the loop whole; each step halves grain length from half the loop to a 128th; start points and loudness scrambled, more as it rises. Grains turn at the end of the recording.
+- **PULL1–4** (bottom row) — Centre (default) independent. Right: the loop follows the tempo (halving its rate as often as needed past ×4). Left: the loop leads the tempo, shown as "120 BPM, loops 150"; several leaders share it by how far each is turned, within 30–300 BPM. No leading under an outside tempo.

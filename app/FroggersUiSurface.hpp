@@ -153,6 +153,9 @@ inline constexpr const char* kFreezeLabel = "froggers.transport.freeze.label";
 // file does not render (see this file's header comment, "Where it lives is
 // the only real difference from the standalone").
 inline constexpr const char* kInputSelect = "froggers.transport.input";
+// The LooP button beside Record, or beside Freeze where Record is absent
+// (openspec/specs/froggers-loop-page).
+inline constexpr const char* kLoopButton = "froggers.transport.loop";
 // Row 3 of the left block (FroggersCellMap): Play | Stop | Freeze | Record.
 inline constexpr const char* kTransportRow = "froggers.layout.left.transport";
 // The transport cell, the plates row over the notice line.
@@ -207,6 +210,9 @@ inline std::string PageButton(std::size_t bankIx) {
     return "froggers.bank." + std::to_string(bankIx);
 }
 
+// V and +, where the page arrows are on the other pages (R39).
+inline constexpr const char* kLoopTakesV = "froggers.loop.takes.v";
+inline constexpr const char* kLoopTakesPlus = "froggers.loop.takes.plus";
 inline std::string SceneButton(std::size_t sceneIx) {
     return "froggers.scene." + std::to_string(sceneIx);
 }
@@ -243,6 +249,9 @@ inline constexpr const char* kPageSelect = "froggers.bank.select";
 // identifiers and do not follow the symbols' "Page" name.
 inline constexpr const char* kPagePrevious = "froggers.bank.previous";
 inline constexpr const char* kPageNext = "froggers.bank.next";
+// Selects the LooP page; it is not one of the six and the arrows do not
+// visit it.
+inline constexpr const char* kLoopPage = "froggers.loop.page";
 inline constexpr const char* kSceneSelect = "froggers.scene.select";
 inline constexpr const char* kSceneBlend = "froggers.scene.blend";
 inline constexpr const char* kBpm = "froggers.bpm";
@@ -406,7 +415,7 @@ struct FroggersPageLayout {
         node.kind = kind;
         return synth::ui::metrics::IntrinsicFor(node).height;
     }
-    static NarrowBlockHeights ComputeNarrowBlockHeights(float rootWidth, bool mobileWeb = false);
+    static NarrowBlockHeights ComputeNarrowBlockHeights(float rootWidth);
 
     // The one definition of the surface's root. `reportedWidth` is what a
     // browser shell reports through FroggersActions::kViewportWidth (0,
@@ -415,7 +424,7 @@ struct FroggersPageLayout {
     // FroggersUiSurface::BuildTree() call this, so the bounds the runtime
     // validates the built tree against and the bounds BuildTree() actually
     // resolves against can never independently disagree.
-    static synth::ui::Bounds RootBounds(const synth::AppContext* context, float reportedWidth = 0.0f, bool mobileWeb = false) {
+    static synth::ui::Bounds RootBounds(const synth::AppContext* context, float reportedWidth = 0.0f) {
         if (!(reportedWidth > 0.0f) || reportedWidth > kNarrowMaxWidth) {
             const float width = context != nullptr && context->config != nullptr
                                      ? static_cast<float>(context->config->uiWidth)
@@ -426,7 +435,7 @@ struct FroggersPageLayout {
             return {0.0f, 0.0f, width, height};
         }
         const float rootWidth = std::max(reportedWidth, kNarrowMinWidth);
-        const NarrowBlockHeights heights = ComputeNarrowBlockHeights(rootWidth, mobileWeb);
+        const NarrowBlockHeights heights = ComputeNarrowBlockHeights(rootWidth);
         const float rootHeight = 2.0f * kMargin + heights.chrome + kNarrowRowGap + heights.grid;
         return {0.0f, 0.0f, rootWidth, rootHeight};
     }
@@ -484,18 +493,15 @@ struct FroggersEncoderGridLayout {
 
 // Compact only the unused tab-row slack; leave chrome and encoder heights
 // at their original narrow-layout sizes. Root and tree share this result.
-inline FroggersPageLayout::NarrowBlockHeights FroggersPageLayout::ComputeNarrowBlockHeights(
-    float rootWidth, bool mobileWeb) {
+inline FroggersPageLayout::NarrowBlockHeights FroggersPageLayout::ComputeNarrowBlockHeights(float rootWidth) {
+    // The page-tabs row takes its compact height (R42), so the grid block
+    // gives up the rest of the weighted row it used to have.
     const float originalGrid = (rootWidth - 2.0f * kMargin) / kNarrowGridAspectRatio;
-    float grid = originalGrid;
-    if (mobileWeb) {
-        const float available = originalGrid - 5.0f * kGap - kModulationHeaderRowHeight;
-        const float tabs = available * FroggersEncoderGridLayout::kUnchangedRowHeight /
-            (FroggersEncoderGridLayout::kUnchangedRowHeight +
-             FroggersEncoderGridLayout::kRows * FroggersEncoderGridLayout::kGrownRowHeight);
-        grid -= tabs - IntrinsicHeight(synth::ui::NodeKind::Button);
-    }
-    return {kNarrowChromeHeight, grid};
+    const float available = originalGrid - 5.0f * kGap - kModulationHeaderRowHeight;
+    const float tabs = available * FroggersEncoderGridLayout::kUnchangedRowHeight /
+        (FroggersEncoderGridLayout::kUnchangedRowHeight +
+         FroggersEncoderGridLayout::kRows * FroggersEncoderGridLayout::kGrownRowHeight);
+    return {kNarrowChromeHeight, originalGrid - (tabs - IntrinsicHeight(synth::ui::NodeKind::Button))};
 }
 
 static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
@@ -771,6 +777,37 @@ inline std::vector<synth::ui::DrawCommand> BuildFreezeDrawCommands(synth::ui::Bo
 // square), visually distinct from Play's triangle, Stop's square, and
 // Freeze's diamond. Dark red normally; armed swaps plate and glyph outright,
 // same as Freeze's own cyan/plate-colour exchange.
+// The LooP button: Crunchy's yellow, with the two o's replaced by the typed
+// character ∞ (R1, R21). Filled while the LooP page is shown.
+inline std::vector<synth::ui::DrawCommand> BuildLoopButtonDrawCommands(synth::ui::Bounds bounds, bool shown) {
+    const synth::Color yellow = synth::Color::Yellow;
+    std::vector<synth::ui::DrawCommand> commands;
+    const synth::ui::Bounds plate{0.0f, 0.0f, bounds.width, bounds.height};
+    commands.push_back(synth::ui::DrawCommand::FillRoundedRect(
+        plate, bounds.height * 0.15f, shown ? synth::ScaleAlpha(yellow, 0.55f) : synth::ScaleAlpha(yellow, 0.22f)));
+    commands.push_back(synth::ui::DrawCommand::StrokeRoundedRect(plate, bounds.height * 0.15f, yellow, 1.5f));
+    commands.push_back(synth::ui::DrawCommand::Text(
+        plate, "L\u221EP", synth::ui::TextStyle{bounds.height * 0.6f, shown ? synth::Color::White : yellow,
+                                             synth::ui::TextAlign::Center}));
+    return commands;
+}
+
+// V and + on the LooP page (R39): solid yellow when chosen, outlined when
+// not, so the choice reads on every host.
+inline std::vector<synth::ui::DrawCommand> BuildLoopTakesDrawCommands(synth::ui::Bounds bounds, const char* text,
+                                                                      bool chosen) {
+    const synth::Color yellow = synth::Color::Yellow;
+    std::vector<synth::ui::DrawCommand> commands;
+    const synth::ui::Bounds plate{0.0f, 0.0f, bounds.width, bounds.height};
+    commands.push_back(synth::ui::DrawCommand::FillRoundedRect(
+        plate, bounds.height * 0.2f, chosen ? yellow : synth::ScaleAlpha(yellow, 0.12f)));
+    commands.push_back(synth::ui::DrawCommand::StrokeRoundedRect(plate, bounds.height * 0.2f, yellow, 1.5f));
+    commands.push_back(synth::ui::DrawCommand::Text(
+        plate, text, synth::ui::TextStyle{bounds.height * 0.7f, chosen ? synth::kSurfaceBackground : yellow,
+                                          synth::ui::TextAlign::Center}));
+    return commands;
+}
+
 inline std::vector<synth::ui::DrawCommand> BuildRecordDrawCommands(synth::ui::Bounds bounds, bool armed) {
     const synth::Color plateColor = armed ? kRecordColor : kTransportPlateColor;
     const synth::Color glyphColor = armed ? kTransportPlateColor : kRecordColor;
@@ -1085,10 +1122,13 @@ public:
     }
 
     synth::ui::NodeTree BuildTree() override {
-        const synth::ui::Bounds root = FroggersPageLayout::RootBounds(context_, viewportWidth_, viewportMobileWeb_);
+        // A Loop knob press is refused on the audio thread when the transport
+        // is stopped; it shows the notice Record shows.
+        if (app_ != nullptr && app_->TakeLoopRefusal()) transportNotice_ = app_->RecordRefusalText();
+        const synth::ui::Bounds root = FroggersPageLayout::RootBounds(context_, viewportWidth_);
         const bool narrow = IsNarrowViewport();
         const FroggersPageLayout::NarrowBlockHeights heights =
-            narrow ? FroggersPageLayout::ComputeNarrowBlockHeights(root.width, viewportMobileWeb_)
+            narrow ? FroggersPageLayout::ComputeNarrowBlockHeights(root.width)
                    : FroggersPageLayout::NarrowBlockHeights{0.0f, 0.0f};
 
         synth::ui::Builder builder;
@@ -1147,7 +1187,7 @@ public:
     // viewport.
 
     synth::ui::Bounds RootBounds() const override {
-        return FroggersPageLayout::RootBounds(context_, viewportWidth_, viewportMobileWeb_);
+        return FroggersPageLayout::RootBounds(context_, viewportWidth_);
     }
 
     std::optional<synth::ui::NodeId> SidebarSlot() const override {
@@ -1482,11 +1522,25 @@ private:
         // become the stack's own second child, a sibling of the plates Row
         // rather than a child inside it.
         const std::string transportNotice = transportNotice_;
+        // The LooP button, filled while its page is shown.
+        const bool loopShown = LoopPageShown();
+        const auto appendLoopButton = [loopShown](synth::ui::Builder& b) {
+            synth::ui::ControlStyle loopStyle{};
+            loopStyle.action = synth::ui::Action::Named(FroggersActions::kLoopPage);
+            // It takes the room left after the plates, so the row fits the
+            // smallest window.
+            loopStyle.layout.main = synth::ui::Extent::Weight(1.0f);
+            loopStyle.layout.cross = synth::ui::Extent::Px(kTransportPlateSize);
+            b.Draw(
+                FroggersNodeIds::kLoopButton,
+                [loopShown](synth::ui::Bounds bounds) { return BuildLoopButtonDrawCommands(bounds, loopShown); },
+                loopStyle);
+        };
 
         builder.Column(FroggersNodeIds::kTransportStack, stackLayout,
-                       [app, context, pluginHostMode, inputSelectLabel, transportNotice, rowLayout](synth::ui::Builder& col) {
+                       [app, context, pluginHostMode, inputSelectLabel, transportNotice, rowLayout, appendLoopButton](synth::ui::Builder& col) {
           col.Row(FroggersNodeIds::kTransportRow, rowLayout,
-                    [app, context, pluginHostMode, inputSelectLabel](synth::ui::Builder& b) {
+                    [app, context, pluginHostMode, inputSelectLabel, appendLoopButton](synth::ui::Builder& b) {
             // In plugin mode, Play, Stop, and Record are not rendered; the
             // Freeze button stays and gains a "FREEZE" text label beside it
             // in the freed row space. pluginHostMode_ defaults false, so
@@ -1546,6 +1600,7 @@ private:
                 // The "FREEZE" text label, beside the Freeze plate, in the
                 // row space Play/Stop/Record no longer occupy.
                 b.Label(FroggersNodeIds::kFreezeLabel, "FREEZE", synth::ui::ControlStyle{});
+                appendLoopButton(b);
 
                 // The input-channel selection control: a plain Button (not
                 // a Draw plate, unlike Freeze/
@@ -1575,6 +1630,7 @@ private:
                         return BuildRecordDrawCommands(bounds, app != nullptr && app->RecordArmed());
                     },
                     recordStyle);
+                appendLoopButton(b);
             }
           });
 
@@ -1712,9 +1768,14 @@ private:
         // was never requested and is not to be reintroduced without asking
         // first.
         constexpr const char* kLabel = "BPM";
+        // While loops lead, the slider keeps its own value and its text also
+        // shows the tempo they set (froggers-loop-page, Pull).
+        const float loopTempo = app_ != nullptr ? app_->LoopTempoBpm() : 0.0f;
+        const std::string suffix =
+            loopTempo > 0.0f ? " BPM, loops " + FormatFroggersBpm(static_cast<double>(loopTempo)) : std::string(" BPM");
         builder.Slider(FroggersNodeIds::kBpm, kLabel, static_cast<float>(tempoBpm), kFroggersBpmMin,
                        kFroggersBpmMax, 1.0f, synth::ui::Action::Named(FroggersActions::kBpm), sliderStyle,
-                       " BPM");
+                       suffix);
     }
 
     // -- Right block (FroggersCellMap, columns E1-E4) -----------------
@@ -1780,9 +1841,9 @@ private:
         // 4 encoder rows alone grow by kLabelBandHeight. See
         // FroggersEncoderGridLayout's own comment for the exact-division
         // property this relies on.
-        rowLayout.main = viewportMobileWeb_ && IsNarrowViewport()
-            ? synth::ui::Extent::Px(FroggersPageLayout::IntrinsicHeight(synth::ui::NodeKind::Button))
-            : synth::ui::Extent::Weight(FroggersEncoderGridLayout::kUnchangedRowHeight);
+        // Compact at every window size, so the band under the tabs is one
+        // ordinary gap (R42).
+        rowLayout.main = synth::ui::Extent::Px(FroggersPageLayout::IntrinsicHeight(synth::ui::NodeKind::Button));
         rowLayout.cross = synth::ui::Extent::Weight(1.0f);
         rowLayout.padding = 0.0f;
         rowLayout.gap = FroggersPageLayout::kGap;
@@ -1864,7 +1925,32 @@ private:
         layout.padding = 0.0f;
         layout.gap = FroggersPageLayout::kGap;
         const std::size_t drillLevel = app_ != nullptr ? app_->DrillLevel() : 0;
-        builder.Row(FroggersNodeIds::kModulationHeader, layout, [drillLevel](synth::ui::Builder& b) {
+        const bool loopShown = LoopPageShown();
+        const bool takesHearLoops = app_ != nullptr && app_->Loops().TakesHearLoops();
+        builder.Row(FroggersNodeIds::kModulationHeader, layout, [drillLevel, loopShown, takesHearLoops](synth::ui::Builder& b) {
+            if (drillLevel == 0 && loopShown) {
+                // The LooP page: V and + where the arrows are, pressing the
+                // same two actions, so a controller's page-previous and
+                // page-next mappings press them here (R39).
+                synth::ui::LayoutOptions spacer;
+                spacer.main = synth::ui::Extent::Weight(1.0f);
+                const auto empty = [](synth::ui::Bounds) -> std::vector<synth::ui::DrawCommand> { return {}; };
+                b.Draw(std::string(FroggersNodeIds::kModulationHeader) + ".spacer.left", spacer, empty);
+                for (const bool plus : {false, true}) {
+                    const bool chosen = plus == takesHearLoops;
+                    synth::ui::ControlStyle style{};
+                    style.selected = chosen;
+                    style.action = synth::ui::Action::Named(plus ? FroggersActions::kPageNext : FroggersActions::kPagePrevious);
+                    style.layout.main = synth::ui::Extent::Px(kModulationHeaderRowHeight * 1.5f);
+                    style.layout.cross = synth::ui::Extent::Px(kModulationHeaderRowHeight);
+                    const char* text = plus ? "+" : "V";
+                    b.Draw(plus ? FroggersNodeIds::kLoopTakesPlus : FroggersNodeIds::kLoopTakesV,
+                           [text, chosen](synth::ui::Bounds bounds) { return BuildLoopTakesDrawCommands(bounds, text, chosen); },
+                           style);
+                }
+                b.Draw(std::string(FroggersNodeIds::kModulationHeader) + ".spacer.right", spacer, empty);
+                return;
+            }
             if (drillLevel == 0) {
                 // [spacer Weight(1)][prev Px][next Px][spacer Weight(1)]:
                 // two equal-weight spacers centre the fixed-size pair
@@ -2096,9 +2182,19 @@ private:
         // exact, deterministic size and appends its own single-row strip
         // instead.
         const std::size_t bankIx = CurrentPageIndex();
+        // On the LooP page at the top level: the Loop row shows its loop's
+        // waveform, the grain playing and the moving playhead, and the Speed
+        // row shows the stop band's two edges as red bars.
+        const bool loopPageTop = bankIx == kFroggersLoopPageIndex && !showingModulationView;
+        const std::size_t loopRow = ix / dsp::kLoopColumns;
+        std::optional<dsp::LoopBank::View> loopView;
+        if (loopPageTop && loopRow == static_cast<std::size_t>(dsp::LoopRow::Loop) && app_ != nullptr) {
+            loopView = app_->Loops().ViewOf(ix);
+        }
+        const bool speedBand = loopPageTop && loopRow == static_cast<std::size_t>(dsp::LoopRow::Speed);
         builder.Draw(
             encoderId,
-            [state, disabledCell, bankIx, ix, showingModulationView](synth::ui::Bounds extent) {
+            [state, disabledCell, bankIx, ix, showingModulationView, loopView, speedBand](synth::ui::Bounds extent) {
                 // `extent` is THIS cell's full resolved bounds, now
                 // `FroggersEncoderGridLayout::kLabelBandHeight` px TALLER
                 // than the ring alone needs (that constant is exactly how
@@ -2217,6 +2313,8 @@ private:
                 if (commands.size() >= kSheafLabelCommandCount) {
                     commands.resize(commands.size() - kSheafLabelCommandCount);
                 }
+                if (loopView) AppendLoopWaveform(commands, ringExtent, *loopView);
+                if (speedBand) AppendSpeedStopBand(commands, ringExtent);
 
                 // The label band: everything below the ring's own
                 // sub-extent (`ringExtent.height`), i.e. exactly the added
@@ -2286,6 +2384,73 @@ private:
     // The ONE two-half-width-buttons row builder: Randomize and Reset both
     // route through it, so the "same size halves" property is structural --
     // the two rows cannot drift apart.
+    // The ring's centre and radius, as Sheaf's BuildEncoderDrawCommands
+    // places them (External/Sheaf/projects/synth/include/synth/EncoderDraw.hpp).
+    struct RingGeometry {
+        float centerX, centerY, radius;
+    };
+    static RingGeometry RingOf(synth::ui::Bounds extent) {
+        constexpr float kInset = 4.0f;
+        const float width = std::max(0.0f, extent.width - kInset * 2.0f);
+        const float height = std::max(0.0f, extent.height - kInset * 2.0f);
+        return {kInset + width * 0.5f, kInset + height * 0.5f - height * 0.03f, std::min(width, height) * 0.43f};
+    }
+
+    static void AppendLoopWaveform(std::vector<synth::ui::DrawCommand>& commands, synth::ui::Bounds extent,
+                                   const dsp::LoopBank::View& view) {
+        if (view.state == dsp::LoopState::Empty) return;
+        const RingGeometry ring = RingOf(extent);
+        const synth::Color yellow = synth::Color::Yellow;
+        const bool recording = view.state == dsp::LoopState::Recording || view.state == dsp::LoopState::Closing;
+        const float halfWidth = ring.radius * 0.68f;
+        constexpr std::size_t kBars = 32;
+        const std::size_t perBar = dsp::LoopBank::kPeaks / kBars;
+        for (std::size_t bar = 0; bar < kBars; ++bar) {
+            float peak = 0.0f;
+            for (std::size_t j = bar * perBar; j < (bar + 1) * perBar; ++j) peak = std::max(peak, view.peaks[j]);
+            if (peak <= 0.0f) continue;
+            const float x = ring.centerX - halfWidth + 2.0f * halfWidth * (static_cast<float>(bar) + 0.5f) / kBars;
+            const float dx = x - ring.centerX;
+            const float room = std::sqrt(std::max(0.0f, ring.radius * ring.radius * 0.72f - dx * dx));
+            const float h = std::max(1.0f, room * std::min(1.0f, peak));
+            commands.push_back(synth::ui::DrawCommand::Line({x, ring.centerY - h}, {x, ring.centerY + h}, yellow,
+                                                            std::max(1.0f, ring.radius / 22.0f)));
+        }
+        if (recording) {
+            const float x = ring.centerX - halfWidth + 2.0f * halfWidth * view.taken;
+            const float r = ring.radius * 0.13f;
+            commands.push_back(synth::ui::DrawCommand::FillEllipse({x - r, ring.centerY - r, 2.0f * r, 2.0f * r},
+                                                                   synth::Color::Rgb(229, 53, 43)));
+            return;
+        }
+        const float top = ring.centerY - ring.radius * 0.72f, bottom = ring.centerY + ring.radius * 0.72f;
+        const float grainX = ring.centerX - halfWidth + 2.0f * halfWidth * view.grain;
+        if (std::fabs(view.grain - view.playhead) > 0.004f) {
+            commands.push_back(synth::ui::DrawCommand::Line({grainX, top}, {grainX, bottom},
+                                                            synth::ScaleAlpha(yellow, 0.9f), 1.5f));
+        }
+        // The playhead: white over a dark outline, so it reads against the
+        // yellow bars.
+        const float x = ring.centerX - halfWidth + 2.0f * halfWidth * view.playhead;
+        commands.push_back(synth::ui::DrawCommand::Line({x, top}, {x, bottom}, synth::kSurfaceBackground, 5.0f));
+        commands.push_back(synth::ui::DrawCommand::Line({x, top}, {x, bottom}, synth::Color::White, 2.5f));
+    }
+
+    static void AppendSpeedStopBand(std::vector<synth::ui::DrawCommand>& commands, synth::ui::Bounds extent) {
+        const RingGeometry ring = RingOf(extent);
+        for (const float edge : {dsp::kSpeedStopBandLow, dsp::kSpeedStopBandHigh}) {
+            const float angle = synth::ui::EncoderGeometry::ValueToIndicatorAngle(edge);
+            const float c = std::cos(angle), sn = std::sin(angle);
+            commands.push_back(synth::ui::DrawCommand::Line(
+                {ring.centerX + ring.radius * 0.74f * c, ring.centerY + ring.radius * 0.74f * sn},
+                {ring.centerX + ring.radius * 1.1f * c, ring.centerY + ring.radius * 1.1f * sn},
+                synth::Color::Rgb(229, 53, 43), std::max(2.5f, ring.radius / 9.0f)));
+        }
+    }
+
+    // Whether the LooP page is the one Sheaf publishes as selected.
+    bool LoopPageShown() const { return CurrentPageIndex() == kFroggersLoopPageIndex; }
+
     void AppendTwoButtonRow(synth::ui::Builder& builder, const char* rowId,
                             const FroggersCellMap::ButtonCell& left,
                             const FroggersCellMap::ButtonCell& right) const {
@@ -2560,6 +2725,7 @@ private:
             {FroggersActions::kRandomizePage, FroggersCommand::kRandomizePage},
             {FroggersActions::kResetAll, FroggersCommand::kResetAll},
             {FroggersActions::kResetPage, FroggersCommand::kResetPage},
+            {FroggersActions::kLoopPage, FroggersCommand::kLoopPage},
         };
         for (const auto& entry : kAppCommandTable) {
             if (action.name == entry.actionName) {

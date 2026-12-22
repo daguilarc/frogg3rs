@@ -170,10 +170,10 @@ TEST_CASE(bank_layouts_have_nine_named_parameters_plus_fixed_crispy_and_crunchy)
         REQUIRE_TRUE(crunchy->BaseColor() == synth_froggers::FroggersCrunchyColor());
     }
 
-    // 91 top-level parameters total: 6 banks x 14 page params + 6 per-bank
-    // Crispy + 1 SHARED Crunchy -- not 96, because Crunchy is one Parameter,
-    // not six.
-    REQUIRE_TRUE(manager.ParameterCount() == 91);
+    // 107 top-level parameters total: 6 banks x 14 page params + 6 per-bank
+    // Crispy + 1 SHARED Crunchy = 91 -- not 96, because Crunchy is one
+    // Parameter, not six -- plus the LooP page's 16.
+    REQUIRE_TRUE(manager.ParameterCount() == 107);
 }
 
 // The app's one CreateGroup() call (FroggersParameterModel::Init) opts every
@@ -337,10 +337,11 @@ TEST_CASE(shared_crunchy_resolves_and_moves_identically_from_any_bank) {
     REQUIRE_NEAR(afterReverbTurn, afterAudioTurn + 0.2f, 0.02f);
 
     // Check (c): "PopulateUIState publishes one parameter, not six" -- the
-    // manager's own parameter count is 91 (not 96; see the first test case),
+    // manager's own parameter count is 107 (91 page-bank parameters, not
+    // 96, plus LooP's 16; see the first test case),
     // and the value read through the UI-state cell at slot 15 is identical
     // regardless of which bank is currently active.
-    REQUIRE_TRUE(rig.Engine().Manager().ParameterCount() == 91);
+    REQUIRE_TRUE(rig.Engine().Manager().ParameterCount() == 107);
 
     // Let the uiDisplayCenter slew fully settle onto the post-turn value
     // BEFORE comparing snapshots across banks -- otherwise two reads taken

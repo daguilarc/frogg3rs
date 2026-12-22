@@ -113,6 +113,10 @@ SCOPE_ADVANCE_INDEX_BIN := $(BUILD_DIR)/froggers_scope_advance_index_tests
 MARBLES_CLOCK_SOURCES := $(APP_DIR)/FroggersMarblesClockTests.cpp
 MARBLES_CLOCK_BIN := $(BUILD_DIR)/froggers_marbles_clock_tests
 
+# --- LooP loop tests (openspec/changes/loop-page) ---------------------
+LOOP_SOURCES := $(APP_DIR)/FroggersLoopTests.cpp
+LOOP_BIN := $(BUILD_DIR)/froggers_loop_tests
+
 # --- surface layout tests -------------------------------------------
 # Layout-bounds/no-overlap/cell-containment checks are pure math
 # (FroggersPageLayout/FroggersEncoderGridLayout, no Engine/SynthRig); the
@@ -176,7 +180,7 @@ NO_JUCE_CHECK := $(BUILD_DIR)/check_no_juce
 DSP_TEST_SOURCES := $(APP_DIR)/FroggersDspParityTests.cpp
 DSP_TEST_BIN := $(BUILD_DIR)/froggers_dsp_parity_tests
 
-.PHONY: all clean check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift manual-diagrams test test-browser-host-rate force
+.PHONY: all clean check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift manual-diagrams test test-browser-host-rate benchmark force
 
 all: check-no-firmware-includes $(APP)
 
@@ -368,6 +372,9 @@ $(SCOPE_ADVANCE_INDEX_BIN): $(SCOPE_ADVANCE_INDEX_SOURCES) $(SHEAF_LIB) | $(BUIL
 $(MARBLES_CLOCK_BIN): $(MARBLES_CLOCK_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(MARBLES_CLOCK_SOURCES) $(SHEAF_LIB) -o $@
 
+$(LOOP_BIN): $(LOOP_SOURCES) $(SHEAF_LIB) | $(BUILD_DIR)
+	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) -MMD -MP -MF $@.d $(LOOP_SOURCES) $(SHEAF_LIB) -o $@
+
 # --- DSP parity suite target -----------------------------------------
 # app/dsp/*.hpp's usual convention: NO Sheaf/JUCE dependency and no -I into
 # Sheaf at all (pure, standalone C++). The VCO scope
@@ -410,7 +417,7 @@ check-catalog-covers-screen-actions:
 	@bash $(APP_DIR)/check_catalog_covers_screen_actions.sh "$(APP_DIR)" \
 	    kSceneBlend kEncoderPress kEncoderDrag kInputSelect kViewportWidth kViewportMobileWeb kInputMode
 
-test: check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift $(TEST_BIN) $(MONO_VALIDATION_BIN) $(DSP_TEST_BIN) $(PARAMETER_MODEL_BIN) $(MODULATION_BIN) $(AUDIO_ROUTING_BIN) $(VISUALIZER_BIN) $(SCOPE_ADVANCE_INDEX_BIN) $(MARBLES_CLOCK_BIN) $(SURFACE_BIN) $(MIDI_CATALOG_BIN) $(CONTROLLERS_PAGE_BIN)
+test: check-no-juce check-no-firmware-includes check-microphone-usage check-catalog-covers-screen-actions check-docs-match-parameter-table check-spec-checks-resolve check-citations-resolve check-modified-requirements-restate-promoted check-no-planning-history check-no-bank-page-conflation check-artifact-symbols-resolve check-delay-capacity-parameters-are-swept check-delay-capacity-break-proofs check-twister-manual-diagrams-drift $(TEST_BIN) $(MONO_VALIDATION_BIN) $(DSP_TEST_BIN) $(PARAMETER_MODEL_BIN) $(MODULATION_BIN) $(AUDIO_ROUTING_BIN) $(VISUALIZER_BIN) $(SCOPE_ADVANCE_INDEX_BIN) $(MARBLES_CLOCK_BIN) $(LOOP_BIN) $(SURFACE_BIN) $(MIDI_CATALOG_BIN) $(CONTROLLERS_PAGE_BIN)
 	$(TEST_BIN)
 	$(MONO_VALIDATION_BIN)
 	$(DSP_TEST_BIN)
@@ -420,6 +427,7 @@ test: check-no-juce check-no-firmware-includes check-microphone-usage check-cata
 	$(VISUALIZER_BIN)
 	$(SCOPE_ADVANCE_INDEX_BIN)
 	$(MARBLES_CLOCK_BIN)
+	$(LOOP_BIN)
 	$(SURFACE_BIN)
 	$(MIDI_CATALOG_BIN)
 	$(CONTROLLERS_PAGE_BIN)
@@ -428,6 +436,16 @@ test-browser-host-rate: $(BROWSER_HOST_RATE_TEST_BIN) $(BROWSER_HOST_RATE_ROUTIN
 	$(BROWSER_HOST_RATE_TEST_BIN)
 	$(BROWSER_HOST_RATE_ROUTING_BIN) patch_change_still_reaches_dsp_while_transport_stopped
 	$(BROWSER_HOST_RATE_ROUTING_BIN) free_running_modulation_source_holds_while_stopped_with_positive_control
+
+# --- CPU benchmark --------------------------------------------------------
+# A measurement, run by hand with nothing else running, so `test` leaves it
+# out. Built without FROGGERS_DSP_CHECKS: the shipped app has none either.
+BENCHMARK_BIN := $(BUILD_DIR)/froggers_cpu_benchmark
+$(BENCHMARK_BIN): $(APP_DIR)/FroggersCpuBenchmark.cpp $(SHEAF_LIB) | $(BUILD_DIR)
+	$(CXX) -I$(SHEAF_SYNTH_DIR)/include $(CXXFLAGS) -MMD -MP -MF $@.d $< $(SHEAF_LIB) -o $@
+
+benchmark: $(BENCHMARK_BIN)
+	$(BENCHMARK_BIN)
 
 clean:
 	rm -rf $(BUILD_DIR)

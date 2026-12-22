@@ -905,18 +905,30 @@ namespace density_draws {
 using RouteKey = std::pair<std::size_t, std::size_t>;
 using RouteSet = std::set<RouteKey>;
 
+// Every first-level target Randomize All reaches, numbered 0..95: the six
+// pages' 84 parameters, then LooP's Speed, Crispy and Pull on four loops.
+constexpr std::size_t kRandomizedTargets =
+    synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank + 3 * synth_froggers::dsp::kLoopColumns;
+
 RouteSet PageRoutes(synth_froggers::FroggersParameterModel& model, bool assignedOnly) {
     RouteSet routes;
-    for (std::size_t bank = 0; bank < synth_froggers::kFroggersPageCount; ++bank) {
-        for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot) {
-            synth::Parameter& parameter = model.PageParameter(static_cast<synth_froggers::FroggersBankId>(bank), slot);
-            for (std::size_t source = 0; source < synth_froggers::FroggersParameterModel::kNumModulators; ++source) {
-                const synth::Parameter* depth = parameter.ModulationDepthParameter(source);
-                if (depth != nullptr && (!assignedOnly || synth_froggers::detail::DepthIsModulating(*depth))) {
-                    routes.emplace(bank * synth_froggers::kFroggersParamsPerBank + slot, source);
-                }
+    const auto add = [&](synth::Parameter& parameter, std::size_t target) {
+        for (std::size_t source = 0; source < synth_froggers::FroggersParameterModel::kNumModulators; ++source) {
+            const synth::Parameter* depth = parameter.ModulationDepthParameter(source);
+            if (depth != nullptr && (!assignedOnly || synth_froggers::detail::DepthIsModulating(*depth))) {
+                routes.emplace(target, source);
             }
         }
+    };
+    for (std::size_t bank = 0; bank < synth_froggers::kFroggersPageCount; ++bank) {
+        for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot) {
+            add(model.PageParameter(static_cast<synth_froggers::FroggersBankId>(bank), slot),
+                bank * synth_froggers::kFroggersParamsPerBank + slot);
+        }
+    }
+    const std::size_t pageParameters = synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank;
+    for (std::size_t slot = synth_froggers::dsp::kLoopColumns; slot < 4 * synth_froggers::dsp::kLoopColumns; ++slot) {
+        add(model.LoopParameterAtSlot(slot), pageParameters + slot - synth_froggers::dsp::kLoopColumns);
     }
     return routes;
 }
@@ -954,9 +966,13 @@ void SetFace(Rig& rig, std::size_t face) {
     // Force coverage to its quartile's upper boundary and independently
     // force every selected target to the maximum source count. This remains
     // a worst-case storage test, even though dense routes are now rare.
-    const std::size_t targets = synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank;
+    // The first-level targets are the pages' 84 parameters and LooP's Speed,
+    // Crispy and Pull on four loops; the values drawn are the pages' 84 and
+    // LooP's 16 knobs (openspec/changes/loop-page, R17 to R19).
+    const std::size_t pageParameters = synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank;
+    const std::size_t targets = pageParameters + 3 * synth_froggers::dsp::kLoopColumns;
     const std::size_t selected = (face * (targets + 1) + targets) / 4;
-    scripted->expectedValues = targets;
+    scripted->expectedValues = pageParameters + 4 * synth_froggers::dsp::kLoopColumns;
     scripted->ranges.push_back(4);
     scripted->ranges.push_back(targets + 1);
     std::size_t totalWeight = 0;
@@ -1060,11 +1076,11 @@ TEST_CASE(randomize_storm_holds_its_depth_working_set) {
         REQUIRE_TRUE(!rig.Application().LastRandomizePartial());
         density_draws::Exhaust();
         density_draws::RouteSet assigned = density_draws::PageRoutes(model, true);
-        const std::size_t selected = (face * 85 + 84) / 4;
+        const std::size_t selected = (face * (density_draws::kRandomizedTargets + 1) + density_draws::kRandomizedTargets) / 4;
         REQUIRE_TRUE(assigned.size() == selected * connected);
         // Selected targets have a complete forced draw; every other target
         // is cleared, independently of the coverage quartile.
-        std::array<std::size_t, 84> counts{};
+        std::array<std::size_t, density_draws::kRandomizedTargets> counts{};
         for (const auto& route : assigned) ++counts[route.first];
         for (auto count : counts) REQUIRE_TRUE(count == 0 || count == connected);
         density_draws::RouteSet retained = previousAssigned;

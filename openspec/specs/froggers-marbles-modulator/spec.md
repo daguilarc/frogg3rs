@@ -124,3 +124,12 @@ Randomize All SHALL redraw every stepped source's bag of stored values from fres
 - **THEN** at least one source's stored values differ between them
 - **AND** two sources built from the same explicit seed hold identical values
 
+### Requirement: The smooth source starts from a random value
+Before its first wait-and-glide round, Random S&H 6 SHALL rest at a value drawn from its own seeded random stream, uniform over its range, so that its first round waits at and glides from that value rather than from the bottom of its range. A source built from an explicit seed SHALL draw the same starting value every time.
+
+#### Scenario: The first round starts from the drawn value
+- **WHEN** the transport starts for the first time after launch
+- **THEN** Random S&H 6's first round waits at, and glides from, the value it drew when it was built
+- **THEN** across eight seeds the eight starting values are distinct and none is the bottom of the range
+- **THEN** the same seed gives the same starting value
+- Check: `random_sh_six_first_round_starts_from_a_drawn_value`, `ganged_random_lfo_first_round_starts_from_drawn_resting_values`

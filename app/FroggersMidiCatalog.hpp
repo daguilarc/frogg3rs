@@ -146,6 +146,15 @@ inline synth::MidiAppDeviceDefault TwisterDeviceDefault() {
             turn.shiftedAppAction = FroggersActions::kSwing;
         }
     }
+    // Crunchy's push under Shift presses L∞P (R46, openspec/changes/loop-page):
+    // the Twister has no spare side button, and this pairs with Crunchy's
+    // shifted turn.
+    for (synth::EncoderMidiMapping& push : config.encoderInput->pushes) {
+        if (push.position == kFroggersCrunchySlot) {
+            push.shiftedJob = synth::EncoderShiftedJob::AppAction;
+            push.shiftedAppAction = FroggersActions::kLoopPage;
+        }
+    }
     config.encoderOutput = synth::EncoderMidiOutConfig::TwisterDefault(0);
     config.systemMessages = {
         AppActionButton(synth::MidiControlAddress{.channel = 3, .cc = 8}, FroggersActions::kPageNext, "",
@@ -358,6 +367,9 @@ inline synth::MidiAppCatalog FroggersMidiCatalog() {
         catalog.actions.push_back(
             {FroggersActions::kPageSelect, std::to_string(FroggersBankAtDisplayPosition(ix)), "Page " + std::to_string(ix + 1), std::nullopt});
     }
+    // The LooP page (openspec/specs/froggers-loop-page). A loop is cleared
+    // by a double press of its knob, which needs no entry (R40).
+    catalog.actions.push_back({FroggersActions::kLoopPage, "", "LooP", std::nullopt});
     catalog.actions.push_back({FroggersActions::kSceneSelect, "0", "Scene 1", std::nullopt});
     catalog.actions.push_back({FroggersActions::kSceneSelect, "1", "Scene 2", std::nullopt});
     catalog.actions.push_back(

@@ -43,6 +43,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -279,6 +280,11 @@ int main(int argc, char** argv) {
     }
 
     std::array<bool, kEncoderCount> pushSeen{};
+    // What a push does while Shift is held: "(none)" (the ordinary push keeps
+    // its job) or the app action's own catalog label, e.g. "LooP" (R46). A
+    // push's only shifted job is an app action.
+    std::array<std::string, kEncoderCount> pushShiftedLabels;
+    pushShiftedLabels.fill("(none)");
     for (const synth::EncoderMidiMapping& push : pushes) {
         if (push.position >= kEncoderCount || pushSeen[push.position]) {
             std::fprintf(stderr, "GenerateTwisterManualLabels: encoder push position %zu is out of range or duplicated\n",
@@ -286,6 +292,19 @@ int main(int argc, char** argv) {
             return 1;
         }
         pushSeen[push.position] = true;
+        if (push.shiftedJob == synth::EncoderShiftedJob::None) {
+            continue;
+        }
+        const auto actionIx = push.shiftedJob == synth::EncoderShiftedJob::AppAction
+                                  ? synth::FindMidiAppAction(catalog, push.shiftedAppAction, "")
+                                  : std::nullopt;
+        if (!actionIx) {
+            std::fprintf(stderr, "GenerateTwisterManualLabels: encoder push at position %zu has a shifted job that is "
+                                 "not a catalog action\n",
+                         push.position);
+            return 1;
+        }
+        pushShiftedLabels[push.position] = catalog.actions[*actionIx].label;
     }
     for (std::size_t position = 0; position < kEncoderCount; ++position) {
         if (!pushSeen[position]) {
@@ -309,6 +328,7 @@ int main(int argc, char** argv) {
         // here is confirmed above only by a push actually being mapped to
         // this position.
         entry.SetNew("push", arena.String("Drill"));
+        entry.SetNew("shiftedPush", arena.String(pushShiftedLabels[position].c_str()));
         encoders.Append(entry);
     }
     root.SetNew("encoders", encoders);

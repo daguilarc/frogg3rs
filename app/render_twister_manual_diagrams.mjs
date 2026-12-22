@@ -64,10 +64,15 @@ for (const row of encoderRows) {
   if (encoders[position] !== null) {
     fail(`two "encoders" rows claim position ${position}`);
   }
-  if (typeof row.turn !== "string" || typeof row.push !== "string" || typeof row.shiftedTurn !== "string") {
-    fail(`"encoders" row at position ${position} is missing its turn, push, or shiftedTurn label`);
+  if (
+    typeof row.turn !== "string" ||
+    typeof row.push !== "string" ||
+    typeof row.shiftedTurn !== "string" ||
+    typeof row.shiftedPush !== "string"
+  ) {
+    fail(`"encoders" row at position ${position} is missing its turn, push, shiftedTurn, or shiftedPush label`);
   }
-  encoders[position] = { turn: row.turn, push: row.push, shiftedTurn: row.shiftedTurn };
+  encoders[position] = { turn: row.turn, push: row.push, shiftedTurn: row.shiftedTurn, shiftedPush: row.shiftedPush };
 }
 if (encoders.some((entry) => entry === null)) {
   fail("not every encoder grid position has an \"encoders\" row");
@@ -148,12 +153,17 @@ function encoderHtml(encoder, shiftHeld) {
   // While Shift is held, a turn with a shifted job ("(none)" otherwise)
   // does that job instead of its ordinary one -- the same swap
   // sideButtonHtml makes for a shifted side button.
-  const shifted = shiftHeld && encoder.shiftedTurn !== "(none)";
-  const turnLabel = shifted ? encoder.shiftedTurn : encoder.turn;
+  // A push with a shifted job (R46: Crunchy's push presses LooP) swaps the
+  // same way.
+  const turnShifted = shiftHeld && encoder.shiftedTurn !== "(none)";
+  const pushShifted = shiftHeld && encoder.shiftedPush !== "(none)";
+  const shifted = turnShifted || pushShifted;
+  const turnLabel = turnShifted ? encoder.shiftedTurn : encoder.turn;
+  const pushLabel = pushShifted ? `Push: ${encoder.shiftedPush}` : encoder.push;
   return (
     `<div class="encoder${shifted ? " shifted" : ""}">` +
     `<div class="turn">${escapeHtml(turnLabel)}</div>` +
-    `<div class="push">${escapeHtml(encoder.push)}</div>` +
+    `<div class="push">${escapeHtml(pushLabel)}</div>` +
     `</div>`
   );
 }

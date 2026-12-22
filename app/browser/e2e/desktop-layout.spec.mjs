@@ -128,7 +128,10 @@ test.describe("desktop layout sanity", () => {
 });
 
 
-test("narrow desktop retains the original carousel spacing", async ({ page }) => {
+// R42 (openspec/changes/loop-page/proposal.md): the page tabs are compact
+// at every size, so in a narrow desktop window the band under them is the
+// same gap as the one under the arrows.
+test("narrow desktop puts one gap under the page tabs", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await waitForSurfaceReady(page);
@@ -136,6 +139,6 @@ test("narrow desktop retains the original carousel spacing", async ({ page }) =>
     const box = (id) => document.querySelector(`[data-synth-node-id="${id}"]`)?.getBoundingClientRect();
     const button = box("froggers.bank.0"), arrow = box("froggers.bank.prev"), row = box("froggers.layout.right.row.0");
     if ([button, arrow, row].some((x) => !x || x.width <= 0 || x.height <= 0)) return 0;
-    return arrow.top - button.bottom - (row.top - arrow.bottom);
-  })).toBeGreaterThan(10);
+    return Math.abs(arrow.top - button.bottom - (row.top - arrow.bottom)) < 0.5 ? 1 : 0;
+  })).toBe(1);
 });

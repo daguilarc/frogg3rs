@@ -40,6 +40,7 @@
 // ParameterConfig's own default (RangeKind::Unipolar) throughout.
 
 #include "dsp/Fuegoize.hpp"
+#include "dsp/LoopBank.hpp"
 
 #include "synth/RateSeparatedParameters.hpp"
 #include "synth/AppContext.hpp"
@@ -79,6 +80,9 @@ inline constexpr std::size_t kFroggersParamsPerBank = 14;  // bank slots 0-13
 inline constexpr std::size_t kFroggersSlotsPerBank = 16;  // bank slots 0-15
 inline constexpr std::size_t kFroggersCrispySlot = 14;
 inline constexpr std::size_t kFroggersCrunchySlot = 15;
+// The LooP page's position in Sheaf's published selection: its bank is
+// created after the six page banks (openspec/specs/froggers-loop-page).
+inline constexpr std::size_t kFroggersLoopPageIndex = kFroggersPageCount;
 
 // Display position is independent of the stored bank identity.
 inline constexpr std::array<FroggersBankId, kFroggersPageCount> kFroggersDisplayOrder{{
@@ -339,16 +343,16 @@ public:
     // fails silently and leaves the host with empty state, so this is the
     // ceiling rather than the 64 the engine's GestureMask allows.
     static constexpr std::size_t kNumGestures = 8;
-    // Sized for the 91 top-level parameters this class itself registers (6
+    // Sized for the 107 top-level parameters this class itself registers (6
     // banks x 14 page
-    // parameters + 6 per-bank Crispy + 1 shared Crunchy = 91) plus a little
-    // slack. Modulation-depth parameters (up to 1365 level-1, 91 x 15, plus
+    // parameters + 6 per-bank Crispy + 1 shared Crunchy = 91, then the LooP
+    // page's 16) plus a little slack. Modulation-depth parameters (up to 1365 level-1, 91 x 15, plus
     // more at deeper levels) are deliberately NOT sized for here -- that growth
     // rides ParameterGroup's own storage-batch request mechanism
     // (RequestParameterStorageBatch / ParameterMessageOutBus, or the direct
     // provisioning FroggersModulationSlate::Init() does) instead; out of
     // this class's own "parameter/bank model only" scope.
-    static constexpr std::size_t kMaxParameters = 96;
+    static constexpr std::size_t kMaxParameters = 112;
 
     // Attaches the Filter bank's bump/comb
     // transfer-function visualizers as underlays via
@@ -498,6 +502,32 @@ public:
             }
         }
 
+        // The LooP page's bank, registered after every existing parameter so
+        // their ids stay 0..90. All 16 knobs are yellow like Crunchy (R2).
+        // Its Loop row reads "LOOP 1" (R30) and the rows below end in the
+        // loop number with no space (R29). These parameters are outside
+        // the fuego cascade: ApplyFuegoSeam() walks the six page banks only.
+        {
+            synth::Bank& bank = manager.CreateBank();
+            bank.SetBankColor(FroggersCrunchyColor());
+            slot_->SelectBank(&bank);
+            static constexpr const char* kRowNames[dsp::kLoopColumns] = {"Loop", "Speed", "Crispy", "Pull"};
+            static constexpr const char* kRowLabels[dsp::kLoopColumns] = {"LOOP ", "SPEED", "CRISPY", "PULL"};
+            for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) {
+                const std::size_t row = slot / dsp::kLoopColumns;
+                const std::string number = std::to_string(slot % dsp::kLoopColumns + 1);
+                const synth::ParameterId id = manager.RegisterParameter(*group_, synth::ParameterConfig{
+                    .name = std::string("LooP ") + kRowNames[row] + " " + number,
+                    .shortName = std::string(kRowLabels[row]) + number,
+                    .defaultValue = dsp::kLoopRowDefaults[row],
+                    .baseColor = FroggersCrunchyColor(),
+                });
+                loopParameters_[slot] = &manager.ParameterById(id);
+            }
+            bank.RegisterParameters(loopParameters_, /*offset=*/0);
+            loopBank_ = &bank;
+        }
+
         // Default active bank -- a starting
         // selection; the surface control that actually drives bank
         // selection lives in FroggersUiSurface.hpp.
@@ -547,6 +577,13 @@ public:
     synth::Parameter& Crispy(std::size_t bankIx) { return *crispy_.at(bankIx); }
     synth::Parameter& Crispy(FroggersBankId bankId) { return Crispy(static_cast<std::size_t>(bankId)); }
     synth::Parameter& Crunchy() { return *crunchy_; }
+    // The LooP page's bank: slot = row * 4 + column (openspec/specs/
+    // froggers-loop-page). It is not one of the six page banks.
+    synth::Bank& LoopBank() { return *loopBank_; }
+    synth::Parameter& LoopParameter(dsp::LoopRow row, std::size_t column) {
+        return *loopParameters_.at(static_cast<std::size_t>(row) * dsp::kLoopColumns + column);
+    }
+    synth::Parameter& LoopParameterAtSlot(std::size_t slot) { return *loopParameters_.at(slot); }
 
 private:
     synth::RateSeparatedParameters rateSeparated_;
@@ -621,6 +658,8 @@ private:
     synth::ParameterGroup* group_ = nullptr;
     synth::BankSlot* slot_ = nullptr;
     synth::Parameter* crunchy_ = nullptr;
+    synth::Bank* loopBank_ = nullptr;
+    std::array<synth::Parameter*, kFroggersSlotsPerBank> loopParameters_{};
     std::array<synth::Bank*, kFroggersPageCount> banks_{};
     std::array<synth::Parameter*, kFroggersPageCount> crispy_{};
     std::array<std::array<synth::Parameter*, kFroggersParamsPerBank>, kFroggersPageCount> pageParameters_{};

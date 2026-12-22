@@ -61,6 +61,13 @@ juce::String HostParamStableIdCrispy(std::size_t bankIx) {
     return "bank" + juce::String(static_cast<int>(bankIx)) + ".crispy";
 }
 
+// The LooP page's 16 knobs, by their slot on its grid (row * 4 + column).
+// Added after every earlier parameter, so none of their ids or version
+// hints move (openspec/specs/froggers-loop-page).
+juce::String HostParamStableIdLoop(std::size_t slot) {
+    return "loop.slot" + juce::String(static_cast<int>(slot));
+}
+
 constexpr const char* kHostParamStableIdCrunchy = "crunchy";
 constexpr const char* kHostParamStableIdFreeze = "freeze";
 constexpr const char* kHostParamStableIdSwing = "swing";
@@ -477,8 +484,15 @@ void FroggersPluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     // FroggersAppCore::PrepareToPlay()'s own comment on why re-preparing
     // mid-session is a real, expected event (and why it re-asserts a
     // previously-started transport via desiredTransportRunning_).
-    engine_.Prepare(sampleRate, samplesPerBlock);
-    setLatencySamples(static_cast<int>(synth_froggers::FroggersAppCore::OutputLatencyHostSamples()));
+    // Above 48 kHz the engine runs at a reduced rate, always (R28 in
+    // openspec/changes/loop-page/proposal.md): the plugin has no setting.
+    engineRate_.Prepare(sampleRate, static_cast<std::size_t>(std::max(0, samplesPerBlock)), true);
+    engine_.Prepare(engineRate_.EngineRate(), static_cast<int>(engineRate_.MaxEngineFrames()));
+    // The app's own output decimator delays by a number of engine-rate
+    // samples; each is engineRate_.Divider() host samples.
+    setLatencySamples(static_cast<int>(
+        synth_froggers::FroggersAppCore::OutputLatencyHostSamples() * engineRate_.Divider() +
+        engineRate_.OutputLatencyHostSamples()));
 
     // resolvedInputScratch_'s own comment (header): sized to the host's
     // negotiated block size here; processBlock() still re-checks its own
@@ -774,7 +788,7 @@ void FroggersPluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     block.numFrames = static_cast<std::size_t>(numSamples);
     block.numRequestedInputChannels = engine_.Config().numAudioInputs;
 
-    engine_.ProcessBlock(block, NowMicros());
+    synth::ProcessAtEngineRate(engineRate_, engine_, block, NowMicros());
 
     // Publish every host-exposed parameter's current state -- display
     // value AND raw knob value, PumpHostParameterBridge()'s own comment on
@@ -1071,7 +1085,7 @@ void FroggersPluginProcessor::BuildHostParameterInventory() {
     // banks * 14 page parameters + 6 per-bank Crispy + 1 shared Crunchy + 1
     // Freeze + 1 Swing.
     hostParams_.reserve(synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank
-                         + synth_froggers::kFroggersPageCount + 1 + 1 + 1);
+                         + synth_froggers::kFroggersPageCount + 1 + 1 + 1 + synth_froggers::kFroggersSlotsPerBank);
 
     // JUCE's own versionHint doc comment (juce_ParameterID.h): "Influences
     // parameter ordering in Audio Unit plugins" -- a monotonically
@@ -1220,6 +1234,29 @@ void FroggersPluginProcessor::BuildHostParameterInventory() {
             juce::NormalisableRange<float>(synth_froggers::kFroggersSwingMin, synth_froggers::kFroggersSwingMax,
                                            synth_froggers::kFroggersSwingPerDetent),
             synth_froggers::kFroggersSwingMin);
+        entry.juceParam = juceParam;
+        addParameter(juceParam);
+        hostParams_.push_back(std::move(entry));
+    }
+
+    // LooP's knobs write through the LooP bank's own top-level mapping, like
+    // a page parameter through its bank.
+    for (std::size_t slot = 0; slot < synth_froggers::kFroggersSlotsPerBank; ++slot) {
+        synth::Parameter& coreParam = model.LoopParameterAtSlot(slot);
+
+        HostParamEntry entry;
+        entry.kind = HostParamEntry::Kind::kPageParam;
+        entry.coreParam = &coreParam;
+        entry.bankIx = synth_froggers::kFroggersLoopPageIndex;
+        entry.position = slot;
+        entry.uiState = std::make_unique<synth::Parameter::UIState>();
+        entry.uiState->Configure(1, 0, 0);
+        const float defaultValue = synth_froggers::dsp::kLoopRowDefaults[slot / synth_froggers::dsp::kLoopColumns];
+        entry.shadowNormalized = defaultValue;
+
+        auto* juceParam = new juce::AudioParameterFloat(
+            juce::ParameterID(HostParamStableIdLoop(slot), versionHint++), juce::String(coreParam.Name()),
+            juce::NormalisableRange<float>(0.0f, 1.0f), defaultValue);
         entry.juceParam = juceParam;
         addParameter(juceParam);
         hostParams_.push_back(std::move(entry));

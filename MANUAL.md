@@ -112,6 +112,9 @@ Six named buttons — Audio, Envelope, Drive, Filter, Delay, Reverb — pick whi
 the encoder grid on screen. Every page keeps processing audio whichever one is selected; the buttons
 change what you can see and edit.
 
+The **L∞P** button beside Record (beside Freeze in the plugin, which has no Record button) opens the LooP page, four loops you record from the instrument (see
+LooP page, below). Press it again to go back to the page you came from. The page arrows skip it.
+
 ### Transport and the envelope gate
 
 **Play** / **Stop** control the master clock's transport. Starting the transport is what plays notes:
@@ -230,6 +233,10 @@ Holding a gesture's Hold Gesture Select button gives the randomization to that g
 **Randomize Page** randomizes exactly what is on screen: on a parameter page, that page's values
 including its own Crispy and no depths; in a modulation view, that view's depths only.
 
+On the LooP page, Randomize Page randomizes all sixteen LooP knobs and no depths. Randomize All
+randomizes them too, along with first-level depths on Speed, Crispy and Pull; the Loop knobs take no
+modulation. Neither ever touches recorded loop audio or a take in progress.
+
 Each press replaces the previous draw rather than adding to it — existing depths are cleared first, so
 pressing twice does not accumulate more modulation than pressing once.
 
@@ -302,6 +309,9 @@ depths one level below them, where that level exists. Nothing outside that param
 **Reset Page** on a parameter page returns that page's values and its own Crispy to their
 launch state and leaves every other page and Crunchy alone. In a modulation view, it returns
 that view's depths to their launch values.
+
+Reset All, and Reset Page on the LooP page, return the LooP knobs to their defaults. Neither erases
+recorded loop audio.
 
 ---
 
@@ -573,7 +583,7 @@ a press paired with a second job under Shift:
 
 ![The MIDI Fighter Twister's 16 encoders and six side buttons, labelled with the job each one does as the preset works](assets/manual/twister-preset.png)
 
-![The same layout with Shift held: each side button's shifted press, Shift itself marked as held, Crunchy's knob reading Scene Blend, Crispy's knob reading BPM, and the knob left of Crispy reading Swing](assets/manual/twister-preset-shift.png)
+![The same layout with Shift held: each side button's shifted press, Shift itself marked as held, Crunchy's knob reading Scene Blend with its push reading LooP, Crispy's knob reading BPM, and the knob left of Crispy reading Swing](assets/manual/twister-preset-shift.png)
 
 | Button | Press | Shift + press |
 |---|---|---|
@@ -591,7 +601,17 @@ and moves the tempo while Shift is held, by the same amount whichever parameter 
 (in the plugin, tempo is mapped in the DAW instead; see Plugin, above); the same turn moves Crispy
 again the moment Shift releases. The knob left of Crispy: turning it while Shift is held moves Swing by 1
 per click, on every page and in the plugin too; with Shift released it moves its own parameter. No other
-Twister encoder has a shifted job.
+Twister encoder turn has a shifted job.
+
+Crunchy's push has one too: pushing Crunchy's knob while Shift is held presses L∞P, opening the LooP
+page, and pressed again there returns to the page you were on. With Shift released the push opens
+Crunchy's modulation as before. No other Twister push has a shifted job.
+
+On the LooP page the encoders hold the sixteen LooP knobs. Page Next presses **+** and Page Previous
+presses **V** there, with no change to the mapping. Pushing a Loop encoder records, and pushing it twice
+quickly clears that loop, as on screen. A Speed encoder's light turns red while that knob sits in the
+stop band and goes back to yellow when it leaves; the ring itself still shows only the knob's position,
+because the Twister cannot light chosen ring LEDs.
 
 A Twister row whose mappings diverge from its preset shows Restore, which reinstalls the preset's
 complete mapping (see Reading a controller row, above).
@@ -1114,3 +1134,98 @@ around whatever Room size set, tuning the tank's own resonance by hand. Zero off
 default.
 
 ---
+
+## LooP page
+
+The LooP page records the instrument into four loops and plays them back in time with it. Open it with
+the **L∞P** button beside Record (beside Freeze in the plugin). Press L∞P again to return to the page you came from. The page arrows
+never visit it. Loops keep playing, recording and following the tempo whichever page is on screen.
+
+The page has four columns, one per loop. Top to bottom each column holds **Loop**, **Speed**,
+**Crispy** and **Pull**, labelled with the loop's number: LOOP 1, SPEED1, CRISPY1, PULL1, and so on.
+Every knob is yellow.
+
+### Recording a loop
+
+Press a Loop knob to start a take. The transport must be running, or Freeze on: with the transport
+stopped and Freeze off, the press is refused with the same "Press Play before recording." notice Record
+shows. During Freeze a take works just as it does while playing, counting beats at the tempo in force. Press it again to close the
+take. The loop always lasts a whole number of beats, at least one, counted at the tempo you hear, which a
+leading loop may have bent (see Pull, below): a late press drops what came after the nearest beat, and
+an early press keeps recording until that beat. A take that is never closed
+closes itself at 15 seconds, on the most whole beats that fit. At 120 BPM, closing a take after 2.1 or
+1.9 seconds both give a 2-second, 4-beat loop.
+
+While recording, the knob shows a red dot. Once recorded, it shows the loop's waveform, a moving white
+playhead, and, while Crispy is up, the grain being played.
+
+Pressing the Loop knob of a recorded loop silences it at once and starts a new take that replaces it.
+
+**Clearing.** Press a Loop knob twice within 0.3 seconds to empty that loop, whatever it was doing. This
+works with a mouse double click, a double tap, or a double push on a controller. The first press still
+acts at once, as a single press does.
+
+**V and +.** Where other pages have the page arrows, the LooP page has two buttons, **V** and **+**. With
+V chosen, the default, a take holds the instrument alone. With + chosen, it holds the instrument and the
+other three loops as you hear them, so you can bounce loops into one another. A take never holds its
+own loop. The choice applies to takes started after it. A controller's Page Previous and Page Next
+press V and + on this page.
+
+### Loop: volume
+
+Turning a Loop knob sets how loud its loop plays, from silent fully left to the level it was recorded at
+fully right, the default. It takes no modulation and never changes the recording, its beats or the
+tempo. However loud the four loops and the instrument are together, the app's output never goes above
+the loudest the instrument can play alone.
+
+### Speed: rate and direction
+
+Speed plays the loop at ×1 at the centre (the default) and up to ×4 fully right. Turned left it slows
+the loop, stops it in a band around a quarter of the knob's travel, then plays it in reverse, ×1 at an
+eighth of the travel and ×4 fully left. Nothing jumps along the way. Two red bars on the knob mark the
+stop band's edges, and on a MIDI Fighter Twister a Speed encoder's light turns red while it is in the
+band.
+
+A stopped loop is silent and does not lead the tempo, so parking a leading loop in the band hands the
+tempo back to the BPM slider.
+
+Modulation skips the band. With the knob outside it, a modulation sweep passes through the stop
+without lingering. With the knob inside it, the loop stays stopped whatever modulation does. Playback
+faster than ×1 is filtered so it does not alias.
+
+### Crispy: grains
+
+At zero, the loop plays whole. Turned up, it plays the loop as short overlapping grains. Each step
+halves the grain length, from half the loop down to a 128th of it. Each grain starts from its own place
+in the loop, moved on a little each pass and scrambled by the same scramble Crispy and Crunchy use on
+the other pages. At low settings grains stay near their places; at full they come from anywhere. Grain
+loudness is scrambled the same way, varying more as Crispy rises, and never goes above the Loop knob's
+volume. A grain that reaches the end of the recording slows through a stop and finishes in the other
+direction. LooP's Crispy affects only its own loop, and no other Crispy, nor Crunchy, affects it.
+
+### Pull: follow or lead the tempo
+
+At the centre, the default, a loop and the tempo ignore each other.
+
+**Turned right, the loop follows.** Its playback rate moves towards the one that fits its beats to the
+current tempo, with Speed still multiplying it. A loop that would need more than ×4 to keep up halves
+its rate as many times as it takes to fit, so it stays on the beat at half time, quarter time or slower.
+
+**Turned left, the loop leads.** The tempo moves towards the one at which the loop, at its current
+Speed, lasts exactly its beats. The envelopes, the stepped random sources, Swing and the MIDI clock
+the app sends all follow the bent tempo. The BPM slider keeps its own value, and its text adds the
+loops' tempo, for example "120 BPM, loops 150". Several leading loops share the tempo, each weighted by
+how far its Pull is turned. The tempo stays between 30 and 300 BPM. When no loop leads any more, the
+clock eases back, never running backwards, until its beats line up again in pairs with the BPM slider's
+own clock, so Swing's long and short beats stay where they were. Pressing Play always starts the clock on
+the BPM slider's beat.
+
+An empty loop neither leads nor follows, and Crispy never changes the tempo. When the tempo comes from
+outside, from incoming MIDI clock or from the DAW in the plugin, loops can still follow but cannot lead.
+
+### Transport, patches and the plugin
+
+Stop closes any take on the whole beats it has, discarding a take shorter than one beat, silences every
+loop and holds the playheads; Play resumes them. Freeze keeps
+loops playing and lets them record, and a take already recording when you press Freeze carries on. Loop audio is not saved in patches; the LooP knobs are. In the plugin, each LooP knob is
+a host parameter you can automate, and the session saves them.

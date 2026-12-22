@@ -125,6 +125,7 @@
 #include "synth/AppContext.hpp"
 #include "synth/AppRegistry.hpp"
 #include "synth/Engine.hpp"
+#include "synth/EngineRateHost.hpp"
 #include "synth/MasterClock.hpp"
 #include "synth/ParameterModulation.hpp"
 
@@ -849,6 +850,7 @@ private:
 
     std::chrono::steady_clock::time_point startTime_;
     synth::Engine<synth_froggers::FroggersApp> engine_;
+    synth::EngineRateConverter engineRate_;
 
     // Owns every controller row's MIDI ports through one MidiConnectionManager,
     // exactly as synth_runtime::Runtime<App> owns one for the standalone

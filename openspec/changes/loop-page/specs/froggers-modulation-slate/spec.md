@@ -29,5 +29,5 @@ The app SHALL provide exactly two randomize affordances: **Randomize All** (glob
 
 #### Scenario: Randomizing never disturbs a take
 - **WHEN** either affordance is pressed, on any page, with loops recorded and one recording
-- **THEN** every recorded sample is unchanged and every loop is still empty, recording, playing or layering as it was
+- **THEN** every recorded sample is unchanged and every loop is still empty, recording or playing as it was
 - Check: not yet delivered

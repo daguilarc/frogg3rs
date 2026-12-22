@@ -588,6 +588,73 @@ TEST_CASE(twister_row_saved_before_the_shifted_turn_gains_it_on_restore) {
 // unconfirmed on hardware. The Twister is the positive control: its port
 // carries one name per direction, which is why the same whole-string rule has
 // always paired it.
+// R46 (openspec/changes/loop-page): a Twister row saved before Crunchy's
+// push gained L∞P under Shift keeps its old push, shows it no longer matches
+// the preset, and gains the shifted push when Restore is pressed.
+TEST_CASE(twister_row_saved_before_the_shifted_push_gains_it_on_restore) {
+    const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
+    const std::vector<synth::ControllerWizardDescriptor> registry = synth::MakeControllerWizardRegistry(catalog);
+    std::unique_ptr<synth::ControllerWizard> wizard = synth::MakeControllerWizard(registry, "froggers.twister");
+    REQUIRE_TRUE(wizard != nullptr);
+    std::unique_ptr<synth::ControllerConfigForm> form = wizard->ConfigForm();
+    REQUIRE_TRUE(form != nullptr);
+    const synth::WizardGenerationContext context{
+        .name = "Twister",
+        .input = {.identifier = "twister.in", .name = "Midi Fighter Twister"},
+        .output = {.identifier = "twister.out", .name = "Midi Fighter Twister"}};
+    synth::WizardGenerationResult result = wizard->GenerateProfile(*form, context);
+    REQUIRE_TRUE(static_cast<bool>(result));
+    synth::MidiControllerSlot slot = std::move(*result.controller);
+
+    // Reproduce a row saved before R46: no push carries a shifted job.
+    REQUIRE_TRUE(slot.config.encoderInput.has_value());
+    std::size_t shiftedBefore = 0;
+    for (synth::EncoderMidiMapping& push : slot.config.encoderInput->pushes) {
+        if (push.shiftedJob != synth::EncoderShiftedJob::None) ++shiftedBefore;
+        push.shiftedJob = synth::EncoderShiftedJob::None;
+        push.shiftedAppAction.clear();
+    }
+    REQUIRE_TRUE(shiftedBefore == 1);
+
+    synth::MidiInstrumentConfig backing;
+    REQUIRE_TRUE(backing.AddController(std::move(slot)));
+    synth::MidiConnectionState connection;
+    connection.controllers.push_back({});
+    synth::runtime_ui::ControllersPageCallbacks callbacks;
+    callbacks.instrumentSnapshot = [&] { return backing; };
+    callbacks.connectionState = [&] { return connection; };
+    callbacks.enumerateDevices = [] { return synth::MidiDeviceList{}; };
+    callbacks.commitInstrument = [&](synth::MidiInstrumentConfig out) {
+        backing = std::move(out);
+        return true;
+    };
+    callbacks.saveRuntimeConfiguration = [] { return true; };
+    callbacks.setStatus = [](std::string) {};
+    callbacks.layouts = registry;
+    callbacks.messageCatalog = synth::MakeUISystemMessageChoices(catalog);
+
+    synth::runtime_ui::ControllersPageSurface surface(callbacks);
+    surface.MarkDirty();
+    surface.RefreshOnTick();
+    REQUIRE_TRUE(!surface.ViewModel().Controllers()[0].matchesWizardProfile);
+
+    surface.DispatchAction(synth::ui::Action::WithValue(
+        synth::runtime_ui::Actions::kControllerRestore,
+        synth::runtime_ui::NodeIds::ControllerActionToken(0, "Twister")));
+    REQUIRE_TRUE(surface.StatusText() == "Restored controller");
+    REQUIRE_TRUE(surface.ViewModel().Controllers()[0].matchesWizardProfile);
+    REQUIRE_TRUE(backing.controllers[0].config.encoderInput.has_value());
+    std::size_t shiftedAfter = 0;
+    for (const synth::EncoderMidiMapping& push : backing.controllers[0].config.encoderInput->pushes) {
+        if (push.shiftedJob == synth::EncoderShiftedJob::None) continue;
+        ++shiftedAfter;
+        REQUIRE_TRUE(push.position == synth_froggers::kFroggersCrunchySlot);
+        REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::AppAction);
+        REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kLoopPage);
+    }
+    REQUIRE_TRUE(shiftedAfter == 1);
+}
+
 TEST_CASE(launchpad_presets_pair_with_the_port_names_a_host_reports) {
     struct HostPorts {
         const char* wizardId;

@@ -133,6 +133,13 @@ struct Fixture {
 // Diego loses the requested depth law if amounts are sampled in knob space,
 // or entropy is shared. Green: every finite script is consumed in order and
 // independent long-double coordinates reach the existing public curve.
+// What one Randomize All press reaches at the first level: the six pages'
+// 84 parameters, then LooP's Speed, Crispy and Pull on four loops (R17 to
+// R19 in openspec/changes/loop-page/proposal.md). LooP's 16 knob values are
+// drawn after the pages' values.
+constexpr std::size_t kRandomizedTargets = kFroggersPageCount * kFroggersParamsPerBank + 3 * dsp::kLoopColumns;
+constexpr std::size_t kLoopKnobs = 4 * dsp::kLoopColumns;
+
 struct RandomEvents {
     struct Event { char kind; std::size_t maximum; double value; };
     std::vector<Event> events;
@@ -186,15 +193,17 @@ struct RandomEvents {
             for (std::size_t slot = 0; slot < kFroggersParamsPerBank; ++slot) Value(0.3f);
             if (bank < crispyCount) Value(0.3f);
         }
+        for (std::size_t slot = 0; slot < kLoopKnobs; ++slot) Value(0.3f);
         const std::size_t selected = std::count_if(counts.begin(), counts.end(), [](auto c) { return c > 0; });
         // Counts are specified in target-pick order; zeroes are unselected.
-        const std::size_t within = 4 * selected >= face * 85 ? 4 * selected - face * 85 : 0;
-        REQUIRE_TRUE(within < 85 && (face * 85 + within) / 4 == selected);
-        Index(85, within);
+        constexpr std::size_t kOutcomes = kRandomizedTargets + 1;
+        const std::size_t within = 4 * selected >= face * kOutcomes ? 4 * selected - face * kOutcomes : 0;
+        REQUIRE_TRUE(within < kOutcomes && (face * kOutcomes + within) / 4 == selected);
+        Index(kOutcomes, within);
         std::size_t picked = 0;
         for (auto count : counts) {
             if (count == 0) continue;
-            Index(84 - picked++, 0);
+            Index(kRandomizedTargets - picked++, 0);
             Target(eligible, 1, 0, count);
         }
         Index(std::size_t{1} << 32, (std::size_t{1} << 32) - 1);
@@ -1107,8 +1116,8 @@ TEST_CASE(randomize_all_with_the_densest_count_fills_every_reached_parameter_fro
 
     // Highest face and highest within-face draw select every connected source.
     RandomEvents feed;
-    feed.PageAll(3, 13, std::vector<std::size_t>(84, 13), 2);
-    feed.PageAll(3, 13, std::vector<std::size_t>(84, 13), 2);
+    feed.PageAll(3, 13, std::vector<std::size_t>(kRandomizedTargets, 13), 2);
+    feed.PageAll(3, 13, std::vector<std::size_t>(kRandomizedTargets, 13), 2);
     feed.Bind(fx.manager);
 
     // The ceiling this test computes from the code's own counts, not a
@@ -1782,9 +1791,10 @@ TEST_CASE(geometric_depth_sampling_excludes_page_depths_and_top_level_values) {
     RandomEvents values;
     values.Index(4, 2);
     values.Coin(0.1f); // no Crispy banks
-    for (std::size_t target = 0; target < 84; ++target) values.Value(0.37f);
-    values.Index(85, 0);
-    for (std::size_t i = 0; i < 42; ++i) values.Index(84 - i, 0);
+    for (std::size_t target = 0; target < 84 + kLoopKnobs; ++target) values.Value(0.37f);
+    values.Index(kRandomizedTargets + 1, 0);
+    // Face 2 with the lowest draw selects half the outcomes, rounded down.
+    for (std::size_t i = 0; i < 2 * (kRandomizedTargets + 1) / 4; ++i) values.Index(kRandomizedTargets - i, 0);
     values.Index(std::size_t{1} << 32, 17);
     values.Bind(top.manager);
     REQUIRE_TRUE(!RandomizeAll(top.manager, topView, top.model, top.slate).partial);
@@ -1884,8 +1894,8 @@ TEST_CASE(quartile_controls_target_coverage_not_sources_per_target) {
     fx.StepOnce(true);
     FroggersModulationDrillIn view(fx.model.BankAt(FroggersBankId::Reverb));
     for (std::size_t face : {0u, 1u, 2u, 3u, 3u, 0u}) {
-        const std::size_t selected = (face * 85 + 84) / 4;
-        std::vector<std::size_t> counts(84, 0);
+        const std::size_t selected = (face * (kRandomizedTargets + 1) + kRandomizedTargets) / 4;
+        std::vector<std::size_t> counts(kRandomizedTargets, 0);
         for (std::size_t i = 0; i < selected; ++i) counts[i] = 2;
         RandomEvents feed;
         feed.PageAll(face, 15, counts);
@@ -1899,6 +1909,11 @@ TEST_CASE(quartile_controls_target_coverage_not_sources_per_target) {
                 REQUIRE_TRUE(count == 0 || count == 2);
                 observed += count != 0;
             }
+        for (std::size_t slot = dsp::kLoopColumns; slot < kLoopKnobs; ++slot) {
+            auto count = CountModulatingSources(fx.model.LoopParameterAtSlot(slot));
+            REQUIRE_TRUE(count == 0 || count == 2);
+            observed += count != 0;
+        }
         REQUIRE_TRUE(observed == selected);
     }
 }
@@ -1975,7 +1990,7 @@ TEST_CASE(randomize_all_does_not_override_a_held_gestures_scene_centers) {
     synth::Parameter& parameter = fx.model.PageParameter(FroggersBankId::Reverb, 0);
     fx.manager.SelectGesture(0);
     RandomEvents feed;
-    feed.PageAll(3, 15, std::vector<std::size_t>(84, 15));
+    feed.PageAll(3, 15, std::vector<std::size_t>(kRandomizedTargets, 15));
     feed.Bind(fx.manager);
     REQUIRE_TRUE(!RandomizeAll(fx.manager, drillIn, fx.model, fx.slate).partial);
     feed.Done();

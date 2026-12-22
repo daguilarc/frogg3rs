@@ -401,6 +401,40 @@ TEST_CASE(source_six_visualizer_color_matches_its_own_registered_metadata_color)
 // fall strictly from source 1 to source 6. The six pairs are printed so
 // the ledger carries the numbers.
 // -----------------------------------------------------------------------
+// Random S&H 6's first round after the transport starts waits at a value
+// drawn when the source was built, not at the bottom of its range; the same
+// launch salt draws the same value, and eight salts draw eight values.
+TEST_CASE(random_sh_six_first_round_starts_from_a_drawn_value) {
+    constexpr FroggersModulationSlate::VcoDrive kSilent{0.5f, 0.5f, 0.0f};
+    const float bottom = dsp::ShapeSpread(0.0f, 0.25f);
+    const auto firstWait = [&](std::uint32_t salt) {
+        synth::ParameterManager manager;
+        FroggersParameterModel model;
+        FroggersModulationSlate slate{salt};
+        model.Init(manager);
+        slate.Init(model.Group());
+        slate.Prepare(48000.0);
+        slate.PrepareBlockClock((120.0 / 60.0) / 48000.0);
+        slate.Step(kSilent, kSilent, kSilent, 0.0);
+        const float start = slate.RandomSh6OutputForTest();
+        // Still waiting a tenth of a second later (a round's wait is seconds long).
+        for (int sample = 1; sample < 4800; ++sample) {
+            slate.Step(kSilent, kSilent, kSilent, static_cast<double>(sample) * (120.0 / 60.0) / 48000.0);
+        }
+        REQUIRE_TRUE(slate.RandomSh6OutputForTest() == start);
+        return start;
+    };
+    std::vector<float> starts;
+    for (std::uint32_t salt = 1; salt <= 8; ++salt) {
+        const float start = firstWait(salt);
+        REQUIRE_TRUE(start != bottom);
+        REQUIRE_TRUE(firstWait(salt) == start);
+        starts.push_back(start);
+    }
+    std::sort(starts.begin(), starts.end());
+    REQUIRE_TRUE(std::adjacent_find(starts.begin(), starts.end()) == starts.end());
+}
+
 TEST_CASE(random_sh_sources_rank_by_anomaly) {
     Fixture fx;
     constexpr FroggersModulationSlate::VcoDrive kSilent{0.5f, 0.5f, 0.0f};

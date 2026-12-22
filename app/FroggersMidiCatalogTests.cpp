@@ -297,6 +297,12 @@ TEST_CASE(midi_app_action_walk_moves_the_state_the_screen_moves) {
             PushAppAction(rig, ix, 0.0f);
             const std::size_t expected = static_cast<std::size_t>(std::stoul(entry.value));
             RequireForAction(entry, app.ActivePageIndex() == expected, "must select the named page");
+        } else if (entry.action == synth_froggers::FroggersActions::kLoopPage) {
+            PushAppAction(rig, ix, 0.0f);
+            RequireForAction(entry,
+                             synth_froggers::FroggersVisiblePageIndex(rig.Engine().Context()) ==
+                                 synth_froggers::kFroggersLoopPageIndex,
+                             "must show the LooP page");
         } else if (entry.action == synth_froggers::FroggersActions::kSceneSelect) {
             PushAppAction(rig, ix, 0.0f);
             const float expected = entry.value == "0" ? 0.0f : 1.0f;
@@ -398,6 +404,7 @@ TEST_CASE(catalog_names_every_front_screen_action) {
         synth_froggers::FroggersActions::kPageSelect,    synth_froggers::FroggersActions::kPagePrevious,
         synth_froggers::FroggersActions::kPageNext,      synth_froggers::FroggersActions::kSceneSelect,
         synth_froggers::FroggersActions::kBpm,           synth_froggers::FroggersActions::kSwing,
+        synth_froggers::FroggersActions::kLoopPage,
     };
     // kSwingTurn       -- what an encoder turn aimed at kSwing dispatches, not a listed action.
     // kSceneBlend      -- offered as the library's own analog Scene Blend kind, not an app action.
@@ -473,8 +480,8 @@ TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls)
     REQUIRE_TRUE(twister.config.encoderInput->pushes.size() == 16);
 
     // Exactly three Twister turns carry a shifted job: Crunchy's, Scene
-    // blend; Crispy's, Tempo; and the one left of Crispy's, Swing. Every other turn and every push carries
-    // none.
+    // blend; Crispy's, Tempo; and the one left of Crispy's, Swing. Every other turn carries none. Exactly one push does:
+    // Crunchy's, L∞P (R46); every other push carries none.
     std::size_t twisterShiftedTurnCount = 0;
     std::optional<synth::EncoderShiftedJob> crunchyShiftedJob;
     std::optional<synth::EncoderShiftedJob> crispyShiftedJob;
@@ -507,9 +514,17 @@ TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls)
     std::cout << "Twister Crispy slot (" << synth_froggers::kFroggersCrispySlot
               << ") shiftedJob == TempoBpm: "
               << (*crispyShiftedJob == synth::EncoderShiftedJob::TempoBpm) << "\n";
+    std::size_t twisterShiftedPushCount = 0;
     for (const synth::EncoderMidiMapping& push : twister.config.encoderInput->pushes) {
-        REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::None);
+        if (push.position == synth_froggers::kFroggersCrunchySlot) {
+            REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::AppAction);
+            REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kLoopPage);
+            ++twisterShiftedPushCount;
+        } else {
+            REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::None);
+        }
     }
+    REQUIRE_TRUE(twisterShiftedPushCount == 1);
 
     REQUIRE_TRUE(!twister.config.analogInput.has_value());
     REQUIRE_TRUE(twister.config.openSysEx.empty());
@@ -778,6 +793,54 @@ TEST_CASE(twister_shift_turns_the_knob_left_of_crispy_into_swing) {
     turn(parameterBefore > 0.5f ? 63 : 65);
     REQUIRE_TRUE(app.SwingPercent() == synth_froggers::kFroggersSwingMax);
     REQUIRE_TRUE(slot13() != parameterBefore);
+}
+
+// ---------------------------------------------------------------------------
+// twister_shift_and_crunchys_push_press_the_loop_button
+// ---------------------------------------------------------------------------
+//
+// R46 (openspec/changes/loop-page): with Shift held, pushing Crunchy's
+// encoder (encoder 16: channel 1 CC 15 on the Twister) presses L∞P, which
+// opens the LooP page and, pressed again there, returns to the page before.
+// With Shift released the same push is Crunchy's ordinary push, which opens
+// its modulation view and leaves the page alone.
+TEST_CASE(twister_shift_and_crunchys_push_press_the_loop_button) {
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("twister_shift_crunchy_push"));
+    rig.RunBlocks(4);
+    synth_froggers::FroggersApp& app = rig.Application();
+
+    const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
+    const synth::MidiAppDeviceDefault& twister = RequireDeviceDefault(catalog, "froggers.twister");
+    synth::MidiControllerSlot slot;
+    slot.name = twister.id;
+    slot.kind = twister.kind;
+    slot.config = twister.config;
+    synth::MidiInstrumentConfig instrument;
+    REQUIRE_TRUE(instrument.AddController(std::move(slot)));
+    rig.InstallInstrumentForTest(std::move(instrument));
+
+    const auto page = [&rig] { return synth_froggers::FroggersVisiblePageIndex(rig.Engine().Context()); };
+    const auto pushCrunchy = [&rig] {
+        rig.SendMidi(0, synth::BasicMidi::CC(0, 1, 15, 127));
+        rig.SendMidi(0, synth::BasicMidi::CC(0, 1, 15, 0));
+        rig.RunBlocks(kSettleBlocks);
+    };
+    const std::size_t pageBefore = page();
+    REQUIRE_TRUE(pageBefore != synth_froggers::kFroggersLoopPageIndex);
+    REQUIRE_TRUE(app.DrillLevel() == 0);
+
+    rig.SendMidi(0, synth::BasicMidi::CC(0, 3, 13, 127));  // Shift down
+    pushCrunchy();
+    REQUIRE_TRUE(page() == synth_froggers::kFroggersLoopPageIndex);
+    REQUIRE_TRUE(app.DrillLevel() == 0);
+    pushCrunchy();
+    REQUIRE_TRUE(page() == pageBefore);
+    REQUIRE_TRUE(app.DrillLevel() == 0);
+
+    rig.SendMidi(0, synth::BasicMidi::CC(0, 3, 13, 0));  // Shift up
+    pushCrunchy();
+    REQUIRE_TRUE(page() == pageBefore);
+    REQUIRE_TRUE(app.DrillLevel() == 1);
 }
 
 // ---------------------------------------------------------------------------

@@ -52,6 +52,7 @@
 // `context_->uiBus`); it carries no command of its own.
 
 #include "synth/DspBuffers.hpp"
+#include "synth/DspEngineRate.hpp"
 #include "FroggersModulation.hpp"
 #include "FroggersParameters.hpp"
 #include "FroggersTransferFunctionVisualizer.hpp"
@@ -281,6 +282,8 @@ enum class FroggersCommand : std::size_t {
     kRandomizePage,
     kResetAll,
     kResetPage,
+    // Selects the LooP page (openspec/specs/froggers-loop-page).
+    kLoopPage,
 };
 
 // The Swing slider's range in percent, shared with the MIDI catalog, and the
@@ -373,6 +376,10 @@ public:
         // for the input alone. Set for every host: the page is called Audio
         // in the standalone as much as in the browser.
         config.audioPageTitle = "Audio I/O";
+        // Above 48 kHz the engine runs at a reduced rate so its work stops
+        // growing with the device rate (R24 to R26 in
+        // openspec/changes/loop-page/proposal.md).
+        config.reduceEngineRateAbove48k = true;
         // One input channel is requested. That alone never means an input is
         // actually available to the operator: requesting any nonzero count
         // also opens a platform-default input device at launch, before any
@@ -596,6 +603,15 @@ public:
         drive_.SetSampleRate(sampleRate_);  // Tone's coefficient is per sample.
         delay_.SetSampleRate(sampleRate_);  // Also (re)configures wetLimiterL/R's coeffs, see dsp/Delay.hpp.
         outputLimiter_.Configure(sampleRate_);  // The limiter's attack/release coefficients are sample-rate-dependent.
+        // The loops run at the device rate, after the decimator (design.md,
+        // "Signal path"), and so does the limiter after their sum.
+        loops_.SetSampleRate(hostSampleRate_);
+        // An instant attack: four full loops and the instrument can sum to
+        // several times full scale, and a gain that lagged each peak by the
+        // master's 1 ms would leave the last-guard clamp to hard-clip them.
+        // Released at the shared rate, so it does not pump.
+        loopSumLimiter_.Configure(hostSampleRate_, dsp::OutputLimiter::kDefaultThreshold, dsp::kSharedCeiling,
+                                  kLoopLimiterAttackSeconds, dsp::kSharedReleaseSeconds);
         filterChain_.Configure(sampleRate_);  // The Filter page's own limiter's coeffs, same reason.
         reverb_.Configure(sampleRate_);  // Reverb's own wetLimiter coeffs, same reason.
         driveBlendPhase_.Configure(sampleRate_);  // This stage's own outputLimiter coeffs, same reason.
@@ -884,7 +900,34 @@ public:
     // (Engine::MessageThreadTick's own comment). Prepares the next part of
     // the capture buffer (PrepareNextCaptureBufferPart() below) so a long
     // take's zeroing never lands on the UI thread in one block.
-    void MessageThreadTick() { PrepareNextCaptureBufferPart(); }
+    void MessageThreadTick() {
+        // Leading is switched off while the tempo comes from outside: MIDI
+        // clock received, or a DAW's tempo in the plugin, which engages the
+        // same receive-clock setting (FroggersPluginProcessor.cpp).
+        externalTempo_.store(FroggersExternallyClocked(context_), std::memory_order_relaxed);
+        PrepareNextCaptureBufferPart();
+        PrepareLoopMemoryPart();
+    }
+
+    // LooP's storage (about 40 MB) is allocated and touched on the message
+    // thread in parts, starting the first time it is asked for, so a player
+    // who never opens LooP never pays for it. A take is refused until it is
+    // ready. The engine never runs above synth::kEngineRateCeilingHz, so
+    // that rate sizes it once for every device rate.
+    void RequestLoopMemory() { loopMemoryRequested_.store(true, std::memory_order_release); }
+    bool LoopMemoryReady() const { return loops_.Ready(); }
+    // Samples on the loop path the last-guard clamp had to change (tests).
+    std::uint64_t LoopClampedSamples() const { return loopClampedSamples_.load(std::memory_order_relaxed); }
+    // What the loops read from their knobs this block (tests).
+    std::array<dsp::LoopKnobs, dsp::kLoopColumns> LoopKnobsNow() { return ReadLoopKnobs(); }
+    // The bent clock's offset from the master clock, in quarter notes.
+    double BentClockOffset() const { return bentClock_.Offset(); }
+    const dsp::LoopBank& Loops() const { return loops_; }
+    static const char* RecordRefusalText() { return kRecordRefusalReason; }
+    // The tempo leading loops set, for the BPM readout; 0 while none leads.
+    float LoopTempoBpm() const { return loopTempoShown_.load(std::memory_order_relaxed); }
+    // Surface: true once after a refused take, so it shows the notice.
+    bool TakeLoopRefusal() { return loopTakeRefused_.exchange(false, std::memory_order_acq_rel); }
 
     // How many takes exportEncoder_'s worker has actually encoded --
     // test-only, same "TestXxx() convention read-only, measurement not
@@ -970,17 +1013,35 @@ public:
             // press while drilled in is a no-op, not a silent exit from the
             // drill.
             if (drillIn_->Level() == 0) {
-                SelectPage(FroggersBankAtDisplayPosition((FroggersDisplayPosition(activePageIx_) + kFroggersPageCount - 1) % kFroggersPageCount));
+                // On the LooP page this press is V: takes hear the instrument
+                // alone (R39). Controller mappings are unchanged.
+                if (loopPageActive_) {
+                    loops_.SetTakesHearLoops(false);
+                } else {
+                    SelectPage(FroggersBankAtDisplayPosition((FroggersDisplayPosition(activePageIx_) + kFroggersPageCount - 1) % kFroggersPageCount));
+                }
             }
             break;
         case FroggersCommand::kPageNext:
             if (drillIn_->Level() == 0) {
-                SelectPage(FroggersBankAtDisplayPosition((FroggersDisplayPosition(activePageIx_) + 1) % kFroggersPageCount));
+                // On the LooP page this press is +: takes also hear the other
+                // loops (R39).
+                if (loopPageActive_) {
+                    loops_.SetTakesHearLoops(true);
+                } else {
+                    SelectPage(FroggersBankAtDisplayPosition((FroggersDisplayPosition(activePageIx_) + 1) % kFroggersPageCount));
+                }
             }
             break;
         case FroggersCommand::kEncoderPress: {
             const std::size_t encoderId = static_cast<std::size_t>(value);
-            if (encoderId < kFroggersSlotsPerBank) {
+            // On the LooP page at the top level, a press on the Loop row
+            // records instead of opening modulation (froggers-loop-page,
+            // "Pressing a Loop knob records"). One interception covers the
+            // screen and every controller.
+            if (loopPageActive_ && drillIn_->Level() == 0 && encoderId < dsp::kLoopColumns) {
+                PressLoop(encoderId);
+            } else if (encoderId < kFroggersSlotsPerBank) {
                 drillIn_->PressEncoder(static_cast<synth::PhysicalEncoderId>(encoderId));
             }
             break;
@@ -989,7 +1050,7 @@ public:
         case FroggersCommand::kRandomizePage: {
             const bool partial = static_cast<FroggersCommand>(command) == FroggersCommand::kRandomizeAll
                 ? RandomizeAll(*context_->parameterManager, *drillIn_, parameters_, modulation_).partial
-                : RandomizePage(*context_->parameterManager, *drillIn_).partial;
+                : RandomizePage(*context_->parameterManager, *drillIn_, &parameters_.LoopBank()).partial;
             randomizePartialThisBlock_ = randomizePartialThisBlock_ || partial;
             randomizeRanThisBlock_ = true;
             recomputeNeeded_ = true;
@@ -1002,6 +1063,9 @@ public:
         case FroggersCommand::kResetPage:
             ResetPage(*context_->parameterManager, *drillIn_, parameters_);
             recomputeNeeded_ = true;
+            break;
+        case FroggersCommand::kLoopPage:
+            SelectLoopPage();
             break;
         }
     }
@@ -1121,8 +1185,29 @@ public:
         if (block.clockPlan != nullptr) {
             quarterNotesPerSample = block.clockPlan->QuarterNotesPerSample();
         }
+        // A beat in device frames, for closing a take on it. With no clock
+        // plan, 120 BPM; a take cannot start then anyway.
+        const double samplesPerBeat = quarterNotesPerSample && *quarterNotesPerSample > 0.0
+            ? 1.0 / *quarterNotesPerSample
+            : 0.5 * hostSampleRate_;
+        lastQuarterNotesPerHostSample_ = quarterNotesPerSample;
+        const bool loopsActive = loops_.AnyAudio();
+        if (!loopsActive) loops_.SkipFrames(block.numFrames);
+        auto loopKnobs = loopsActive ? ReadLoopKnobs() : std::array<dsp::LoopKnobs, dsp::kLoopColumns>{};
+        ShowParkedSpeedKnobs();
+        // The BPM slider's tempo (or the outside tempo), which loops that
+        // lead bend away from (design.md, "The bent clock").
+        const double hostQuarterNotesPerSample = quarterNotesPerSample.value_or(0.0);
+        const double baseBpm = hostQuarterNotesPerSample > 0.0
+            ? hostQuarterNotesPerSample * 60.0 * static_cast<double>(hostSampleRate_)
+            : synth::MasterClock::kDefaultTempoBpm;
+        const bool externalTempoNow = externalTempo_.load(std::memory_order_relaxed);
         if (quarterNotesPerSample) *quarterNotesPerSample /= kEngineFactor;
-        modulation_.PrepareBlockClock(quarterNotesPerSample);
+        // Random S&H 6 takes the tempo at the block's start; times 1.0,
+        // exactly, while no loop has led.
+        std::optional<double> blockClockRate = quarterNotesPerSample;
+        if (blockClockRate) *blockClockRate *= lastBendRatio_;
+        modulation_.PrepareBlockClock(blockClockRate);
 
         const float swing = SwingPercent() / 100.0f;
 
@@ -1157,9 +1242,28 @@ public:
             // quarter notes falls (dsp/Swing.hpp).
             const std::optional<double> transportQuarterNotes =
                 TransportQuarterNotesAt(block, absoluteOutputSample);
+            // LooP: leading loops bend the clock the gate, the stepped
+            // sources and Swing read. With no loop ever having led, the
+            // offset is exactly 0 and the ratio exactly 1, so these reads are
+            // bit-identical to the master clock's.
+            if (loopsActive) loopKnobs = ReadLoopKnobs();
+            const dsp::LoopBank::Lead lead = loopsActive && !externalTempoNow
+                ? loops_.LeadTempo(loopKnobs, baseBpm)
+                : dsp::LoopBank::Lead{baseBpm, false};
+            const double bendRatio = lead.leading ? lead.bpm / baseBpm : 1.0;
+            if (transportQuarterNotes.has_value()) {
+                // While no loop has led since the transport started, the bent
+                // clock is the master clock (spec, "The tempo can bend").
+                if (!wasTransportRunning_) bentClock_.Reset();
+                bentClock_.Advance(lead.leading, bendRatio, hostQuarterNotesPerSample);
+            }
+            lastBendRatio_ = bendRatio;
+            loopTempo_ = lead.leading ? lead.bpm : 0.0;
+            std::optional<double> bentQuarterNotes = transportQuarterNotes;
+            if (bentQuarterNotes) *bentQuarterNotes += bentClock_.Offset();
             bool gateOpen = false;
             if (transportQuarterNotes.has_value()) {
-                const double position = swingClock_.Position(*transportQuarterNotes, swing);
+                const double position = swingClock_.Position(*bentQuarterNotes, swing);
                 const double phase = position - std::floor(position);
                 gateOpen = phase >= 0.0 && phase < 0.5;
             } else {
@@ -1431,8 +1535,8 @@ public:
                         RoutedKnob(FroggersBankId::Audio, AudioSlot(voice, VcoSlotRole::PhaseMod))};
                 };
                 if (transportRunningNow) {
-                    auto position = transportQuarterNotes;
-                    if (position && quarterNotesPerSample) *position += phase * *quarterNotesPerSample;
+                    auto position = bentQuarterNotes;
+                    if (position && quarterNotesPerSample) *position += phase * *quarterNotesPerSample * bendRatio;
                     if (position) position = swingClock_.Position(*position, swing);
                     modulation_.Step(vcoDrive(0), vcoDrive(1), vcoDrive(2), position,
                         externalAudioInputView.SampleOrSilence(0, frame));
@@ -1454,9 +1558,30 @@ public:
             }
             // Reconstruction can overshoot even bounded engine samples.
             // Enforce the device's full-scale bound after the final filter.
-            const dsp::StereoSample sample{
+            const dsp::StereoSample instrument{
                 std::clamp(GuardOutputSample(output[0]), -1.0f, 1.0f),
                 std::clamp(GuardOutputSample(output[1]), -1.0f, 1.0f)};
+            // LooP: a take records the instrument alone (the tap is before
+            // the sum, so a loop never records another loop), then the sum
+            // goes through its own limiter and the same full-scale bound.
+            // With every loop empty this is skipped and the output is
+            // bit-identical to the instrument's.
+            dsp::StereoSample sample = instrument;
+            if (loopsActive) {
+                const dsp::StereoSample loopSum =
+                    loops_.Process(instrument, loopKnobs, samplesPerBeat / bendRatio, transportRunningNow, freezeLatchedNow,
+                                   lead.bpm);
+                // No make-up gain here: the instrument already has its own,
+                // and this limiter's ceiling is full scale.
+                const dsp::StereoSample limited =
+                    loopSumLimiter_.Process(dsp::StereoSample{instrument.l + loopSum.l, instrument.r + loopSum.r});
+                // The limiter is what keeps the sum in bounds; the clamp below
+                // is only a last guard, and this counts any sample it changes.
+                if (std::fabs(limited.l) > 1.0f || std::fabs(limited.r) > 1.0f)
+                    loopClampedSamples_.fetch_add(1, std::memory_order_relaxed);
+                sample = {std::clamp(GuardOutputSample(limited.l), -1.0f, 1.0f),
+                          std::clamp(GuardOutputSample(limited.r), -1.0f, 1.0f)};
+            }
 
             // DIAGNOSTIC (2026-08-07), OFF unless FROGG3RS_STOP_DIAG is set
             // in the environment -- see stopDiagBlocks_'s own comment. Tracks
@@ -1538,6 +1663,21 @@ public:
         // audio-thread writes into recordBuffer_ (if any, this block) are
         // done, so a waiting ArmRecording() may proceed.
         recordWriterInBlock_.store(false, std::memory_order_seq_cst);
+
+        // MIDI clock sent to other gear follows the bent beat through a
+        // smoothed tempo, re-anchored to the bent position every block so it
+        // never drifts from the app's beat; it is not swung (design.md, "The
+        // bent clock"). While no loop has ever led this hands over exactly 0
+        // and 1, which leave the output as it was.
+        if (context_->masterClock != nullptr && block.numFrames > 0) {
+            const double blockSeconds = static_cast<double>(block.numFrames) / static_cast<double>(hostSampleRate_);
+            const double alpha = 1.0 - std::exp(-blockSeconds / kOutputTempoSmoothingSeconds);
+            outputBendRatio_ += alpha * (lastBendRatio_ - outputBendRatio_);
+            if (std::fabs(outputBendRatio_ - lastBendRatio_) < 1e-12) outputBendRatio_ = lastBendRatio_;
+            context_->masterClock->SetOutputBend(bentClock_.Offset(), outputBendRatio_);
+        }
+        // The audio thread publishes the loops' tempo; the screen reads only this.
+        loopTempoShown_.store(static_cast<float>(loopTempo_), std::memory_order_relaxed);
 
         // No once-per-block clearing step here anymore -- the single
         // clear this policy owes (fired either at the running->stopped edge
@@ -2524,6 +2664,94 @@ private:
     // for the full design rationale, and `dsp::OutputLimiter`'s own
     // definition (`dsp/Limiter.hpp`, moved out separately) for the struct itself.
     dsp::OutputLimiter outputLimiter_;
+    // LooP (openspec/specs/froggers-loop-page): the four loops, and the
+    // limiter after their sum with the instrument. Its ceiling is full
+    // scale, the most the instrument can put out alone, so loops can never
+    // leave the app louder than that (R19).
+    dsp::LoopBank loops_;
+    dsp::OutputLimiter loopSumLimiter_;
+    static constexpr float kLoopLimiterAttackSeconds = 1e-9f;  // a coefficient of exactly 0
+    std::atomic<bool> loopMemoryRequested_{false};
+    // Audio thread only: whether the LooP page is the one shown.
+    bool loopPageActive_ = false;
+    std::array<bool, dsp::kLoopColumns> speedKnobShownRed_{};
+    // Set on the audio thread when a take is refused, read and cleared by
+    // the surface, which shows the notice Record shows.
+    std::atomic<bool> loopTakeRefused_{false};
+    void PressLoop(std::size_t column) {
+        const std::optional<double> rate = lastQuarterNotesPerHostSample_;
+        // A beat of the bent clock, the one loops read.
+        const double samplesPerBeat = (rate && *rate > 0.0 ? 1.0 / *rate : 0.5 * hostSampleRate_) / lastBendRatio_;
+        // Loops record whenever they play: with the transport running, or
+        // during Freeze at the tempo in force (R47).
+        if (loops_.Press(column, samplesPerBeat, FroggersTransportIsRunning(context_) || FreezeLatched())
+            == dsp::LoopBank::PressResult::Refused) {
+            loopTakeRefused_.store(true, std::memory_order_release);
+        }
+    }
+    std::optional<double> lastQuarterNotesPerHostSample_;
+
+    // The bent clock (design.md): the offset the gate, the stepped sources
+    // and Swing add to the master clock. See dsp::BentClock.
+    dsp::BentClock bentClock_;
+    double lastBendRatio_ = 1.0;
+    double loopTempo_ = 0.0;
+    static constexpr double kOutputTempoSmoothingSeconds = 0.05;
+    double outputBendRatio_ = 1.0;
+    std::atomic<bool> externalTempo_{false};
+    std::atomic<float> loopTempoShown_{0.0f};
+    std::atomic<std::uint64_t> loopClampedSamples_{0};
+    void PrepareLoopMemoryPart() {
+        if (!loopMemoryRequested_.load(std::memory_order_acquire) || loops_.Ready()) return;
+        loops_.Allocate(synth::kEngineRateCeilingHz);
+        loops_.PrepareNextPart();
+    }
+    // Audio thread: each column's knobs, read once per block. Speed's
+    // unmodulated value is its scene-blended centre, which decides whether
+    // the knob itself sits in the stop band (R35).
+    // A LooP knob as set by hand and scene blend, before modulation.
+    float KnobSet(dsp::LoopRow row, std::size_t column, const synth::SceneState& scene) {
+        synth::Parameter& knob = parameters_.LoopParameter(row, column);
+        return knob.SceneCenter(scene.leftScene)
+            + scene.blend * (knob.SceneCenter(scene.rightScene) - knob.SceneCenter(scene.leftScene));
+    }
+    float SpeedKnobSet(std::size_t column, const synth::SceneState& scene) {
+        return KnobSet(dsp::LoopRow::Speed, column, scene);
+    }
+
+    // R44: a Speed knob in the stop band is red on a colour controller and
+    // its page colour otherwise; the screen keeps its own colour. Once per
+    // block, touching a parameter only when its state changes.
+    void ShowParkedSpeedKnobs() {
+        const synth::SceneState& scene = context_->parameterManager->Scene();
+        for (std::size_t column = 0; column < dsp::kLoopColumns; ++column) {
+            const bool parked = dsp::SpeedKnobInStopBand(SpeedKnobSet(column, scene));
+            if (parked == speedKnobShownRed_[column]) continue;
+            synth::Parameter& speed = parameters_.LoopParameter(dsp::LoopRow::Speed, column);
+            if (parked) speed.SetControllerColor(synth::Color::Red);
+            else speed.ClearControllerColor();
+            speedKnobShownRed_[column] = parked;
+        }
+    }
+
+    std::array<dsp::LoopKnobs, dsp::kLoopColumns> ReadLoopKnobs() {
+        std::array<dsp::LoopKnobs, dsp::kLoopColumns> knobs{};
+        const synth::SceneState& scene = context_->parameterManager->Scene();
+        for (std::size_t column = 0; column < dsp::kLoopColumns; ++column) {
+            const auto value = [&](dsp::LoopRow row) {
+                return parameters_.LoopParameter(row, column).CachedKnobValue(0);
+            };
+            knobs[column] = dsp::LoopKnobs{
+                // The Loop knob takes no modulation, by any route.
+                .volume = KnobSet(dsp::LoopRow::Loop, column, scene),
+                .speed = value(dsp::LoopRow::Speed),
+                .speedBase = SpeedKnobSet(column, scene),
+                .crispy = value(dsp::LoopRow::Crispy),
+                .pull = value(dsp::LoopRow::Pull),
+            };
+        }
+        return knobs;
+    }
 
     // This class's own contribution to the "every stateful
     // unit in the audio path" enumeration, COMPOSED from the members
@@ -2841,8 +3069,26 @@ private:
     // page." Called from ApplyAppCommand() above for all three page
     // commands (a direct select and both arrows, which resolve bankIx from
     // activePageIx_ before calling this).
+    // The LooP page goes through the same bank slot as the page buttons, so
+    // Sheaf publishes it as the selected bank and no page button shows
+    // selected. It is not one of the six: activePageIx_ keeps the last page,
+    // so the arrows, which do not visit LooP, move on from there.
+    void SelectLoopPage() {
+        RequestLoopMemory();
+        // Pressed again, the LooP button returns to the page shown before
+        // it (R41).
+        if (loopPageActive_) {
+            SelectPage(activePageIx_);
+            return;
+        }
+        loopPageActive_ = true;
+        parameters_.Slot().SelectBank(&parameters_.LoopBank());
+        drillIn_.emplace(parameters_.LoopBank());
+    }
+
     void SelectPage(std::size_t bankIx) {
-        if (bankIx != activePageIx_) {
+        if (bankIx != activePageIx_ || loopPageActive_) {
+            loopPageActive_ = false;
             activePageIx_ = bankIx;
             parameters_.Slot().SelectBank(&parameters_.BankAt(activePageIx_));
             // `BankSlot::SelectBank` Deselect()s the OUTGOING page

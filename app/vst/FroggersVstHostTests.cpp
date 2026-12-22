@@ -554,11 +554,12 @@ TEST_CASE(default_mode_transport_row_is_unchanged_play_stop_freeze_record) {
     const synth::ui::NodeTree tree = BuildFroggersTree(/*pluginHostMode=*/false);
     const synth::ui::Node* row = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportRow);
     REQUIRE_TRUE(row != nullptr);
-    REQUIRE_TRUE(row->children.size() == 4);
+    REQUIRE_TRUE(row->children.size() == 5);
     REQUIRE_TRUE(row->children[0].value == synth_froggers::FroggersNodeIds::kPlay);
     REQUIRE_TRUE(row->children[1].value == synth_froggers::FroggersNodeIds::kStop);
     REQUIRE_TRUE(row->children[2].value == synth_froggers::FroggersNodeIds::kFreeze);
     REQUIRE_TRUE(row->children[3].value == synth_froggers::FroggersNodeIds::kRecord);
+    REQUIRE_TRUE(row->children[4].value == synth_froggers::FroggersNodeIds::kLoopButton);
     REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kFreezeLabel) == nullptr);
 }
 
@@ -567,11 +568,13 @@ TEST_CASE(plugin_mode_transport_row_thins_to_freeze_and_label_only) {
     const synth::ui::Node* row = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportRow);
     REQUIRE_TRUE(row != nullptr);
     // A third child joined Freeze/its label in the freed row space -- the
-    // plugin's own input-channel selection control.
-    REQUIRE_TRUE(row->children.size() == 3);
+    // plugin's own input-channel selection control -- and LooP sits beside
+    // Freeze where Record is absent (froggers-loop-page).
+    REQUIRE_TRUE(row->children.size() == 4);
     REQUIRE_TRUE(row->children[0].value == synth_froggers::FroggersNodeIds::kFreeze);
     REQUIRE_TRUE(row->children[1].value == synth_froggers::FroggersNodeIds::kFreezeLabel);
-    REQUIRE_TRUE(row->children[2].value == synth_froggers::FroggersNodeIds::kInputSelect);
+    REQUIRE_TRUE(row->children[2].value == synth_froggers::FroggersNodeIds::kLoopButton);
+    REQUIRE_TRUE(row->children[3].value == synth_froggers::FroggersNodeIds::kInputSelect);
 
     REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kPlay) == nullptr);
     REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kStop) == nullptr);
@@ -631,6 +634,8 @@ std::vector<std::string> ExpectedHostParamIdsInOrder() {
     ids.push_back("crunchy");
     ids.push_back("freeze");
     ids.push_back("swing");
+    // LooP's 16 knobs, after every earlier id (froggers-loop-page).
+    for (std::size_t slot = 0; slot < 16; ++slot) ids.push_back("loop.slot" + std::to_string(slot));
     return ids;
 }
 
@@ -655,7 +660,7 @@ TEST_CASE(host_parameter_count_matches_the_models_own_enumeration) {
     // own comment).
     const std::size_t expectedModelParamCount =
         synth_froggers::kFroggersPageCount * synth_froggers::kFroggersParamsPerBank
-        + synth_froggers::kFroggersPageCount + 1;
+        + synth_froggers::kFroggersPageCount + 1 + 16;  // ... plus LooP's 16
     const std::size_t expectedHostParamCount = expectedModelParamCount + 2;
 
     frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("param_count"));
@@ -698,7 +703,7 @@ TEST_CASE(host_parameter_ids_are_stable_structural_and_identical_across_construc
         // by its bank ("bankN." prefix); Crunchy/Freeze/Swing are not (exactly
         // one of each exists, globally).
         if (idA != "crunchy" && idA != "freeze" && idA != "swing") {
-            REQUIRE_TRUE(idA.rfind("bank", 0) == 0);
+            REQUIRE_TRUE(idA.rfind("bank", 0) == 0 || idA.rfind("loop.slot", 0) == 0);
         }
         seen.push_back(idA);
     }
@@ -1496,13 +1501,14 @@ TEST_CASE(production_processor_surface_is_plugin_mode_with_bpm_display_only_whil
     // graph.
     const synth::ui::Node* row = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportRow);
     REQUIRE_TRUE(row != nullptr);
-    // A third child joined Freeze/its label -- see
+    // The input select and LooP joined Freeze/its label -- see
     // plugin_mode_transport_row_thins_to_freeze_and_label_only's own
     // updated comment for why.
-    REQUIRE_TRUE(row->children.size() == 3);
+    REQUIRE_TRUE(row->children.size() == 4);
     REQUIRE_TRUE(row->children[0].value == synth_froggers::FroggersNodeIds::kFreeze);
     REQUIRE_TRUE(row->children[1].value == synth_froggers::FroggersNodeIds::kFreezeLabel);
-    REQUIRE_TRUE(row->children[2].value == synth_froggers::FroggersNodeIds::kInputSelect);
+    REQUIRE_TRUE(row->children[2].value == synth_froggers::FroggersNodeIds::kLoopButton);
+    REQUIRE_TRUE(row->children[3].value == synth_froggers::FroggersNodeIds::kInputSelect);
     REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kPlay) == nullptr);
     REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kStop) == nullptr);
     REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kRecord) == nullptr);
@@ -1678,7 +1684,9 @@ void PumpAndSettle(frogg3rs_vst::FroggersPluginProcessor& processor, juce::Audio
 // is exactly what a real save produces -- never hand-rolled.
 std::string BuildPatchTextWithOnlyTheseParameterKeys(const std::string& patchJsonText,
                                                      const std::vector<std::string>& keepNames) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON original = arena.Loads(patchJsonText.c_str());
     REQUIRE_TRUE(!original.IsNull());
     synth::JSON originalValues = original.Get("parameterValues");
@@ -1720,7 +1728,9 @@ std::string BuildPatchTextWithOnlyTheseParameterKeys(const std::string& patchJso
 // name first and, on a miss, skips straight to the next member without
 // ever reading the value.
 std::string BuildPatchTextWithAnExtraUnknownParameterKey(const std::string& patchJsonText) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON root = arena.Loads(patchJsonText.c_str());
     REQUIRE_TRUE(!root.IsNull());
     synth::JSON values = root.Get("parameterValues");
@@ -1742,7 +1752,9 @@ std::string BuildPatchTextWithAnExtraUnknownParameterKey(const std::string& patc
 // always appends; overwriting an existing key in place would leave a
 // duplicate rather than replacing it).
 std::string BuildPatchTextWithoutSessionExtras(const std::string& patchJsonText) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON original = arena.Loads(patchJsonText.c_str());
     REQUIRE_TRUE(!original.IsNull());
 
@@ -1772,7 +1784,9 @@ std::string BuildPatchTextWithoutSessionExtras(const std::string& patchJsonText)
 // each field set exactly once" construction BuildPatchTextWithoutSessionExtras
 // above uses.
 std::string BuildPatchTextWithoutControllerRowsMark(const std::string& patchJsonText) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON original = arena.Loads(patchJsonText.c_str());
     REQUIRE_TRUE(!original.IsNull());
     synth::JSON originalExtras = original.Get("sessionExtras");
@@ -1940,6 +1954,47 @@ TEST_CASE(state_information_round_trips_through_a_fresh_processor) {
 // for it first. PumpStatePersistence() does, the same call
 // PatchManager::LoadPatchVersion makes for an on-disk Load, before either
 // one pushes the parsed document as a LoadFromJSON message.
+// froggers-loop-page, "A session round-trips": every LooP knob off its
+// default, with the default modulation present, reads back after a host
+// saves and restores the session, and so does every other parameter.
+TEST_CASE(a_session_round_trips_every_loop_knob) {
+    frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("loop_roundtrip_source"));
+    source.setRateAndBufferSizeDetails(48000.0, 256);
+    source.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> sourceBuffer(2, 256);
+    juce::MidiBuffer midi;
+    std::array<float, 16> targets{};
+    for (std::size_t slot = 0; slot < 16; ++slot) {
+        targets[slot] = 0.1f + 0.05f * static_cast<float>(slot);
+        juce::AudioProcessorParameter* p = FindHostParamById(source, "loop.slot" + std::to_string(slot));
+        REQUIRE_TRUE(p != nullptr);
+        p->setValue(targets[slot]);
+    }
+    juce::AudioProcessorParameter* page = FindHostParamById(source, "bank2.slot3");
+    page->setValue(0.66f);
+    PumpAndSettle(source, sourceBuffer, midi);
+    synth_froggers::FroggersParameterModel& sourceModel = source.ApplicationForTest().Parameters();
+    for (std::size_t slot = 0; slot < 16; ++slot)
+        REQUIRE_TRUE(std::fabs(sourceModel.LoopParameterAtSlot(slot).UIDisplayCenter(0) - targets[slot]) < 0.01f);
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    source.releaseResources();
+
+    frogg3rs_vst::FroggersPluginProcessor fresh(ScratchDataPaths("loop_roundtrip_restore"));
+    fresh.setRateAndBufferSizeDetails(48000.0, 256);
+    fresh.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> freshBuffer(2, 256);
+    fresh.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    PumpAndSettle(fresh, freshBuffer, midi);
+    synth_froggers::FroggersParameterModel& freshModel = fresh.ApplicationForTest().Parameters();
+    for (std::size_t slot = 0; slot < 16; ++slot) {
+        REQUIRE_TRUE(std::fabs(freshModel.LoopParameterAtSlot(slot).UIDisplayCenter(0) - targets[slot]) < 0.01f);
+        REQUIRE_TRUE(std::fabs(FindHostParamById(fresh, "loop.slot" + std::to_string(slot))->getValue() - targets[slot]) < 0.01f);
+    }
+    REQUIRE_TRUE(std::fabs(freshModel.PageParameter(2, 3).UIDisplayCenter(0) - 0.66f) < 0.01f);
+    fresh.releaseResources();
+}
+
 TEST_CASE(state_information_restore_reopens_a_patch_grown_past_launch_storage_whole) {
     frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_grown_source"));
     source.setRateAndBufferSizeDetails(48000.0, 256);
@@ -2385,7 +2440,9 @@ TEST_CASE(state_information_legacy_blob_without_session_extras_leaves_an_engaged
 // the same SetNew-always-appends reason.
 std::string BuildPatchTextWithVisibleBankIndexOverridden(const std::string& patchJsonText,
                                                           std::int64_t bankIndexValue) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON original = arena.Loads(patchJsonText.c_str());
     REQUIRE_TRUE(!original.IsNull());
     synth::JSON originalExtras = original.Get("sessionExtras");
@@ -2418,7 +2475,9 @@ std::string BuildPatchTextWithVisibleBankIndexOverridden(const std::string& patc
 // (sessionExtras exists, but this specific key does not), as opposed to
 // BuildPatchTextWithoutSessionExtras above, which drops the whole object.
 std::string BuildPatchTextWithSessionExtrasKeepingOnlyFreezeLatched(const std::string& patchJsonText) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON original = arena.Loads(patchJsonText.c_str());
     REQUIRE_TRUE(!original.IsNull());
     synth::JSON originalExtras = original.Get("sessionExtras");
@@ -2886,7 +2945,9 @@ std::string SavedState(frogg3rs_vst::FroggersPluginProcessor& processor) {
 // The same document with no inputMode key and `legacySelection` as its
 // inputSelection: a state written before inputMode existed.
 std::string AsLegacyState(const std::string& text, std::int64_t legacySelection) {
-    synth::JsonArena arena(256 * 1024);
+    // Room for the whole saved patch, LooP included; production restores
+    // grow their arena instead (PumpStatePersistence).
+    synth::JsonArena arena(1024 * 1024);
     synth::JSON original = arena.Loads(text.c_str());
     REQUIRE_TRUE(!original.IsNull());
     synth::JSON originalExtras = original.Get("sessionExtras");

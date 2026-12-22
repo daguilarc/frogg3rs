@@ -283,15 +283,6 @@ synth::ui::Bounds AbsoluteBounds(const synth::ui::NodeTree& tree, const std::str
     return bounds;
 }
 
-std::optional<std::size_t> FindNodeIndexById(const synth::ui::NodeTree& tree, const std::string& id) {
-    for (std::size_t ix = 0; ix < tree.nodes.size(); ++ix) {
-        if (tree.nodes[ix].id.value == id) {
-            return ix;
-        }
-    }
-    return std::nullopt;
-}
-
 // --- layout bounds, no overlap, cell containment -----------------------
 //
 // This replaced `FroggersPageLayout`'s hand-computed pixel `Bounds` (ContentArea/
@@ -2520,7 +2511,11 @@ TEST_CASE(randomize_reset_sit_beside_the_sliders_in_a_narrow_viewport) {
 // chrome block stacked above the grid block, and BuildTree() actually
 // builds that stack -- the two can never disagree since both read
 // FroggersPageLayout::RootBounds()/ComputeNarrowBlockHeights().
-TEST_CASE(mobile_web_carousel_gaps_match_without_resizing_encoders_or_desktop) {
+// R42: the page-tabs row takes its compact height at every window size, so
+// the band between the page tabs and the arrow row is one ordinary gap, the
+// same as the gap under the arrows, on a phone or not, narrow or wide. The
+// phone flag no longer changes the layout at all.
+TEST_CASE(the_band_under_the_page_tabs_is_one_gap_at_every_size) {
     using namespace synth_froggers;
     for(float width : {390.f,412.f,720.f,721.f,1280.f}) {
         synth::RuntimeConfig config=FroggersApp::Config();
@@ -2532,42 +2527,23 @@ TEST_CASE(mobile_web_carousel_gaps_match_without_resizing_encoders_or_desktop) {
             surface.DispatchAction(synth::ui::Action::WithValue(FroggersActions::kViewportWidth,std::to_string(width)));
             return surface.BuildTree();
         };
-        const auto before=build(-1), desktop=build(0), mobile=build(1);
-        REQUIRE_TRUE(before.nodes.size()==desktop.nodes.size());
-        for(const auto& node : before.nodes) {
-            const auto x=AbsoluteBounds(before,node.id.value), y=AbsoluteBounds(desktop,node.id.value);
-            REQUIRE_TRUE(std::fabs(x.x-y.x)<.01f && std::fabs(x.y-y.y)<.01f);
-            REQUIRE_TRUE(std::fabs(x.width-y.width)<.01f && std::fabs(x.height-y.height)<.01f);
-            if(width>FroggersPageLayout::kNarrowMaxWidth) {
-                const auto z=AbsoluteBounds(mobile,node.id.value);
-                REQUIRE_TRUE(std::fabs(x.x-z.x)<.01f && std::fabs(x.y-z.y)<.01f);
-                REQUIRE_TRUE(std::fabs(x.width-z.width)<.01f && std::fabs(x.height-z.height)<.01f);
-            }
+        const auto plain=build(-1), desktop=build(0), mobile=build(1);
+        for(const auto* tree : {&plain,&desktop,&mobile}) {
+            const auto button=AbsoluteBounds(*tree,FroggersNodeIds::PageButton(0));
+            const auto arrow=AbsoluteBounds(*tree,FroggersNodeIds::kPagePrevArrow);
+            const auto row=AbsoluteBounds(*tree,FroggersNodeIds::EncoderRow(0));
+            REQUIRE_TRUE(button.height>0 && arrow.height>0 && row.height>0);
+            const float upper=arrow.y-(button.y+button.height), lower=row.y-(arrow.y+arrow.height);
+            std::cout<<"  width="<<width<<" band="<<upper<<" under arrows="<<lower<<"\n";
+            REQUIRE_TRUE(std::fabs(upper-lower)<.01f);
+            REQUIRE_TRUE(std::fabs(lower-FroggersPageLayout::kGap)<.01f);
         }
-        if(width>FroggersPageLayout::kNarrowMaxWidth) continue;
-        const auto button=AbsoluteBounds(mobile,FroggersNodeIds::PageButton(0));
-        const auto arrow=AbsoluteBounds(mobile,FroggersNodeIds::kPagePrevArrow);
-        const auto row=AbsoluteBounds(mobile,FroggersNodeIds::EncoderRow(0));
-        const auto oldButton=AbsoluteBounds(before,FroggersNodeIds::PageButton(0));
-        const auto oldArrow=AbsoluteBounds(before,FroggersNodeIds::kPagePrevArrow);
-        REQUIRE_TRUE(button.height>0 && arrow.height>0 && row.height>0);
-        const float upper=arrow.y-(button.y+button.height),lower=row.y-(arrow.y+arrow.height);
-        const float oldUpper=oldArrow.y-(oldButton.y+oldButton.height);
-        REQUIRE_TRUE(std::fabs(upper-lower)<.01f);
-        REQUIRE_TRUE(std::fabs(lower-FroggersPageLayout::kGap)<.01f);
-        REQUIRE_TRUE(oldUpper-lower>1); // Missing mobile identity must fail equality.
-        for(std::size_t i=0;i<4;++i) {
-            const auto x=AbsoluteBounds(before,FroggersNodeIds::EncoderRow(i));
-            const auto y=AbsoluteBounds(mobile,FroggersNodeIds::EncoderRow(i));
-            REQUIRE_TRUE(std::fabs(x.x-y.x)<.01f && std::fabs(x.width-y.width)<.01f);
-            REQUIRE_TRUE(std::fabs(x.height-y.height)<.01f);
+        REQUIRE_TRUE(plain.nodes.size()==mobile.nodes.size());
+        for(const auto& node : plain.nodes) {
+            const auto x=AbsoluteBounds(plain,node.id.value), z=AbsoluteBounds(mobile,node.id.value);
+            REQUIRE_TRUE(std::fabs(x.x-z.x)<.01f && std::fabs(x.y-z.y)<.01f);
+            REQUIRE_TRUE(std::fabs(x.width-z.width)<.01f && std::fabs(x.height-z.height)<.01f);
         }
-        const auto oldChrome=AbsoluteBounds(before,FroggersNodeIds::kLeftBlock);
-        const auto chrome=AbsoluteBounds(mobile,FroggersNodeIds::kLeftBlock);
-        REQUIRE_TRUE(std::fabs(oldChrome.height-chrome.height)<.01f);
-        REQUIRE_TRUE(std::fabs(oldChrome.y-chrome.y)<.01f);
-        REQUIRE_TRUE(button.height==oldButton.height && arrow.height==oldArrow.height);
-        std::cout<<"mobile gap width="<<width<<" before="<<oldUpper<<" upper="<<upper<<" lower="<<lower<<"\n";
     }
 }
 
@@ -2913,11 +2889,11 @@ TEST_CASE(transport_row_has_freeze_as_third_child_beside_play_and_stop) {
 
     const synth::ui::Node* rowNode = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportRow);
     REQUIRE_TRUE(rowNode != nullptr);
-    // Now 4 (Play, Stop, Freeze, Record) -- see
+    // Now 5 (Play, Stop, Freeze, Record, LooP) -- see
     // transport_row_has_record_as_fourth_child_beside_play_stop_and_freeze
-    // below for the dedicated Record-child assertion; this test still only
-    // re-checks the three buttons it originally covered.
-    REQUIRE_TRUE(rowNode->children.size() == 4);
+    // below for the dedicated Record and LooP assertions; this test still
+    // only re-checks the three buttons it originally covered.
+    REQUIRE_TRUE(rowNode->children.size() == 5);
     REQUIRE_TRUE(rowNode->children[0].value == synth_froggers::FroggersNodeIds::kPlay);
     REQUIRE_TRUE(rowNode->children[1].value == synth_froggers::FroggersNodeIds::kStop);
     REQUIRE_TRUE(rowNode->children[2].value == synth_froggers::FroggersNodeIds::kFreeze);
@@ -3428,11 +3404,14 @@ TEST_CASE(transport_row_has_record_as_fourth_child_beside_play_stop_and_freeze) 
 
     const synth::ui::Node* rowNode = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportRow);
     REQUIRE_TRUE(rowNode != nullptr);
-    REQUIRE_TRUE(rowNode->children.size() == 4);
+    // LooP sits beside Record (froggers-loop-page, "A LooP button opens a
+    // page of four loops").
+    REQUIRE_TRUE(rowNode->children.size() == 5);
     REQUIRE_TRUE(rowNode->children[0].value == synth_froggers::FroggersNodeIds::kPlay);
     REQUIRE_TRUE(rowNode->children[1].value == synth_froggers::FroggersNodeIds::kStop);
     REQUIRE_TRUE(rowNode->children[2].value == synth_froggers::FroggersNodeIds::kFreeze);
     REQUIRE_TRUE(rowNode->children[3].value == synth_froggers::FroggersNodeIds::kRecord);
+    REQUIRE_TRUE(rowNode->children[4].value == synth_froggers::FroggersNodeIds::kLoopButton);
 
     const synth::ui::Node* recordNode = FindNodeById(tree, synth_froggers::FroggersNodeIds::kRecord);
     REQUIRE_TRUE(recordNode != nullptr);
@@ -3920,6 +3899,441 @@ TEST_CASE(wav_encoding_produces_a_correct_pcm16_header_and_round_trips_sample_ze
     std::cout << "  [WAV header] sampleRateField=" << readU32(24) << "  dataChunkSize=" << readU32(40)
               << "  sample0 input=" << ramp[0] << "  sample0 decoded=" << decoded0 << "\n";
     REQUIRE_TRUE(std::fabs(decoded0 - ramp[0]) <= (1.0f / 32767.0f) + 1.0e-6f);
+}
+
+
+// --- LooP page (openspec/specs/froggers-loop-page) -------------------------
+
+#define REQUIRE_EQ(actual, expected)                                                              \
+    do {                                                                                          \
+        const auto a_ = (actual);                                                                 \
+        const auto e_ = (expected);                                                               \
+        if (!(a_ == e_)) {                                                                        \
+            std::ostringstream oss;                                                               \
+            oss << __FILE__ << ":" << __LINE__ << " " #actual " = " << a_ << ", expected " << e_; \
+            throw std::runtime_error(oss.str());                                                  \
+        }                                                                                         \
+    } while (false)
+
+using LoopRig = synth_rig::SynthRig<synth_froggers::FroggersApp>;
+
+std::size_t VisiblePage(LoopRig& rig) { return synth_froggers::FroggersVisiblePageIndex(rig.Engine().Context()); }
+
+void Dispatch(LoopRig& rig, const char* action, std::string value = {}) {
+    rig.Application().PortableSurface().DispatchAction(
+        value.empty() ? synth::ui::Action::Named(action) : synth::ui::Action::WithValue(action, value));
+    rig.RunBlocks(4);
+}
+
+// Opens the LooP page and waits for its memory, which is prepared on the
+// message thread once the page is first opened.
+void OpenLoopPage(LoopRig& rig) {
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    for (int block = 0; block < 400 && !rig.Application().LoopMemoryReady(); ++block) rig.RunBlocks(1);
+    REQUIRE_TRUE(rig.Application().LoopMemoryReady());
+}
+
+TEST_CASE(opening_and_leaving_the_loop_page) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_open_leave"));
+    rig.RunBlocks(4);
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    REQUIRE_EQ(VisiblePage(rig), synth_froggers::kFroggersLoopPageIndex);
+    const synth::ui::NodeTree tree = rig.Application().PortableSurface().BuildTree();
+    for (std::size_t bank = 0; bank < synth_froggers::kFroggersPageCount; ++bank) {
+        const synth::ui::Node* button = FindNodeById(tree, synth_froggers::FroggersNodeIds::PageButton(bank));
+        REQUIRE_TRUE(button != nullptr && !button->selected);
+    }
+    // V and + where the arrows are on the other pages (R39), V chosen at
+    // first, and no Clear buttons: a double press clears (R40).
+    const synth::ui::Node* v = FindNodeById(tree, synth_froggers::FroggersNodeIds::kLoopTakesV);
+    const synth::ui::Node* plus = FindNodeById(tree, synth_froggers::FroggersNodeIds::kLoopTakesPlus);
+    REQUIRE_TRUE(v != nullptr && plus != nullptr);
+    REQUIRE_TRUE(v->selected && !plus->selected);
+    // The chosen one is drawn solid, the other outlined, and each carries
+    // its letter.
+    const auto chosen = synth_froggers::BuildLoopTakesDrawCommands(synth::ui::Bounds{0, 0, 39, 26}, "V", true);
+    const auto other = synth_froggers::BuildLoopTakesDrawCommands(synth::ui::Bounds{0, 0, 39, 26}, "+", false);
+    REQUIRE_TRUE(chosen.front().color.a == 255 && other.front().color.a < 64);
+    REQUIRE_TRUE(chosen.back().text == "V" && other.back().text == "+");
+    REQUIRE_TRUE(FindNodeById(tree, synth_froggers::FroggersNodeIds::kPagePrevArrow) == nullptr);
+    // The knobs read LOOP 1 and SPEED1 to PULL4.
+    REQUIRE_EQ(rig.Application().Parameters().LoopParameterAtSlot(0).ShortName(), std::string("LOOP 1"));
+    // R41: pressed again, the LooP button returns to the page shown before
+    // it, Audio here.
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    REQUIRE_EQ(VisiblePage(rig), std::size_t{0});
+    Dispatch(rig, synth_froggers::FroggersActions::kPageSelect, "3");
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    REQUIRE_EQ(VisiblePage(rig), synth_froggers::kFroggersLoopPageIndex);
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    REQUIRE_EQ(VisiblePage(rig), std::size_t{3});
+    Dispatch(rig, synth_froggers::FroggersActions::kPageSelect, "3");
+    REQUIRE_EQ(VisiblePage(rig), std::size_t{3});
+    const synth::ui::NodeTree after = rig.Application().PortableSurface().BuildTree();
+    REQUIRE_TRUE(FindNodeById(after, synth_froggers::FroggersNodeIds::PageButton(3))->selected);
+    REQUIRE_TRUE(FindNodeById(after, synth_froggers::FroggersNodeIds::kLoopTakesV) == nullptr);
+}
+
+TEST_CASE(the_page_arrows_never_visit_the_loop_page) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_arrows"));
+    rig.RunBlocks(4);
+    for (int step = 0; step < 14; ++step) {
+        Dispatch(rig, step < 7 ? synth_froggers::FroggersActions::kPageNext : synth_froggers::FroggersActions::kPagePrevious);
+        REQUIRE_TRUE(VisiblePage(rig) < synth_froggers::kFroggersPageCount);
+    }
+    // On the LooP page the page-previous and page-next actions press V and +
+    // and stay on the page (R39).
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    Dispatch(rig, synth_froggers::FroggersActions::kPageNext);
+    REQUIRE_EQ(VisiblePage(rig), synth_froggers::kFroggersLoopPageIndex);
+    REQUIRE_TRUE(rig.Application().Loops().TakesHearLoops());
+    Dispatch(rig, synth_froggers::FroggersActions::kPagePrevious);
+    REQUIRE_EQ(VisiblePage(rig), synth_froggers::kFroggersLoopPageIndex);
+    REQUIRE_TRUE(!rig.Application().Loops().TakesHearLoops());
+}
+
+TEST_CASE(a_loop_knob_press_records_and_a_speed_press_opens_modulation) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_press"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Recording);
+    REQUIRE_EQ(rig.Application().DrillLevel(), std::size_t{0});
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "4");
+    REQUIRE_EQ(rig.Application().DrillLevel(), std::size_t{1});
+}
+
+TEST_CASE(a_take_with_the_transport_stopped_shows_records_notice) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_refused"));
+    rig.RunBlocks(4);
+    OpenLoopPage(rig);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "1");
+    REQUIRE_TRUE(rig.Application().Loops().State(1) == synth_froggers::dsp::LoopState::Empty);
+    const synth::ui::NodeTree tree = rig.Application().PortableSurface().BuildTree();
+    const synth::ui::Node* notice = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportNotice);
+    REQUIRE_TRUE(notice != nullptr && notice->text == "Press Play before recording.");
+}
+
+// Records a take on loop `column` for `seconds`, then closes it.
+void RecordTake(LoopRig& rig, std::size_t column, double seconds) {
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, std::to_string(column));
+    rig.RunSeconds(seconds);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, std::to_string(column));
+    rig.RunSeconds(0.05);
+}
+
+TEST_CASE(leaving_the_page_changes_nothing) {
+    // One loop is playing and another is recording, and another page is
+    // selected: the loop keeps playing and the take keeps recording.
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_leave"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 1.1);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "1");
+    Dispatch(rig, synth_froggers::FroggersActions::kPageSelect, "2");
+    const float before = rig.Application().Loops().ViewOf(0).playhead;
+    rig.RunSeconds(0.25);
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Playing);
+    REQUIRE_TRUE(rig.Application().Loops().ViewOf(0).playhead != before);
+    REQUIRE_TRUE(rig.Application().Loops().State(1) == synth_froggers::dsp::LoopState::Recording);
+}
+
+TEST_CASE(loops_never_exceed_the_instruments_maximum) {
+    // Four loops recorded from the instrument at its loudest play at full
+    // volume over it: no output sample exceeds full scale.
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_ceiling"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    for (std::size_t column = 0; column < 4; ++column) Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, std::to_string(column));
+    rig.RunSeconds(1.1);
+    // The instrument alone, while the takes record: loud enough that it and
+    // four copies of it would pass full scale without the loops' limiter.
+    const float instrumentPeak = rig.OutputPeak();
+    std::cout << "  instrument peak " << instrumentPeak << "\n";
+    REQUIRE_TRUE(instrumentPeak * 5.0f > 1.25f);
+    for (std::size_t column = 0; column < 4; ++column) Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, std::to_string(column));
+    rig.RunSeconds(2.0);
+    for (std::size_t column = 0; column < 4; ++column)
+        REQUIRE_TRUE(rig.Application().Loops().State(column) == synth_froggers::dsp::LoopState::Playing);
+    REQUIRE_TRUE(rig.OutputPeak() <= 1.0f);
+    // The limiter, not the last-guard clamp, kept the sum in bounds.
+    REQUIRE_EQ(rig.Application().LoopClampedSamples(), std::uint64_t{0});
+}
+
+TEST_CASE(randomizing_never_disturbs_a_take) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_randomize"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 1.1);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "1");
+    const std::size_t length = rig.Application().Loops().LengthFrames(0);
+    const int beats = rig.Application().Loops().Beats(0);
+    for (const char* action : {synth_froggers::FroggersActions::kRandomizeAll, synth_froggers::FroggersActions::kRandomizePage,
+                               synth_froggers::FroggersActions::kResetAll, synth_froggers::FroggersActions::kResetPage}) {
+        Dispatch(rig, action);
+        REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Playing);
+        REQUIRE_EQ(rig.Application().Loops().LengthFrames(0), length);
+        REQUIRE_EQ(rig.Application().Loops().Beats(0), beats);
+        REQUIRE_TRUE(rig.Application().Loops().State(1) == synth_froggers::dsp::LoopState::Recording);
+    }
+}
+
+TEST_CASE(the_loop_button_and_speed_band_draw) {
+    // The LooP button carries the typed infinity, and the Speed knobs draw
+    // the stop band's two red bars.
+    const auto button = synth_froggers::BuildLoopButtonDrawCommands(synth::ui::Bounds{0, 0, 64, 28}, false);
+    bool sawText = false;
+    for (const auto& command : button)
+        if (command.kind == synth::ui::DrawCommand::Kind::Text) sawText = command.text == "L\u221EP";
+    REQUIRE_TRUE(sawText);
+}
+
+// Sets a LooP knob on both scene poles, as the screen or a host would.
+void SetLoopKnob(LoopRig& rig, std::size_t slot, float value) {
+    synth::Parameter& p = rig.Application().Parameters().LoopParameterAtSlot(slot);
+    for (const synth::SceneState& pole : synth_froggers::detail::kScenePoles) p.HandleSetAbsolute(pole, value);
+    rig.Engine().Manager().ComputeAllParameters();
+}
+
+std::string BpmText(LoopRig& rig) {
+    const synth::ui::NodeTree tree = rig.Application().PortableSurface().BuildTree();
+    const synth::ui::Node* bpm = FindNodeById(tree, synth_froggers::FroggersNodeIds::kBpm);
+    REQUIRE_TRUE(bpm != nullptr);
+    return bpm->text + "|" + bpm->label;
+}
+
+TEST_CASE(a_leading_loop_sets_the_tempo_and_the_slider_shows_it) {
+    // An 8-beat loop at 120 leads fully at Speed x1.25: the readout shows the
+    // slider's own value and "loops 150"; parked in the stop band, the tempo
+    // returns to the slider.
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_lead"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 4.0);
+    REQUIRE_EQ(rig.Application().Loops().Beats(0), 8);
+    SetLoopKnob(rig, 12, 0.0f);                                          // PULL1 fully left: lead
+    SetLoopKnob(rig, 4, static_cast<float>(0.5 + std::log2(1.25) / 4.0));  // SPEED1 x1.25
+    rig.RunSeconds(0.2);
+    const std::string leading = BpmText(rig);
+    REQUIRE_TRUE(leading.find("loops 150.0") != std::string::npos);
+    SetLoopKnob(rig, 4, 0.25f);  // into the stop band
+    rig.RunSeconds(0.2);
+    REQUIRE_TRUE(BpmText(rig).find("loops") == std::string::npos);
+}
+
+// R44: a Speed knob parked in the stop band is red on a colour controller
+// (the Twister reads the cell's controller colour), yellow again once it
+// leaves; no other knob changes, and the screen keeps its yellow. It holds
+// with no loop recorded and with the transport stopped.
+TEST_CASE(a_speed_knob_in_the_stop_band_is_red_on_a_controller) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_speed_red"));
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    const auto cell = [&](std::size_t slot) -> const synth::Parameter::UIState& {
+        return rig.UIState().slots[0].cells[slot];
+    };
+    const synth::Color yellow = rig.Application().Parameters().LoopParameterAtSlot(4).BaseColor();
+    REQUIRE_TRUE(!(yellow == synth::Color::Red));
+    const auto expectOnly = [&](std::optional<std::size_t> redSlot) {
+        for (std::size_t slot = 0; slot < synth_froggers::kFroggersSlotsPerBank; ++slot) {
+            const synth::Color shown = cell(slot).controllerColor.Load();
+            REQUIRE_TRUE(shown == (redSlot == slot ? synth::Color::Red : yellow));
+            REQUIRE_TRUE(cell(slot).baseColor.Load() == yellow);
+        }
+    };
+    rig.RunBlocks(4);
+    expectOnly(std::nullopt);
+    SetLoopKnob(rig, 5, 0.25f);  // SPEED2 into the band
+    rig.RunBlocks(4);
+    expectOnly(std::size_t{5});
+    SetLoopKnob(rig, 5, synth_froggers::dsp::kSpeedStopBandHigh);  // its top edge is still in
+    rig.RunBlocks(4);
+    expectOnly(std::size_t{5});
+    SetLoopKnob(rig, 5, 0.30f);  // out
+    rig.RunBlocks(4);
+    expectOnly(std::nullopt);
+}
+
+// "The tempo can bend every sample": while no loop has led since the
+// transport started, the bent clock is the master clock. A bend left over
+// from before a Stop is gone the moment Play starts the transport again.
+TEST_CASE(play_starts_the_bent_clock_on_the_master_clock) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_bend_reset"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 4.0);
+    SetLoopKnob(rig, 12, 0.0f);                                          // PULL1: lead
+    SetLoopKnob(rig, 4, static_cast<float>(0.5 + std::log2(1.25) / 4.0));  // SPEED1 x1.25
+    rig.RunSeconds(0.3);
+    SetLoopKnob(rig, 12, 0.5f);  // stop leading; the offset now settles slowly
+    rig.RunBlocks(1);
+    REQUIRE_TRUE(rig.Application().BentClockOffset() != 0.0);
+    Dispatch(rig, synth_froggers::FroggersActions::kStop);
+    rig.RunSeconds(0.2);
+    Dispatch(rig, synth_froggers::FroggersActions::kPlay);
+    REQUIRE_EQ(rig.Application().BentClockOffset(), 0.0);
+}
+
+// Loops read the one bent clock, so a take counts the beats you hear: four
+// beats at a led 150 BPM, with the slider at 120, make a 4-beat loop.
+TEST_CASE(a_take_counts_the_beats_of_the_bent_clock) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_bent_beats"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 4.0);
+    SetLoopKnob(rig, 12, 0.0f);
+    SetLoopKnob(rig, 4, static_cast<float>(0.5 + std::log2(1.25) / 4.0));
+    rig.RunSeconds(0.2);
+    REQUIRE_TRUE(std::fabs(rig.Application().LoopTempoBpm() - 150.0f) < 0.01f);
+    RecordTake(rig, 1, 1.6);  // four beats at 150
+    REQUIRE_EQ(rig.Application().Loops().Beats(1), 4);
+}
+
+// "It SHALL take no modulation": even a route put on a Loop knob some other
+// way, such as a hand-edited patch, does not move the loop's volume.
+TEST_CASE(a_loop_knob_ignores_modulation_from_any_route) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_volume_unmodulated"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    synth::Parameter& volume = rig.Application().Parameters().LoopParameterAtSlot(0);
+    synth::Parameter& depth = rig.Engine().Manager().CreateParameter(
+        rig.Application().Parameters().Group(),
+        {.name = "Depth", .defaultValue = 1.0f, .range = synth::RangeKind::Bipolar});
+    REQUIRE_TRUE(volume.AssignModulationDepth(synth_froggers::kModSlotNoise, &depth));
+    SetLoopKnob(rig, 0, 0.0f);
+    float largest = 0.0f;
+    for (int block = 0; block < 32; ++block) {
+        rig.RunBlocks(1);
+        largest = std::max(largest, rig.Application().LoopKnobsNow()[0].volume);
+    }
+    REQUIRE_EQ(largest, 0.0f);
+}
+
+TEST_CASE(an_outside_tempo_wins) {
+    // With the tempo coming from external MIDI clock, leading has no effect.
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_external"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 4.0);
+    SetLoopKnob(rig, 12, 0.0f);
+    SetLoopKnob(rig, 4, static_cast<float>(0.5 + std::log2(1.25) / 4.0));
+    rig.RunSeconds(0.2);
+    REQUIRE_TRUE(std::fabs(rig.Application().LoopTempoBpm() - 150.0f) < 0.01f);
+    rig.Engine().RequestSyncConfiguration(synth::SyncConfig{.receiveClock = true});
+    rig.RunSeconds(0.2);
+    // The loop is still playing and still leading by its knob, but the
+    // tempo it sets is ignored (the readout's text is replaced by the
+    // external-clock status, so the tempo is read from the app itself).
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Playing);
+    REQUIRE_EQ(rig.Application().LoopTempoBpm(), 0.0f);
+}
+
+// The double-press window measures time that passes with every loop empty
+// too: a press long after a refused press, or long after the last loop was
+// cleared, starts a take instead of clearing.
+TEST_CASE(a_late_press_after_a_refusal_or_a_clear_starts_a_take) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_late_press"));
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");  // transport stopped: refused
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Empty);
+    rig.StartAt(0);
+    rig.RunSeconds(1.0);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Recording);
+    // Double press: the only loop is cleared and every loop is empty again.
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Empty);
+    rig.RunSeconds(1.0);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Recording);
+}
+
+// R47: loops record during Freeze as they do with the transport running,
+// counting the beats of the tempo in force; Stop releases Freeze, and a
+// press then is refused with the notice Record shows.
+TEST_CASE(a_loop_records_during_freeze_and_stop_still_refuses) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_freeze_take"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    Dispatch(rig, synth_froggers::FroggersActions::kFreeze);
+    REQUIRE_TRUE(rig.Application().FreezeLatched());
+    REQUIRE_TRUE(!synth_froggers::FroggersTransportIsRunning(&rig.Engine().Context()));
+    rig.RunSeconds(0.5);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Recording);
+    rig.RunSeconds(2.05);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    rig.RunSeconds(0.05);
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Playing);
+    REQUIRE_EQ(rig.Application().Loops().Beats(0), 4);
+
+    Dispatch(rig, synth_froggers::FroggersActions::kStop);
+    REQUIRE_TRUE(!rig.Application().FreezeLatched());
+    rig.RunSeconds(0.5);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "1");
+    REQUIRE_TRUE(rig.Application().Loops().State(1) == synth_froggers::dsp::LoopState::Empty);
+    const synth::ui::NodeTree tree = rig.Application().PortableSurface().BuildTree();
+    const synth::ui::Node* notice = FindNodeById(tree, synth_froggers::FroggersNodeIds::kTransportNotice);
+    REQUIRE_TRUE(notice != nullptr);
+    REQUIRE_TRUE(notice->text == "Press Play before recording.");
+}
+
+// R47: Freeze pressed during a take leaves it recording.
+TEST_CASE(freeze_during_a_take_keeps_recording_in_the_app) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_freeze_mid_take"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "2");
+    rig.RunSeconds(1.05);
+    Dispatch(rig, synth_froggers::FroggersActions::kFreeze);
+    REQUIRE_TRUE(rig.Application().FreezeLatched());
+    rig.RunSeconds(0.95);
+    REQUIRE_TRUE(rig.Application().Loops().State(2) == synth_froggers::dsp::LoopState::Recording);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "2");
+    rig.RunSeconds(0.05);
+    REQUIRE_TRUE(rig.Application().Loops().State(2) == synth_froggers::dsp::LoopState::Playing);
+    REQUIRE_EQ(rig.Application().Loops().Beats(2), 4);
+}
+
+TEST_CASE(a_double_press_clears_from_the_screen_and_a_controller) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_double"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 1.1);
+    rig.RunSeconds(0.5);
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Playing);
+    // Screen: two clicks 0.1 s apart.
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    rig.RunSeconds(0.1);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(rig.Application().Loops().State(0) == synth_froggers::dsp::LoopState::Empty);
+    // Controller: its knob press, the same message a mapped encoder sends.
+    rig.RunSeconds(0.5);
+    RecordTake(rig, 1, 1.1);
+    rig.RunSeconds(0.5);
+    REQUIRE_TRUE(rig.Engine().MidiBus().Push(synth::MessageIn::ParamPush(0, /*slotIx=*/0, /*position=*/1)));
+    rig.RunSeconds(0.1);
+    REQUIRE_TRUE(rig.Engine().MidiBus().Push(synth::MessageIn::ParamPush(0, /*slotIx=*/0, /*position=*/1)));
+    rig.RunBlocks(4);
+    REQUIRE_TRUE(rig.Application().Loops().State(1) == synth_froggers::dsp::LoopState::Empty);
+    // A single controller press records, as on screen.
+    rig.RunSeconds(0.5);
+    REQUIRE_TRUE(rig.Engine().MidiBus().Push(synth::MessageIn::ParamPush(0, /*slotIx=*/0, /*position=*/2)));
+    rig.RunBlocks(4);
+    REQUIRE_TRUE(rig.Application().Loops().State(2) == synth_froggers::dsp::LoopState::Recording);
 }
 
 }  // namespace

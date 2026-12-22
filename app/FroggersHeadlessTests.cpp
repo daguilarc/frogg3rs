@@ -11,12 +11,16 @@
 
 #include "Froggers.hpp"
 #include "support/SynthRig.hpp"
+#include "synth/Engine.hpp"
+#include "synth/EngineRateHost.hpp"
 
 #ifdef JUCE_MAJOR_VERSION
 #error "Froggers headless tests must not see JUCE headers -- the app core must stay JUCE-free"
 #endif
 
 #include <cmath>
+#include <cstring>
+#include <memory>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -97,6 +101,85 @@ TEST_CASE(froggers_init_process_block_produces_finite_stereo_output) {
         for (const float sample : frame.channels) {
             REQUIRE_TRUE(std::isfinite(sample));
         }
+    }
+}
+
+// A fixed-seed render with Randomize All pressed partway, called the way the
+// hosts call the engine (through the engine-rate converter) or directly.
+std::vector<float> RenderForEngineRate(const char* testName, double rate, bool viaConverter) {
+    synth_froggers::FroggersModulationSlate::SetLaunchSaltForTests(0x5EED);
+    std::uint64_t timestamp = 0;
+    auto engine = std::make_unique<synth::Engine<synth_froggers::FroggersApp>>([&timestamp] { return timestamp; });
+    engine->SetRuntimeDataPaths(UseScratchRuntimeDataPaths(testName));
+    engine->Initialize();
+    constexpr std::size_t kFrames = 256;
+    synth::EngineRateConverter converter;
+    if (viaConverter) {
+        converter.Prepare(rate, kFrames, engine->Config().reduceEngineRateAbove48k);
+        engine->Prepare(converter.EngineRate(), static_cast<int>(converter.MaxEngineFrames()));
+    } else {
+        engine->Prepare(rate, static_cast<int>(kFrames));
+    }
+    std::vector<float> input(kFrames), left(kFrames), right(kFrames), all;
+    const float* inputs[] = {input.data()};
+    float* outputs[] = {left.data(), right.data()};
+    engine->UiBus().Push(synth::MessageIn::Start(timestamp));
+    for (std::size_t block = 0; block < 600; ++block) {
+        for (std::size_t i = 0; i < kFrames; ++i) {
+            input[i] = 0.3f * std::sin(0.01f * static_cast<float>(block * kFrames + i));
+        }
+        if (block == 200) {
+            engine->Application().PortableSurface().DispatchAction(
+                synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomizeAll));
+        }
+        synth::AudioBlock audio;
+        audio.inputs = inputs;
+        audio.outputs = outputs;
+        audio.numInputChannels = 1;
+        audio.numOutputChannels = 2;
+        audio.numFrames = kFrames;
+        audio.numRequestedInputChannels = 1;
+        timestamp += static_cast<std::uint64_t>(1.0e6 * static_cast<double>(kFrames) / rate);
+        if (viaConverter) {
+            synth::ProcessAtEngineRate(converter, *engine, audio, timestamp);
+        } else {
+            engine->ProcessBlock(audio, timestamp);
+        }
+        engine->MessageThreadTick();
+        all.insert(all.end(), left.begin(), left.end());
+        all.insert(all.end(), right.begin(), right.end());
+    }
+    return all;
+}
+
+// R24 to R26 in openspec/changes/loop-page/proposal.md: at 48 kHz and below
+// the engine-rate converter changes nothing.
+TEST_CASE(froggers_engine_rate_converter_is_byte_identical_at_48k_and_below) {
+    REQUIRE_TRUE(synth_froggers::FroggersApp::Config().reduceEngineRateAbove48k);
+    for (const double rate : {44100.0, 48000.0}) {
+        const auto converted = RenderForEngineRate("engine_rate_converted", rate, true);
+        const auto direct = RenderForEngineRate("engine_rate_direct", rate, false);
+        REQUIRE_TRUE(converted.size() == direct.size());
+        REQUIRE_TRUE(std::memcmp(converted.data(), direct.data(), converted.size() * sizeof(float)) == 0);
+        double energy = 0.0;
+        for (const float sample : converted) {
+            energy += static_cast<double>(sample) * sample;
+        }
+        REQUIRE_TRUE(energy > 1.0);  // the render is not silence
+    }
+}
+
+// Above 48 kHz the output stays finite, sounding and within full scale.
+TEST_CASE(froggers_engine_rate_converter_output_is_sound_above_48k) {
+    for (const double rate : {96000.0, 192000.0}) {
+        const auto converted = RenderForEngineRate("engine_rate_high", rate, true);
+        double energy = 0.0;
+        for (const float sample : converted) {
+            REQUIRE_TRUE(std::isfinite(sample));
+            REQUIRE_TRUE(std::fabs(sample) <= 1.0f);
+            energy += static_cast<double>(sample) * sample;
+        }
+        REQUIRE_TRUE(energy > 1.0);
     }
 }
 
