@@ -165,10 +165,10 @@ public:
         if (action.name == synth::runtime_ui::Actions::kAudioEngineRateSelect)
         {
             synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
-            const bool matchDevice = action.value == synth::runtime_ui::kEngineRateMatchDeviceOptionId;
-            if (state.engineRateMatchesDevice != matchDevice)
+            const bool reduced = action.value == synth::runtime_ui::kEngineRateReducedOptionId;
+            if (state.engineRateReduced != reduced)
             {
-                state.engineRateMatchesDevice = matchDevice;
+                state.engineRateReduced = reduced;
                 engine_.SetAudioDeviceFromHost(state);
                 engine_.SaveRuntimeConfiguration();
             }

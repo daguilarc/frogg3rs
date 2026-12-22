@@ -3,8 +3,8 @@ import { SIDEBAR_BUTTON_SELECTORS, SYNTH_ROOT_SELECTOR, waitForSurfaceReady } fr
 
 // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The browser
 // page offers it and keeps it across a reload" (task 1b.4, R27, R48): the
-// browser's Audio I/O page shows the "Engine rate" selector with "Up to 48 kHz"
-// and "Match device", starting at "Up to 48 kHz"; choosing "Match device" is
+// browser's Audio I/O page shows the "Engine rate" selector with "Match device"
+// and "Up to 48 kHz", starting at "Match device"; choosing "Up to 48 kHz" is
 // saved with the audio device selection (the runtime configuration in the
 // browser's own IndexedDB-backed data root) and is still chosen after a reload.
 // NodeIds::kAudioEngineRate (RuntimePages.hpp); the combo renders one real
@@ -36,14 +36,14 @@ test("the Audio I/O page offers the engine rate and keeps it", async ({ page }) 
   const select = page.locator(ENGINE_RATE_SELECT);
   await expect(select).toBeVisible();
   await expect(page.locator('[data-synth-node-id="runtime.audio.engine_rate.caption"]')).toHaveText("Engine rate");
-  await expect(select.locator("option")).toHaveText(["Up to 48 kHz", "Match device"]);
-  await expect(select).toHaveValue("reduced");
-
-  await commitAndAwaitPersistence(page, () => select.selectOption("device"));
+  await expect(select.locator("option")).toHaveText(["Match device", "Up to 48 kHz"]);
   await expect(select).toHaveValue("device");
+
+  await commitAndAwaitPersistence(page, () => select.selectOption("reduced"));
+  await expect(select).toHaveValue("reduced");
 
   await page.reload();
   await waitForSurfaceReady(page);
   await page.locator(SIDEBAR_BUTTON_SELECTORS[0]).click();
-  await expect(page.locator(ENGINE_RATE_SELECT)).toHaveValue("device");
+  await expect(page.locator(ENGINE_RATE_SELECT)).toHaveValue("reduced");
 });

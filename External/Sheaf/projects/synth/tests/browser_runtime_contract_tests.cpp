@@ -422,7 +422,7 @@ public:
     ContractSurface surface;
 };
 
-// An app that runs its engine at a reduced rate above 48 kHz, and keeps a record
+// An app that offers the "Up to 48 kHz" engine rate, and keeps a record
 // of what each audio block and each prepare saw, so a test can tell which
 // configuration every block ran under and whether a prepare ever overlapped one.
 class EngineRateProbeApp
@@ -442,7 +442,7 @@ public:
         config.numAudioOutputs = 2;
         config.uiWidth = 640;
         config.uiHeight = 480;
-        config.reduceEngineRateAbove48k = true;
+        config.offerEngineRateReduction = true;
         return config;
     }
 
@@ -2437,11 +2437,6 @@ void TestBrowserRuntimeDequeuesQueuedFileExportsInOrder()
             "the queue is empty once both exports have been dequeued");
 }
 
-// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "Match device
-// runs the engine at the device rate, and switching back reduces again". A thread
-// plays the part of the audio worklet while the page's selector is used on this
-// one: every block it runs must see one whole configuration, and a prepare must
-// never overlap a block.
 // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "At 48 kHz or
 // below the choice re-prepares nothing": both choices run the engine at 48 kHz,
 // so switching records the choice and leaves the engine (and its transport) as it is.
@@ -2474,9 +2469,9 @@ void TestBrowserEngineRateChoiceAt48kDoesNotReprepare()
 
     for (int toggle = 0; toggle < 10; ++toggle)
     {
-        const bool match = toggle % 2 == 0;
-        runtime.DispatchAction("runtime.audio.engine_rate.select", match ? "device" : "reduced");
-        Require(runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice == match,
+        const bool reduced = toggle % 2 == 0;
+        runtime.DispatchAction("runtime.audio.engine_rate.select", reduced ? "reduced" : "device");
+        Require(runtime.Engine().AudioDeviceSnapshot().engineRateReduced == reduced,
                 "each choice is recorded");
         std::this_thread::sleep_for(std::chrono::microseconds(300));
     }
@@ -2487,6 +2482,11 @@ void TestBrowserEngineRateChoiceAt48kDoesNotReprepare()
     Require(app.preparedRate.load() == 48000.0, "the engine stays at 48 kHz");
 }
 
+// openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "Up to 48 kHz
+// reduces the engine rate, and switching back matches the device again". A thread
+// plays the part of the audio worklet while the page's selector is used on this
+// one: every block it runs must see one whole configuration, and a prepare must
+// never overlap a block.
 void TestBrowserEngineRateChoiceReprepares()
 {
     constexpr std::size_t kHostFrames = 128;
@@ -2495,10 +2495,10 @@ void TestBrowserEngineRateChoiceReprepares()
     runtime.Prepare(96000.0, kHostFrames);
     EngineRateProbeApp& app = runtime.Engine().Application();
     app.blocks.reserve(1 << 18);  // never reallocates while the audio thread writes
-    Require(app.preparedRate.load() == 48000.0,
-            "at 96 kHz the engine starts at 48 kHz, the default");
-    Require(!runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice,
-            "the choice starts at Up to 48 kHz");
+    Require(app.preparedRate.load() == 96000.0,
+            "at 96 kHz with no saved choice the engine starts at 96 kHz, the default");
+    Require(!runtime.Engine().AudioDeviceSnapshot().engineRateReduced,
+            "the choice starts at Match device");
 
     std::atomic<bool> stop{false};
     std::thread audio([&] {
@@ -2531,18 +2531,18 @@ void TestBrowserEngineRateChoiceReprepares()
     };
 
     Require(blocksSince(0), "blocks run at the start");
-    const std::uint64_t beforeMatch = choose("device");
-    Require(app.preparedRate.load() == 96000.0,
-            "choosing Match device has re-prepared the engine at 96 kHz when the choice returns");
-    Require(runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice,
-            "the choice is recorded in the audio device state");
-    Require(blocksSince(beforeMatch), "blocks run after the first change");
     const std::uint64_t beforeReduce = choose("reduced");
     Require(app.preparedRate.load() == 48000.0,
             "choosing Up to 48 kHz has re-prepared the engine at 48 kHz when the choice returns");
-    Require(!runtime.Engine().AudioDeviceSnapshot().engineRateMatchesDevice,
-            "the choice goes back to Up to 48 kHz");
-    Require(blocksSince(beforeReduce), "blocks run after the second change");
+    Require(runtime.Engine().AudioDeviceSnapshot().engineRateReduced,
+            "the choice is recorded in the audio device state");
+    Require(blocksSince(beforeReduce), "blocks run after the first change");
+    const std::uint64_t beforeMatch = choose("device");
+    Require(app.preparedRate.load() == 96000.0,
+            "choosing Match device has re-prepared the engine at 96 kHz when the choice returns");
+    Require(!runtime.Engine().AudioDeviceSnapshot().engineRateReduced,
+            "the choice goes back to Match device");
+    Require(blocksSince(beforeMatch), "blocks run after the second change");
 
     const std::uint64_t specBlocks = app.blockCount.load();
     Require(app.prepareCount.load() == 3, "one prepare at the start and one per change, no more");
@@ -2551,7 +2551,7 @@ void TestBrowserEngineRateChoiceReprepares()
     // prepare every chance to land inside one.
     for (int toggle = 0; toggle < 40; ++toggle)
     {
-        choose(toggle % 2 == 0 ? "device" : "reduced");
+        choose(toggle % 2 == 0 ? "reduced" : "device");
         std::this_thread::sleep_for(std::chrono::microseconds(300));
     }
     Require(app.prepareCount.load() == 3 + 40, "each of the forty changes prepared once");
@@ -2574,8 +2574,8 @@ void TestBrowserEngineRateChoiceReprepares()
             rates.push_back(block.preparedRate);
         }
     }
-    Require(rates == std::vector<double>({48000.0, 96000.0, 48000.0}),
-            "the blocks ran at 48 kHz, then 96 kHz, then 48 kHz, in that order");
+    Require(rates == std::vector<double>({96000.0, 48000.0, 96000.0}),
+            "the blocks ran at 96 kHz, then 48 kHz, then 96 kHz, in that order");
 }
 
 }  // namespace

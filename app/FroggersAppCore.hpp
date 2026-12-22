@@ -248,10 +248,11 @@ public:
         // for the input alone. Set for every host: the page is called Audio
         // in the standalone as much as in the browser.
         config.audioPageTitle = "Audio I/O";
-        // Above 48 kHz the engine runs at a reduced rate so its work stops
-        // growing with the device rate (R24 to R26 in
+        // The Audio page offers "Up to 48 kHz", which above 48 kHz runs the
+        // engine at a reduced rate so its work stops growing with the device
+        // rate; the default is "Match device" (R24 to R26, R48, R49 in
         // openspec/changes/loop-page/proposal.md).
-        config.reduceEngineRateAbove48k = true;
+        config.offerEngineRateReduction = true;
         // One input channel is requested. That alone never means an input is
         // actually available to the operator: requesting any nonzero count
         // also opens a platform-default input device at launch, before any

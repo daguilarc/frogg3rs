@@ -2018,7 +2018,7 @@ TEST_CASE(the_plugin_always_reduces_the_engine_rate) {
     std::string forged = saved;
     const std::size_t brace = forged.find('{');
     REQUIRE_TRUE(brace != std::string::npos);
-    forged.insert(brace + 1, "\"engineRateMatchesDevice\":true,");
+    forged.insert(brace + 1, "\"engineRateReduced\":false,");
     processor.setStateInformation(forged.data(), static_cast<int>(forged.size()));
     processor.setRateAndBufferSizeDetails(96000.0, 256);
     processor.prepareToPlay(96000.0, 256);

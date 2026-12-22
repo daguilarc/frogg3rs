@@ -75,7 +75,7 @@ public:
         configuredPageBounds_ = contentBounds;
         pageBounds_ = contentBounds;
         audioSurface_.SetContentBounds(contentBounds);
-        audioSurface_.Snapshot().showEngineRate = config.reduceEngineRateAbove48k;
+        audioSurface_.Snapshot().showEngineRate = config.offerEngineRateReduction;
         fileSurface_.SetContentBounds(contentBounds);
         controllersSurface_.SetContentBounds(contentBounds);
         // Defaults to the compiled-in size, matching what an extent-aware
@@ -355,7 +355,7 @@ public:
         services_.RefreshAudio(audioSurface_.Snapshot());
         // Set after the services for the same reason as the section below: the
         // row is the runtime's, so no host can lose it by replacing the snapshot.
-        audioSurface_.Snapshot().showEngineRate = App::Config().reduceEngineRateAbove48k;
+        audioSurface_.Snapshot().showEngineRate = App::Config().offerEngineRateReduction;
         // After the services, which may replace the whole snapshot (the
         // browser host does, BrowserRuntimeMainServices::RefreshAudio), so
         // the app's section survives every refresh on every host (sru-70).

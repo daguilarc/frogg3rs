@@ -115,7 +115,8 @@ std::vector<float> RenderForEngineRate(const char* testName, double rate, bool v
     constexpr std::size_t kFrames = 256;
     synth::EngineRateConverter converter;
     if (viaConverter) {
-        converter.Prepare(rate, kFrames, engine->Config().reduceEngineRateAbove48k);
+        // The "Up to 48 kHz" path, asked for explicitly: the default is Match device.
+        converter.Prepare(rate, kFrames, true);
         engine->Prepare(converter.EngineRate(), static_cast<int>(converter.MaxEngineFrames()));
     } else {
         engine->Prepare(rate, static_cast<int>(kFrames));
@@ -155,7 +156,7 @@ std::vector<float> RenderForEngineRate(const char* testName, double rate, bool v
 // R24 to R26 in openspec/changes/loop-page/proposal.md: at 48 kHz and below
 // the engine-rate converter changes nothing.
 TEST_CASE(froggers_engine_rate_converter_is_byte_identical_at_48k_and_below) {
-    REQUIRE_TRUE(synth_froggers::FroggersApp::Config().reduceEngineRateAbove48k);
+    REQUIRE_TRUE(synth_froggers::FroggersApp::Config().offerEngineRateReduction);
     for (const double rate : {44100.0, 48000.0}) {
         const auto converted = RenderForEngineRate("engine_rate_converted", rate, true);
         const auto direct = RenderForEngineRate("engine_rate_direct", rate, false);

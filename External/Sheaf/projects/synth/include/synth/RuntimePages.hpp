@@ -32,12 +32,12 @@ inline constexpr const char* kSystemDefaultOptionLabel = "System Default";
 inline constexpr const char* kNoInputOptionId = "no_input";
 inline constexpr const char* kNoInputOptionLabel = "No Input";
 // The Audio page's "Engine rate" options (openspec/changes/loop-page,
-// froggers-engine-rate): the engine at the device rate divided to 48 kHz or
-// below, or at the device rate itself.
-inline constexpr const char* kEngineRateReducedOptionId = "reduced";
-inline constexpr const char* kEngineRateReducedOptionLabel = "Up to 48 kHz";
+// froggers-engine-rate): the engine at the device rate (the default), or at
+// the device rate divided to 48 kHz or below.
 inline constexpr const char* kEngineRateMatchDeviceOptionId = "device";
 inline constexpr const char* kEngineRateMatchDeviceOptionLabel = "Match device";
+inline constexpr const char* kEngineRateReducedOptionId = "reduced";
+inline constexpr const char* kEngineRateReducedOptionLabel = "Up to 48 kHz";
 
 namespace NodeIds {
 
@@ -326,13 +326,13 @@ struct AudioPageSnapshot
     // false and the row is not built at all.
     bool showInputPermissionRequest = false;
     // The "Engine rate" row. Shown only for an app that sets
-    // RuntimeConfig::reduceEngineRateAbove48k (RuntimeMainComponent sets this
+    // RuntimeConfig::offerEngineRateReduction (RuntimeMainComponent sets this
     // on every refresh, so a host that replaces the whole snapshot cannot lose
     // it); an app that does not set that gets no row and runs as before.
-    // `engineRateMatchesDevice` is the host's report of the saved choice:
-    // false selects "Up to 48 kHz", true "Match device".
+    // `engineRateReduced` is the host's report of the saved choice:
+    // false selects "Match device", true "Up to 48 kHz".
     bool showEngineRate = false;
-    bool engineRateMatchesDevice = false;
+    bool engineRateReduced = false;
     std::string deviceLineText;
     std::string statusLineText;
     // an app may append a section beneath the device rows, confined
@@ -1057,10 +1057,10 @@ inline ui::NodeTree BuildAudioPageTreeOnce(const AudioPageSnapshot& snapshot,
         if (snapshot.showEngineRate)
         {
             form.ComboBox(NodeIds::kAudioEngineRate,
-                          {{kEngineRateReducedOptionId, kEngineRateReducedOptionLabel},
-                           {kEngineRateMatchDeviceOptionId, kEngineRateMatchDeviceOptionLabel}},
-                          snapshot.engineRateMatchesDevice ? kEngineRateMatchDeviceOptionId
-                                                           : kEngineRateReducedOptionId,
+                          {{kEngineRateMatchDeviceOptionId, kEngineRateMatchDeviceOptionLabel},
+                           {kEngineRateReducedOptionId, kEngineRateReducedOptionLabel}},
+                          snapshot.engineRateReduced ? kEngineRateReducedOptionId
+                                                     : kEngineRateMatchDeviceOptionId,
                           ui::Action::Named(Actions::kAudioEngineRateSelect),
                           PageControls::Field("Engine rate"));
         }

@@ -809,39 +809,39 @@ TEST_CASE(TestEngineRateChoiceReprepareOnlyWhenTheRateChanges) {
 
 // openspec/changes/loop-page/specs/froggers-engine-rate/spec.md, "The choice is
 // saved and an old configuration loads as the default".
-TEST_CASE(TestEngineRateChoiceRoundTripsAndDefaultsToReduced) {
-    const synth::AudioDeviceState matching{.outputDeviceName = "Out", .inputDeviceName = "In",
-                                           .engineRateMatchesDevice = true};
+TEST_CASE(TestEngineRateChoiceRoundTripsAndDefaultsToTheDevice) {
+    const synth::AudioDeviceState reduced{.outputDeviceName = "Out", .inputDeviceName = "In",
+                                           .engineRateReduced = true};
 
     // Written to runtime configuration JSON and read back.
     synth::JsonArena arena(64 * 1024);
     synth::AudioDeviceState readBack;
-    REQUIRE_TRUE(synth::FromJSON(synth::ToJSON(arena, matching), readBack));
-    REQUIRE_TRUE(readBack.engineRateMatchesDevice);
-    REQUIRE_TRUE(readBack == matching);
+    REQUIRE_TRUE(synth::FromJSON(synth::ToJSON(arena, reduced), readBack));
+    REQUIRE_TRUE(readBack.engineRateReduced);
+    REQUIRE_TRUE(readBack == reduced);
 
     // A state that differs only in this choice compares unequal.
-    synth::AudioDeviceState reduced = matching;
-    reduced.engineRateMatchesDevice = false;
-    REQUIRE_TRUE(reduced != matching);
+    synth::AudioDeviceState matching = reduced;
+    matching.engineRateReduced = false;
+    REQUIRE_TRUE(matching != reduced);
 
     // The same, through the runtime configuration file the app saves.
     const std::filesystem::path dataRoot =
         std::filesystem::temp_directory_path() / "engine-rate-choice-data-root";
     std::filesystem::remove_all(dataRoot);
     const synth::RuntimeDataPaths paths = synth::RuntimeDataPaths::FromDataRoot(dataRoot);
-    REQUIRE_TRUE(synth::SaveRuntimeConfigFile(paths.configFile, synth::MidiInstrumentConfig{}, matching, {}) ==
+    REQUIRE_TRUE(synth::SaveRuntimeConfigFile(paths.configFile, synth::MidiInstrumentConfig{}, reduced, {}) ==
                  synth::RuntimeConfigFileStatus::Ok);
     synth::MidiInstrumentConfig instrument;
     synth::AudioDeviceState loaded;
     synth::SyncConfig sync;
     REQUIRE_TRUE(synth::LoadRuntimeConfigFile(paths.configFile, instrument, loaded, sync) ==
                  synth::RuntimeConfigFileStatus::Ok);
-    REQUIRE_TRUE(loaded == matching);
+    REQUIRE_TRUE(loaded == reduced);
     std::filesystem::remove_all(dataRoot);
 
     // Runtime configuration JSON with no engine-rate key, as written before the
-    // setting existed, reads as "Up to 48 kHz" even over a state that had "Match device".
+    // setting existed, reads as "Match device" even over a state that had "Up to 48 kHz".
     synth::JsonArena oldArena(64 * 1024);
     synth::JSON oldAudio = oldArena.Object();
     oldAudio.SetNew("outputDeviceName", oldArena.String("Old Out"));
@@ -852,17 +852,17 @@ TEST_CASE(TestEngineRateChoiceRoundTripsAndDefaultsToReduced) {
     oldRoot.SetNew("midiInstrument", synth::ToJSON(oldArena, synth::MidiInstrumentConfig{}));
     oldRoot.SetNew("audioDevice", oldAudio);
     oldRoot.SetNew("sync", synth::ToJSON(oldArena, synth::SyncConfig{}));
-    synth::AudioDeviceState fromOld{.engineRateMatchesDevice = true};
+    synth::AudioDeviceState fromOld{.engineRateReduced = true};
     REQUIRE_TRUE(synth::LoadRuntimeConfigJSON(oldRoot, instrument, fromOld, sync));
-    REQUIRE_TRUE(!fromOld.engineRateMatchesDevice);
+    REQUIRE_TRUE(!fromOld.engineRateReduced);
     REQUIRE_TRUE(fromOld.outputDeviceName == "Old Out" && fromOld.inputDeviceName == "Old In");
 
     // The key must be a boolean: a wrong type is rejected like the names are.
     synth::JSON wrongType = oldArena.Object();
-    wrongType.SetNew("engineRateMatchesDevice", oldArena.String("yes"));
-    synth::AudioDeviceState untouched = matching;
+    wrongType.SetNew("engineRateReduced", oldArena.String("yes"));
+    synth::AudioDeviceState untouched = reduced;
     REQUIRE_TRUE(!synth::FromJSON(wrongType, untouched));
-    REQUIRE_TRUE(untouched == matching);
+    REQUIRE_TRUE(untouched == reduced);
 }
 
 TEST_CASE(engine_runtime_page_back_policy_saves_config_for_audio_and_sync_only) {

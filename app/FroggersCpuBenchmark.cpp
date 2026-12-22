@@ -85,7 +85,9 @@ Run Measure(double sampleRate, std::size_t frames, Scenario scenario, std::uint3
     engine->SetRuntimeDataPaths(std::move(paths));
     engine->Initialize();
     synth::EngineRateConverter engineRate;
-    engineRate.Prepare(sampleRate, frames, engine->Config().reduceEngineRateAbove48k);
+    // The R45 limits are measured on the "Up to 48 kHz" path above 48 kHz, so
+    // the reduction is asked for here, not taken from the default.
+    engineRate.Prepare(sampleRate, frames, true);
     engine->Prepare(engineRate.EngineRate(), static_cast<int>(engineRate.MaxEngineFrames()));
 
     std::vector<float> input(frames, 0.0f), left(frames, 0.0f), right(frames, 0.0f);

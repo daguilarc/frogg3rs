@@ -19,18 +19,18 @@ struct AudioDeviceState {
     std::string outputDeviceName;  // empty = system default
     std::string inputDeviceName;   // empty = system default
     // The Audio page's "Engine rate" choice: false runs the engine at the
-    // device rate divided down to 48 kHz or below (the default, and what a
-    // configuration saved before this field existed loads as); true runs it
-    // at the device rate ("Match device"). Only an app that sets
-    // RuntimeConfig::reduceEngineRateAbove48k offers the choice.
-    bool engineRateMatchesDevice = false;
+    // device rate ("Match device": the default, and what a configuration saved
+    // without this field loads as); true runs it at the device rate divided
+    // down to 48 kHz or below ("Up to 48 kHz"). Only an app that sets
+    // RuntimeConfig::offerEngineRateReduction offers the choice.
+    bool engineRateReduced = false;
 };
 
 // Value equality (field-wise). Used by runtime/config persistence code to
 // compare host-visible audio device selections.
 inline bool operator==(const AudioDeviceState& lhs, const AudioDeviceState& rhs) {
     return lhs.outputDeviceName == rhs.outputDeviceName && lhs.inputDeviceName == rhs.inputDeviceName &&
-           lhs.engineRateMatchesDevice == rhs.engineRateMatchesDevice;
+           lhs.engineRateReduced == rhs.engineRateReduced;
 }
 inline bool operator!=(const AudioDeviceState& lhs, const AudioDeviceState& rhs) { return !(lhs == rhs); }
 

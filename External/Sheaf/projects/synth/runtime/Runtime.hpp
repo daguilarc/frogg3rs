@@ -414,7 +414,7 @@ public:
     }
 
     // The Audio page's "Engine rate" selector (RuntimeConfig::
-    // reduceEngineRateAbove48k apps only), on the message thread: records the
+    // offerEngineRateReduction apps only), on the message thread: records the
     // choice beside the device names, saves it, and re-prepares the engine at
     // once so the change needs no relaunch.
     //
@@ -429,13 +429,13 @@ public:
     // checkout this tree builds with (addAudioCallback/removeAudioCallback).
     // With no device open nothing is re-prepared and the next device start
     // reads the choice.
-    void ApplyEngineRateChoice(bool matchDevice) {
+    void ApplyEngineRateChoice(bool reduced) {
         synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
-        if (state.engineRateMatchesDevice == matchDevice) {
+        if (state.engineRateReduced == reduced) {
             return;
         }
         const bool wasReduced = synth::ReducesEngineRate(engine_.Config(), state);
-        state.engineRateMatchesDevice = matchDevice;
+        state.engineRateReduced = reduced;
         engine_.SetAudioDeviceFromHost(state);
         SaveRuntimeConfiguration();
         // At 48 kHz and below both choices run the engine at the same rate:
@@ -447,7 +447,7 @@ public:
             deviceManager_.removeAudioCallback(this);
             deviceManager_.addAudioCallback(this);
         }
-        SetAudioStatus(matchDevice ? "Engine rate: Match device" : "Engine rate: Up to 48 kHz");
+        SetAudioStatus(reduced ? "Engine rate: Up to 48 kHz" : "Engine rate: Match device");
     }
 
     // The Audio page's input combo onChange target (preserved from the

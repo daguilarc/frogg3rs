@@ -918,7 +918,7 @@ private:
         }
         if (!PrepareEngine(preparedHostRate_, preparedHostBlockSize_)) {
             synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
-            state.engineRateMatchesDevice = !state.engineRateMatchesDevice;
+            state.engineRateReduced = !state.engineRateReduced;
             engine_.SetAudioDeviceFromHost(state);
             engine_.SaveRuntimeConfiguration();
         }

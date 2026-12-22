@@ -236,7 +236,7 @@ inline synth::runtime_ui::AudioPageSnapshot BuildBrowserAudioSnapshot(
     const std::vector<BrowserAudioDevice>& devices = {})
 {
     synth::runtime_ui::AudioPageSnapshot snapshot;
-    snapshot.engineRateMatchesDevice = state.engineRateMatchesDevice;
+    snapshot.engineRateReduced = state.engineRateReduced;
 
     std::vector<std::string> outputNames;
     std::vector<std::string> inputNames;

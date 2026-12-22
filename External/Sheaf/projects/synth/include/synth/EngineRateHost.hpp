@@ -11,12 +11,12 @@
 
 namespace synth {
 
-// Whether a host reduces the engine rate above 48 kHz: the app asks for it
-// (RuntimeConfig::reduceEngineRateAbove48k) and the player has not chosen
-// "Match device" on the Audio page. Hosts pass this to
+// Whether a host reduces the engine rate above 48 kHz: the app offers the
+// choice (RuntimeConfig::offerEngineRateReduction) and the player has chosen
+// "Up to 48 kHz" on the Audio page. Hosts pass this to
 // EngineRateConverter::Prepare as its `reduce` argument.
 inline bool ReducesEngineRate(const RuntimeConfig& config, const AudioDeviceState& state) {
-    return config.reduceEngineRateAbove48k && !state.engineRateMatchesDevice;
+    return config.offerEngineRateReduction && state.engineRateReduced;
 }
 
 // Whether changing the "Engine rate" choice from `wasReduced` to `reduce` moves
