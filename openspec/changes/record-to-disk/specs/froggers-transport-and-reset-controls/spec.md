@@ -32,18 +32,22 @@ whose bytes begin with the RIFF header and decode to the captured frame count
 - Check: `app/browser/e2e/recording.spec.mjs`, `a stopped recording downloads under today's date`
 
 ### Requirement: Stopping a long take never holds a UI tick
-WHEN a take stops, THE app SHALL finish it on a thread other than the UI and message thread, and SHALL offer the file at the first message-thread tick after it is finished: on the standalone the writer thread drains the ring and writes the true length into the header; in the browser the encode thread encodes the take, and the file's bytes SHALL be the bytes the one-pass encode produces.
+WHEN a take stops, THE app SHALL finish it on a thread other than the UI and message thread, and SHALL offer the file at the first message-thread tick after it is finished: on every host the take's writer thread drains the ring into its sink and writes the true length into the header, a file on the standalone and the take's memory buffer in the browser, and the file's bytes SHALL equal a one-pass encode of the captured frames.
 
 <!-- RESTATES-EXCEPT
 a 30-minute take stops
-  keeps: 30-minute
+  keeps: take stops
+the file is offered within one tick of the encode finishing
+  keeps: within one tick
+its bytes equal the one-pass encode's
+  keeps: one-pass encode
 -->
 
 #### Scenario: A 30-minute take
-- **WHEN** a 30-minute browser take stops
+- **WHEN** a 60-minute browser take stops
 - **THEN** no UI or message-thread call spends more than 33,333,333 ns on it
-- **AND** the file is offered within one tick of the encode finishing
-- **AND** its bytes equal the one-pass encode's
+- **AND** the file is offered within one tick of the writer finishing
+- **AND** its bytes equal a one-pass encode of the captured frames
 - Check: `app/FroggersSurfaceTests.cpp: a_stopped_take_is_encoded_off_the_message_thread_to_the_same_bytes` covers the bytes clause; the 33,333,333 ns and one-tick clauses have no check yet
 
 ## ADDED Requirements
@@ -134,7 +138,7 @@ THE browser build, which the Android app also runs, SHALL capture both output ch
 
 #### Scenario: The browser capture
 - **WHEN** the capture runs in its in-memory mode at 44.1 and 48 kHz for 60 minutes and 1 second of frames
-- **THEN** it stops at 60 minutes with the note "Recording stopped at the 60-minute limit.", and its allocated bytes are at most 80 + 60 × 60 × rate × 4 plus 64 KB
+- **THEN** it stops at 60 minutes with the note "Recording stopped at the 60-minute limit.", its take buffer is at most 80 + 60 × 60 × rate × 4 bytes plus 64 KB, and everything the capture allocates is at most that plus the 10-second ring
 - **AND** at 96 and 192 kHz its limit is 34 and 17 minutes, and the note names that limit
 - Check: `app/FroggersRecordToDiskTests.cpp`, `the_browser_capture_keeps_its_limit_and_stores_16_bit_stereo`
 
