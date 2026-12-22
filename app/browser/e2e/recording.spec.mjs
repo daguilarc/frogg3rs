@@ -46,20 +46,34 @@ test.describe("recording", () => {
     const filePath = await download.path();
     const fs = await import("node:fs/promises");
     const buffer = await fs.readFile(filePath);
-    expect(buffer.length).toBeGreaterThan(44);
+    expect(buffer.length).toBeGreaterThan(80);
     expect(buffer.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(buffer.subarray(8, 12).toString("ascii")).toBe("WAVE");
 
-    // EncodeWavPcm16Stereo writes a canonical 44-byte PCM header followed by
-    // interleaved left and right samples.
-    expect(buffer.readUInt16LE(20)).toBe(1);
-    expect(buffer.readUInt16LE(22)).toBe(2);
-    expect(buffer.readUInt16LE(34)).toBe(16);
-    expect(buffer.subarray(36, 40).toString("ascii")).toBe("data");
-    const dataBytes = buffer.readUInt32LE(40);
-    expect(dataBytes).toBe(buffer.length - 44);
+    // The recorder writes an 80-byte header (a placeholder `JUNK` chunk
+    // before `fmt `, room for RF64's `ds64`) followed by interleaved left
+    // and right samples, so it is read as a player reads it: chunk by chunk.
+    let format = null;
+    let dataOffset = -1;
+    let dataBytes = 0;
+    for (let at = 12; at + 8 <= buffer.length; ) {
+      const tag = buffer.subarray(at, at + 4).toString("ascii");
+      const size = buffer.readUInt32LE(at + 4);
+      if (tag === "fmt ") {
+        format = { code: buffer.readUInt16LE(at + 8), channels: buffer.readUInt16LE(at + 10), bits: buffer.readUInt16LE(at + 22) };
+      } else if (tag === "data") {
+        dataOffset = at + 8;
+        dataBytes = size;
+        break;
+      }
+      at += 8 + size;
+    }
+    expect(format).toEqual({ code: 1, channels: 2, bits: 16 });
+    expect(dataOffset).toBe(80);
+    expect(dataBytes).toBe(buffer.length - dataOffset);
     expect(dataBytes % 4).toBe(0);
     let peakPcm16 = 0;
-    for (let offset = 44; offset < buffer.length; offset += 2) {
+    for (let offset = dataOffset; offset < buffer.length; offset += 2) {
       peakPcm16 = Math.max(peakPcm16, Math.abs(buffer.readInt16LE(offset)));
     }
     expect(peakPcm16).toBeGreaterThan(0);

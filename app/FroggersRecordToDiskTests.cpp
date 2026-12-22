@@ -1,5 +1,6 @@
 // FroggersRecordToDiskTests.cpp -- a desktop take is written to a file as it
-// records, with no time limit; the browser keeps a 30-minute in-memory take.
+// records, with no time limit; the browser keeps a 60-minute in-memory take,
+// written by the same writer thread into a buffer laid out as the WAV file.
 //
 // The recorder is driven directly (frames pushed the way the audio thread
 // pushes them) into sinks the tests control: one that counts, one that keeps
@@ -46,18 +47,33 @@ namespace {
 // recording asks for none once it has started. Only the allocating forms are
 // replaced; the delete forms must match them.
 std::atomic<std::uint64_t> g_bytesRequested{0};
+// The largest single request since the last reset, so a test can show that a
+// stretch of work asked for no big buffer (no second copy of a take).
+std::atomic<std::uint64_t> g_largestRequest{0};
+
+void NoteRequest(std::size_t size) {
+    g_bytesRequested.fetch_add(size, std::memory_order_relaxed);
+    std::uint64_t seen = g_largestRequest.load(std::memory_order_relaxed);
+    while (size > seen && !g_largestRequest.compare_exchange_weak(seen, size, std::memory_order_relaxed)) {
+    }
+}
 
 }  // namespace
 
 void* operator new(std::size_t size) {
-    g_bytesRequested.fetch_add(size, std::memory_order_relaxed);
+    NoteRequest(size);
     if (void* memory = std::malloc(size == 0 ? 1 : size)) {
         return memory;
     }
     throw std::bad_alloc();
 }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept {
+    NoteRequest(size);
+    return std::malloc(size == 0 ? 1 : size);
+}
 void* operator new[](std::size_t size) { return operator new(size); }
 void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, const std::nothrow_t&) noexcept { std::free(memory); }
 void operator delete[](void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 void operator delete[](void* memory, std::size_t) noexcept { std::free(memory); }
@@ -432,11 +448,11 @@ TEST_CASE(the_rf64_switch_sits_exactly_where_a_32_bit_size_would_wrap) {
     constexpr std::uint64_t kHeaderBytesAfterRiffSize = 72;  // everything the RIFF size counts besides the data
     constexpr std::uint64_t kLargestPlainDataBytes = 0xFFFFFFFFull - kHeaderBytesAfterRiffSize;
     const std::uint64_t largestPlainFrames = kLargestPlainDataBytes / 4;
-    const std::vector<std::uint8_t> plain = synth_froggers::BuildWavHeader(48000.0f, largestPlainFrames, true);
+    const std::vector<std::uint8_t> plain = synth_froggers::BuildWavHeader(48000.0f, largestPlainFrames);
     REQUIRE_TRUE(Tag(plain, 0) == "RIFF");
     REQUIRE_TRUE(LittleEndian(plain, 4, 4) == kHeaderBytesAfterRiffSize + largestPlainFrames * 4);
     REQUIRE_TRUE(Tag(plain, 12) != "ds64");
-    const std::vector<std::uint8_t> large = synth_froggers::BuildWavHeader(48000.0f, largestPlainFrames + 1, true);
+    const std::vector<std::uint8_t> large = synth_froggers::BuildWavHeader(48000.0f, largestPlainFrames + 1);
     REQUIRE_TRUE(Tag(large, 0) == "RF64");
     REQUIRE_TRUE(Tag(large, 12) == "ds64");
     REQUIRE_TRUE(LittleEndian(large, 36, 8) == largestPlainFrames + 1);
@@ -731,28 +747,112 @@ TEST_CASE(quitting_mid_take_leaves_no_take_file) {
     REQUIRE_TRUE(std::filesystem::directory_iterator(takes) == std::filesystem::directory_iterator());
 }
 
+// Pushes frames the way real time lets the writer keep up (see PushPaced) until
+// the take ends or `frames` have been pushed, then waits for the writer to say
+// why it ended. Returns the frames the ring took.
+std::uint64_t PushUntilEnded(FroggersTakeRecorder& recorder, const Block& block, std::uint64_t frames) {
+    const std::uint64_t accepted = PushPaced(recorder, block, frames);
+    for (int attempt = 0; attempt < 5000 && recorder.GetEnding() == FroggersTakeRecorder::Ending::None; ++attempt) {
+        recorder.PushFrames(block.left.data(), block.right.data(), 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return accepted;
+}
+
 TEST_CASE(the_browser_capture_keeps_its_limit_and_stores_16_bit_stereo) {
-    for (const float rate : {44100.0f, 48000.0f}) {
+    struct Case {
+        float rate;
+        std::uint64_t minutes;
+    };
+    for (const Case& expected : {Case{44100.0f, 60}, Case{48000.0f, 60}, Case{96000.0f, 34}, Case{192000.0f, 17}}) {
         FroggersTakeRecorder recorder;
         recorder.SetMode(FroggersTakeRecorder::Mode::Memory);
-        REQUIRE_TRUE(recorder.Begin(rate, {}) == FroggersTakeRecorder::BeginResult::Ok);
+        REQUIRE_TRUE(FroggersTakeRecorder::MemoryLimitMinutes(expected.rate) == expected.minutes);
+        REQUIRE_TRUE(recorder.Begin(expected.rate, {}) == FroggersTakeRecorder::BeginResult::Ok);
 
         const Block block(1024);
-        const auto limitFrames = static_cast<std::uint64_t>(30.0 * 60.0 * static_cast<double>(rate));
-        std::uint64_t accepted = 0;
-        for (std::uint64_t pushed = 0; pushed < limitFrames + static_cast<std::uint64_t>(rate); pushed += 1024) {
-            accepted += recorder.PushFrames(block.left.data(), block.right.data(), 1024);
-        }
-        std::cout << "  [browser capture] rate=" << rate << " frames kept=" << recorder.Frames()
-                  << " allocated=" << recorder.AllocatedBytes() << "\n";
+        const auto rate = static_cast<std::uint64_t>(expected.rate);
+        const std::uint64_t limitFrames = expected.minutes * 60 * rate;
+        // 60 minutes and 1 second at the rates that keep the hour; for the
+        // higher rates the same extra second past their own, shorter limit.
+        const std::uint64_t pushed = PushUntilEnded(recorder, block, limitFrames + rate);
+        REQUIRE_TRUE(pushed >= limitFrames);
+        const std::size_t takeBytes = recorder.TakeStorageBytes();
+        std::cout << "  [browser capture] rate=" << expected.rate << " limit=" << expected.minutes
+                  << " min frames kept=" << recorder.Frames() << " take buffer=" << takeBytes
+                  << " all allocated=" << recorder.AllocatedBytes() << "\n";
         REQUIRE_TRUE(recorder.Frames() == limitFrames);
-        REQUIRE_TRUE(accepted == limitFrames);
         REQUIRE_TRUE(recorder.GetEnding() == FroggersTakeRecorder::Ending::Limit);
-        REQUIRE_TRUE(std::string(FroggersTakeRecorder::EndingNote(recorder.GetEnding())) ==
-                     "stopped at the 30-minute limit");
-        REQUIRE_TRUE(recorder.AllocatedBytes() <=
-                     static_cast<std::size_t>(30.0 * 60.0 * static_cast<double>(rate)) * 2 * 2 + 64 * 1024);
+        // The take's buffer is the WAV file and never more than its limit; the
+        // ring that stages it, a fixed 10 seconds, is the only thing beside it.
+        REQUIRE_TRUE(takeBytes <= 80 + limitFrames * 4 + 64 * 1024);
+        REQUIRE_TRUE(recorder.AllocatedBytes() <= takeBytes + std::size_t{10} * rate * 2 * 4 + 64 * 1024);
+        if (expected.minutes < 60) {
+            REQUIRE_TRUE(takeBytes <= FroggersTakeRecorder::kMemoryLimitBytes + 80 + 64 * 1024);
+        }
+
+        recorder.Finish();
+        const std::optional<synth::FileExport> fileExport = PollForExport(recorder);
+        REQUIRE_TRUE(fileExport.has_value());
+        REQUIRE_TRUE(fileExport->note ==
+                     "Recording stopped at the " + std::to_string(expected.minutes) + "-minute limit.");
+        REQUIRE_TRUE(fileExport->bytes.size() == 80 + limitFrames * 4);
+        const ParsedWav wav = ParseWav(fileExport->bytes);
+        REQUIRE_TRUE(wav.valid && wav.channels == 2 && wav.bits == 16 && wav.sampleRate == rate);
+        REQUIRE_TRUE(wav.dataSizeField == limitFrames * 4);
     }
+}
+
+TEST_CASE(stopping_a_browser_take_makes_no_second_copy) {
+    FroggersTakeRecorder recorder;
+    recorder.SetMode(FroggersTakeRecorder::Mode::Memory);
+    REQUIRE_TRUE(recorder.Begin(kRate, {}) == FroggersTakeRecorder::BeginResult::Ok);
+    const Block block(1024);
+    constexpr std::uint64_t kMinute = 60 * 48000;
+    REQUIRE_TRUE(PushPaced(recorder, block, kMinute) == kMinute);
+
+    g_largestRequest = 0;
+    recorder.Finish();
+    const std::optional<synth::FileExport> fileExport = PollForExport(recorder);
+    const std::uint64_t largest = g_largestRequest.load();
+    REQUIRE_TRUE(fileExport.has_value());
+    std::cout << "  [stop a 1-minute browser take] largest single allocation=" << largest << " bytes, export is "
+              << fileExport->bytes.size() << " bytes\n";
+    REQUIRE_TRUE(largest <= 64 * 1024);
+    // The export is the WAV file: the buffer itself, header and samples.
+    REQUIRE_TRUE(fileExport->bytes.size() == 80 + kMinute * 4);
+    const ParsedWav wav = ParseWav(fileExport->bytes);
+    REQUIRE_TRUE(wav.valid && wav.channels == 2 && wav.dataSizeField == kMinute * 4);
+    REQUIRE_TRUE(static_cast<std::int16_t>(LittleEndian(fileExport->bytes, wav.dataOffset, 2)) ==
+                 synth_froggers::FloatToPcm16(block.left[0]));
+    REQUIRE_TRUE(fileExport->filePath.empty());
+}
+
+TEST_CASE(a_browser_take_that_cannot_be_allocated_is_refused) {
+    const synth::RuntimeDataPaths paths = UseScratchRuntimeDataPaths("browser_take_no_memory");
+    synth_rig::SynthRig<synth_froggers::FroggersApp> rig(/*patchPumpBudgetBlocks=*/64, paths);
+    rig.RunBlocks(4);
+    synth::ui::Surface& surface = rig.Application().PortableSurface();
+    synth_froggers::FroggersApp& app = rig.Application();
+    app.SetCaptureMode(FroggersTakeRecorder::Mode::Memory);
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kPlay));
+    rig.RunBlocks(8);
+
+    // A buffer no machine has: the allocator says no, and nothing aborts.
+    constexpr std::size_t kImpossibleFrames = std::size_t{1} << 55;
+    REQUIRE_TRUE(!app.ArmRecording(kImpossibleFrames));
+    REQUIRE_TRUE(app.RecordRefusalReason() != nullptr);
+    REQUIRE_TRUE(std::string(app.RecordRefusalReason()) == "Cannot record: there is not enough memory for a take.");
+    REQUIRE_TRUE(!app.RecordArmed());
+    rig.RunBlocks(8);  // the app keeps running
+    REQUIRE_TRUE(app.RecordedFrameCount() == 0);
+
+    // The next Record press tries again.
+    REQUIRE_TRUE(app.ArmRecording(/*capacityFramesOverride=*/100000));
+    REQUIRE_TRUE(app.RecordRefusalReason() == nullptr);
+    REQUIRE_TRUE(app.RecordArmed());
+    surface.DispatchAction(synth::ui::Action::Named(synth_froggers::FroggersActions::kStop));
+    rig.RunBlocks(4);
 }
 
 }  // namespace
