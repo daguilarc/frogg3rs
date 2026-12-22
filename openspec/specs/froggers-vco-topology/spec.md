@@ -206,3 +206,33 @@ Phase modulation SHALL run at one fixed rate of 2 Hz (proposal D-PM, approved by
 - **THEN** the period is that of 2 Hz, within the tolerance task M5 sets from the measurement
 - Check: not yet delivered; execution task E1. The rate today is a 2 Hz minimum to 20 Hz maximum range (`openspec/story.md` AUD-12 records "PM floor set to 2 Hz"); the fixed rate is the 2 Hz minimum with the depth scaling that rate already carries, and the modulation-preview slate's own VCOs in `app/FroggersModulation.hpp` pass the same fixed rate.
 
+### Requirement: Shared frequency-adaptive waveform source
+The VCO SHALL reuse Sheaf AdaptiveWavetable generation and evaluation for saw and square, with one immutable shared table bank prepared outside audio processing. The sine endpoint SHALL retain the existing sine evaluation. All six VCO instances SHALL use the same waveform implementation without sharing mutable phase or filter state.
+
+#### Scenario: Shape retains its meaning
+- **WHEN** Shape is 0, 0.5 or 1
+- **THEN** the source is respectively the existing sine, a mipmapped ascending saw, or a mipmapped square
+- **THEN** adjacent endpoints crossfade over their existing halves of the control range
+- Check: `app/FroggersDspParityTests.cpp`, `vco_eval_wave_morph_sine_saw_square_endpoints`
+
+#### Scenario: Table selection follows carrier pitch
+- **WHEN** carrier frequency or host sample rate changes
+- **THEN** table selection receives that carrier frequency and half of the 4× internal sample rate as its frequency ceiling
+- **THEN** Sheaf's level selection and interpolation are used without a new selection algorithm
+- Check: none in the gate; the level choice is Sheaf's AdaptiveWavetable unchanged. This does not assert a strict spectral cutoff under interpolation or modulation.
+
+#### Scenario: Processing starts with prepared data
+- **WHEN** any supported host or a standalone modulation source starts processing
+- **THEN** waveform tables are already prepared and Process only reads them
+- **THEN** generating tables, allocating storage and first-use initialization do not occur in Process
+- Check: `app/FroggersDspParityTests.cpp`, `vco_construction_prepares_one_shared_bank`
+
+### Requirement: Mipmapping supplements complete oscillator oversampling
+The oscillator SHALL retain four PM/waveform/ring substeps per host-rate frame. Where the VCO runs at the host rate (the browser build, `Vco::Process`), the substeps SHALL be followed by the existing 4×→2×→1× halfband FIR cascade; where the engine runs at four times the host rate (the native app and the modulation slate's VCOs, `Vco::ProcessEngineSample`), each substep SHALL be one engine sample and the engine's output stage SHALL do the decimation. Carrier/PM/ring phase advance ordering, pitch mapping, defaults, modulation floors, reset and recovery SHALL remain as specified by the existing instrument.
+
+#### Scenario: Modulation remains inside oversampling
+- **WHEN** PM and ring modulation are active
+- **THEN** mipmapped waveform lookup occurs at the PM-offset phase before ring multiplication within each substep
+- **THEN** the complete result is decimated by both existing halfband stages in the browser build, and by the engine's output stage in the native app
+- Check: `app/FroggersDspParityTests.cpp`, `vco_active_modulation_matches_full_convolution`, `vco_nonfinite_lookup_preserves_reset_recovery` cover the browser build's path (`Vco::Process`); the native app's path through `ProcessEngineSample` and the output stage has no check yet
+

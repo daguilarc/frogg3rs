@@ -1,7 +1,10 @@
-## ADDED Requirements
+# engine-rates Specification
 
+## Purpose
+TBD - created by archiving change engine-192k-matrix-48k. Update Purpose after archive.
+## Requirements
 ### Requirement: Separate engine and matrix cadence
-The native app SHALL run four audio/source samples for every host-rate matrix frame. At a 48 kHz host rate this SHALL be 192 kHz audio and a 48 kHz matrix. Target smoothing SHALL preserve its former time constant; the Fuego seam and UI smoothing SHALL execute once per matrix frame. Recording SHALL remain at host rate.
+The native app SHALL run four audio/source samples for every host-rate matrix frame. The host rate here is the rate the app is prepared at, which `froggers-engine-rate` sets: the device's own rate on "Match device", or the reduced rate on "Up to 48 kHz" and in the plugin. At a 48 kHz host rate this SHALL be 192 kHz audio and a 48 kHz matrix. Target smoothing SHALL preserve its former time constant; the Fuego seam and UI smoothing SHALL execute once per matrix frame. Recording SHALL remain at host rate.
 
 #### Scenario: Nonaligned callback boundaries preserve cadence
 - **WHEN** a 48 kHz host processes three 37-frame blocks
@@ -10,7 +13,7 @@ The native app SHALL run four audio/source samples for every host-rate matrix fr
 - Check: `engine_runs_four_samples_per_host_matrix_frame_and_records_at_host_rate`
 
 #### Scenario: Host rate changes retain real-time parameter timing
-- **WHEN** the host negotiates 96 kHz
+- **WHEN** the app is prepared at 96 kHz, as a 96 kHz device on "Match device" prepares it
 - **THEN** the engine runs at 384 kHz and the matrix runs at 96 kHz with converted one-pole coefficients
 - Check: `configure_processing_timing_is_wired_at_96khz_prepare`
 
@@ -114,3 +117,4 @@ SHALL NOT be assumed across unconstrained bit-cell crossings.
 - **THEN** within-cell behavior agrees to floating-point tolerance and the adjacent-float jump remains observable
 - Check: `fuego_preserves_within_cell_errors_across_every_mask_and_supported_row`
 - Check: `fuego_first_bit_boundary_amplifies_an_adjacent_float_as_the_model_predicts`
+
