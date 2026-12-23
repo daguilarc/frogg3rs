@@ -248,6 +248,9 @@ Crunchy, and it does not descend into a depth's own sub-depths. Pressed while a 
 open, it instead randomizes that parameter's depths and, where another level is available, the
 depths inside those that are nonzero. In this view, each reached parameter draws at least one source when any source is connected.
 Holding a gesture's Hold Gesture Select button gives the randomization to that gesture (see Gestures).
+While a Gesture Pad or Record Gesture button is recording, one press of either Randomize button records the
+whole result in the gesture, and the patch's own settings return when recording ends. The held steps of the
+stepped random sources are not part of it: Randomize All still changes those for good.
 
 **Randomize Page** randomizes exactly what is on screen: on a parameter page, that page's values
 including its own Crispy and no depths; in a modulation view, that view's depths only.
@@ -311,7 +314,8 @@ further depths inside them, use positive amounts only.
 
 These are the base amounts before further modulation. Gestures keep their usual behavior: while
 Hold Gesture Select is held, the first draw of a depth not yet in that gesture adds it at neutral;
-already assigned depths receive edits through their gesture settings. Gesture blending and
+already assigned depths receive edits through their gesture settings. A gesture being recorded takes the
+drawn depth on the first draw. Gesture blending and
 modulation of the depth itself can change the live amount.
 
 **Randomize Page** draws continuous depth-control values across the available range, rather than
@@ -476,10 +480,11 @@ waiting to be set up".
 
 Below it, the add row offers a **Preset** selector — **MIDI Fighter Twister**, **Akai APC40 mkII
 (Generic)**, **Akai APC40 mkII (Ableton)**, **Launchpad X**, **Launchpad Pro MK3**, **Launchpad
-Mini MK3**, or **Custom** — and an **Add** button. The selector starts on the first
+Mini MK3**, **Faderfox UC4**, **The DiegoStack**, or **Custom** — and an **Add** button. The selector starts on the first
 waiting device's first preset, so pressing Add without touching it sets that device up in one
 press. For a device more than one preset matches, such as the APC40 mkII, you pick the
-preset first, and Add binds the device to whichever preset is picked. Choosing a named preset and
+preset first, and Add binds the device to whichever preset is picked. **The DiegoStack** adds three rows at
+once (see The DiegoStack, below). Choosing a named preset and
 pressing Add installs a new row carrying that preset's complete mapping, with its ports bound to
 the matching connected device. Choosing Custom and pressing Add installs a row
 named **Custom** (with a number appended when that name is taken); it carries no mappings and no
@@ -582,7 +587,7 @@ released again.
 A gesture is a set of actions you choose, grouped into one MIDI control. Operating that
 control does every action in the set.
 
-To build one, map a button to **Hold Gesture Select** with a gesture number from 0 to 7, and map
+To build one, map a button to **Hold Gesture Select** with a gesture number from 0 to 63, and map
 one control to the same gesture number on an Analogs **Gestures** row. While the button is held,
 turning a knob, on the controller or on screen, adds that knob to the gesture, in the scene the
 blend is on (both scenes while the blend sits between them). The first turn of an endless knob, or
@@ -594,6 +599,22 @@ setting, at the bottom only the knob. Moving the gesture's control takes every k
 from its own value toward its setting. A Randomize pressed while the button is held adds every knob
 it re-sets to the gesture. A depth not yet in the gesture is added at neutral on its first draw;
 already assigned depths receive edits through their gesture settings.
+
+A knob in a gesture shows a small grey square with the gesture's number in the lower half of its dial.
+A knob in more than 16 gestures shows the first 15, then a square such as **+3** for the rest.
+
+Four more jobs can be given to any button:
+
+- **Gesture Pad** plays a gesture from one button. With nothing in the gesture, hold the button and turn
+  knobs: they join it, and only the gesture's setting moves, not the knob's own. Let go and the knobs return.
+  After that, each press switches the gesture fully on or off.
+- **Record Gesture** starts recording a gesture on one press and stops on the next. While it records, turning
+  a knob changes only that gesture, wherever the gesture's control is, even if another gesture is moving the knob.
+- **Hold Gesture Clear** deletes. While it is held, pressing a Gesture Pad or Record Gesture button empties
+  that gesture, on any connected controller. If the controller is unplugged while the button is held, press
+  the button once and let it go after plugging it back in.
+- **Step Gesture Row** takes the number of the first of eight gestures. Each press turns on the next one that
+  has something in it, turns off the others, and starts again after the last.
 
 The gesture's mappings are saved with the row's other mappings. Which knobs belong to the gesture,
 and the setting it takes each one to, are part of the patch: saving a patch keeps them, opening a
@@ -686,9 +707,57 @@ Launchpad X's; bind them by hand if they read "(none)".
 
 ### Launchpad Mini MK3
 
-The same pad map and programmer-mode switch as Launchpad X. Its MIDI port names were read from a
-connected unit, so adding this preset with the Mini MK3 plugged in binds its ports; its DAW ports are
-left alone.
+The 64 pads play gestures 0 to 63, counted from the top left.
+
+- **An unlit pad is empty.** Hold it and turn knobs, on any controller or on screen: the pad turns red and the
+  knobs join its gesture. The first click of an endless knob only adds it. Let go: the gesture is written and
+  the knobs return.
+- **A dim green pad is written.** Press it to switch its gesture on, and it turns bright green. Press it again
+  to switch it off. Several can be on at once.
+- **The arrows** beside the first seven rows step through that row: each press turns on the next written pad,
+  turns off the others, and starts again after the last.
+- **Stop/Solo/Mute**, at the bottom of that column, deletes: hold it and press the pads to empty.
+
+The row of round buttons above the pads does the same as on Launchpad X. There are no page buttons, because the
+arrows use that column; pick pages on screen or on another controller.
+
+The app switches the unit into programmer mode when its output connects. Its MIDI port names were read
+from a connected unit, so adding this preset with the Mini MK3 plugged in binds its ports; its DAW ports
+are left alone.
+
+### Faderfox UC4
+
+Each fader moves a gesture, and the button below it records that gesture.
+
+| Control | Job |
+|---|---|
+| Vertical faders 1 to 8 | How far gestures 56 to 63 are pushed |
+| Horizontal fader | How far gesture 55 is pushed |
+| Green buttons 1 to 8 | Start and stop recording the gesture of the fader above |
+| Push encoder 8 | Start and stop recording the horizontal fader's gesture |
+| Hold encoder 5 pushed | Delete: press a green button, or encoder 8, to empty its gesture |
+
+To record, press a green button, turn knobs on screen or on another controller, and press the button again. The
+fader can be anywhere while you record. The encoders' turns and the other encoder pushes are left unmapped.
+
+The UC4's own **Shift** and **Edit** keys send no MIDI, so they cannot be mapped. The preset expects the factory
+settings of setup 01, with group 1 selected for the encoders and for the faders and buttons. Holding Shift and
+pressing a green button picks another fader group, and the vertical faders and green buttons then do nothing here;
+holding Shift and pushing an encoder picks another encoder group, and pushes 5 and 8 then do nothing here. Hold
+Shift and press the first green button, or push encoder 1, to return to group 1. A green button's light follows your finger with the factory setting; to have it stay lit while recording, set that
+button's display scale to **EXt** in the unit's edit mode. The preset was made from Faderfox's manual and has
+not been tried on a UC4: if its MIDI in or out reads "(none)" after adding it, bind the ports by hand.
+
+### The DiegoStack
+
+The MIDI Fighter Twister, the Launchpad Mini MK3 and the Faderfox UC4 together. **Add** creates one row for each,
+bound to its own device; the row of a device that is not connected reads "(none)" until its ports are bound. A device that already has a row from the same preset keeps it, and no second one is
+added. Afterwards they are ordinary rows: each can be edited, restored, renamed or deleted alone.
+
+Hold a pad or press a green button, and turn the Twister's knobs to record. The UC4's vertical faders and the
+Launchpad's bottom row are the same eight gestures, column for column, and the horizontal fader is the last pad
+of the row above. The pad switches such a gesture fully on or off, and the fader takes over again when it is
+next moved.
 
 ### Saving
 

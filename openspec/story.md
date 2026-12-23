@@ -624,7 +624,7 @@ the tests `fourth_level_drill_in_is_refused` and
 - **CTL-01** `[SWEEP]` (A:CTL-01; B:C-01) **Start:** nothing connected. **Action:** open Controllers.
   **Result:** "No connected controller is waiting to be set up" is shown. The add row has a
   **Preset** selector (MIDI Fighter Twister, Akai APC40 mkII (Generic), Akai APC40 mkII (Ableton),
-  Launchpad X, Launchpad Pro MK3, Launchpad Mini MK3, Custom) and **Add**. A legend names the online,
+  Launchpad X, Launchpad Pro MK3, Launchpad Mini MK3, Faderfox UC4, The DiegoStack, Custom) and **Add**. A legend names the online,
   offline and not-set dots. **RULED** (MR 2026-09-01 and 2026-09-16: the dropdown lists the devices
   plus Custom and replaces Reconfigure; 2026-09-23: WRLD.Bldr removed). Main still offers WRLD.Bldr:
   **fix required** (section 3.1, D-01).
@@ -687,7 +687,8 @@ the tests `fourth_level_drill_in_is_refused` and
 - **CTL-20** `[SWEEP]` (B:C-15; A:CUS-08) **Action:** open every section of a Custom row. **Result:**
   the offered targets are encoder turns and pushes, Play, Stop, Freeze, Record, Randomize All,
   Randomize Page, Reset All, Reset Page, Page 1–6, Page Previous, Page Next, Scene 1, Scene 2, scene
-  blend, BPM, Hold Drill, Hold Gesture Select and Shift. Clock, Continue and the plugin IN: button are not offered.
+  blend, BPM, Hold Drill, Hold Gesture Select, Gesture Pad, Record Gesture, Hold Gesture Clear, Step
+  Gesture Row and Shift. Clock, Continue and the plugin IN: button are not offered.
   **RULED** (MR 2026-09-01).
 - **CTL-21** `[SWEEP]` (A:*-PATCH; B:F-16, F-17, F-18) Run once in each branch of 1.13. **Start:** a
   row for this branch's device is live, and a patch was saved while a different device's row was the
@@ -854,10 +855,38 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
 
 - **LPM-01** `[SWEEP]` (A:LPM-SW, LPM-01; B:C-LPM-01) **Start:** ports "Launchpad Mini MK3 LPMiniMK3
   MIDI Out" and "... MIDI In". **Action:** pick Mini MK3 and press Add. **Result:** both ports bind
-  automatically. The map, programmer mode and dark pads are the same as the Launchpad X.
+  automatically. The top row and programmer mode are the same as the Launchpad X. The 64 pads are
+  gestures 0 to 63 and start dark.
 - **LPM-02** `[SWEEP]` (A:LPM-02; B:C-LPM-01) **Result:** the DAW ports pair with no preset and are
   listed under "Other inputs" and "Other outputs".
 - **LPM-03** `[SWEEP]` (A:LPM-03; B:C-LP-02) Model, as LPX-05.
+- **LPM-04** `[SWEEP]` (sixty-four-gestures) **Action:** hold an unlit pad, turn a knob several clicks,
+  release, then press the pad twice. **Result:** the pad is red while held and the knob moves; on release
+  the pad is dim green and the knob returns; the presses move the knob to the recorded setting, with the
+  pad bright green, and back.
+- **LPM-05** `[SWEEP]` (sixty-four-gestures) **Start:** three written pads in one row. **Action:** press
+  that row's arrow four times. **Result:** they come on one at a time, and the fourth press returns to the
+  first.
+- **LPM-06** `[SWEEP]` (sixty-four-gestures) **Action:** hold Stop/Solo/Mute and press a written pad.
+  **Result:** the pad goes dark, the knobs' squares for it disappear, and the pad records again when held.
+
+### Branch BR-21: Faderfox UC4 (sixty-four-gestures)
+
+- **UC4-01** `[SWEEP]` **Start:** setup 01, group 1. **Action:** pick Faderfox UC4 and press Add.
+  **Result:** both ports bind.
+- **UC4-02** `[SWEEP]` **Action:** with fader 1 down, press green button 1, turn a knob on screen, press the
+  button again, then raise the fader. **Result:** the knob returns when recording stops, and the fader takes
+  it to the recorded setting. The same holds for the horizontal fader with encoder 8's push.
+- **UC4-03** `[SWEEP]` **Action:** hold encoder 5 pushed and press green button 1. **Result:** fader 1 moves
+  nothing.
+
+### Branch BR-22: The DiegoStack (sixty-four-gestures)
+
+- **STK-01** `[SWEEP]` **Start:** the Twister, the Mini MK3 and the UC4 connected, no rows. **Action:** pick
+  The DiegoStack and press Add. **Result:** three rows, each bound to its own device, none offering Restore.
+  Adding it again adds nothing and says so.
+- **STK-02** `[SWEEP]` **Action:** hold a pad in the bottom row and turn a Twister knob; release; raise the
+  UC4 fader in the same column. **Result:** the fader moves the knob to the recorded setting.
 
 ### Branch BR-20: Custom
 
@@ -1239,7 +1268,7 @@ precondition). If (C) lands, it rewrites TWI-01.
 |---|---|---|---|---|
 | D-01 | **WRLD.Bldr** in the Preset dropdown | `synth::MakeControllerWizardRegistry` appends `library.wrldbldr` (Sheaf:include/synth/ControllerWizard.hpp:135); pinned by `app/FroggersControllersPageTests.cpp` (`registry.back().id == "library.wrldbldr"`) | removed entirely (MR 2026-09-23) | **fix required**: remove it from the dropdown, its test pin, and MANUAL.md 269–282 (section 5, item 5). CTL-01 lists the ruled dropdown. No step. |
 | D-02 | **Connect messages** section on every row (add, edit and delete a hex SysEx) | `Actions::kConnectMessageAdd/Commit/Delete` (Sheaf:include/synth/ControllersPageUI.hpp:280-282); section "Connect messages" (same file, ~2856) | document in MANUAL.md | CON-01 to CON-03, **fix required** (MANUAL). Section 5, item 1. |
-| D-03 | Analogs **Gestures** row group (+ and +B) | `MidiMappingRowVM::RowGroup::AnalogGesture` (Sheaf:include/synth/MidiConfigViewModel.hpp:215); caption at ControllersPageUI.hpp:524; drives `FroggersParameterModel::kNumGestures = 8` (`app/FroggersParameters.hpp`) | make gestures reachable over MIDI: "a gesture is just an arbitrary set of actions the user groups together into one midi control" | GES-01 to GES-03, **fix required** (code and MANUAL). A separate trace determines how. Section 5, item 3. |
+| D-03 | Analogs **Gestures** row group (+ and +B) | `MidiMappingRowVM::RowGroup::AnalogGesture` (Sheaf:include/synth/MidiConfigViewModel.hpp:215); caption at ControllersPageUI.hpp:524; drives `FroggersParameterModel::kNumGestures` (`app/FroggersParameters.hpp`) | make gestures reachable over MIDI: "a gesture is just an arbitrary set of actions the user groups together into one midi control" | GES-01 to GES-03, **fix required** (code and MANUAL). A separate trace determines how. Section 5, item 3. |
 | D-04 | Port selector option showing the stored port while offline | `kEndpointOfflineOptionId = "keep_offline"` (ControllersPageUI.hpp:37, :865) | document | PRT-01, **fix required** (MANUAL). Section 5, item 2. |
 | D-05 | File browser **Parent** id | `NodeIds::kFileBrowserParent` (Sheaf:include/synth/RuntimePages.hpp:101, :242) | delete | No step: the id is never rendered, and `RuntimePagesJuceTests.cpp:287` asserts it is absent. |
 
@@ -1302,7 +1331,7 @@ noise is dropped. A cost between the two is reported as numbers.
 | Sources per view | 15 (13 until an input connects) | 15 | 15 | `kNumModulators` |
 | Crispy pages per Randomize All | 0–2 | 0–2 | 0–2 | `kMaxRandomizedCrispy` |
 | Scenes | 2 | 2 | 2 | `kNumScenes` |
-| Gesture faders on main | 8, reached only through the Analogs Gestures rows (D-03) | 8 | 8 | `kNumGestures` |
+| Gestures | 64, reached over MIDI only | 64 | 64 | `kNumGestures` |
 | Host parameters | n/a | n/a | 92 | PLG-08 |
 | Input channels | 1 requested | 1 requested, at most 32 | stereo bus: None, each channel, or Sum | `kMaxBrowserInputChannels` |
 | MIDI output sinks | 8; a sink index of 8 or more is ignored | same | same | `MidiSender::kMaxSinks` |
@@ -1345,7 +1374,7 @@ Line numbers are MANUAL.md at 2255303, which is byte-identical to the snapshot's
    > A gesture is a set of actions the player chooses, grouped into one MIDI control. Operating that
    > control does every action in the set.
    >
-   > To build one, map a button to **Hold Gesture Select** with a gesture number from 0 to 7, and map
+   > To build one, map a button to **Hold Gesture Select** with a gesture number from 0 to 63, and map
    > one control to the same gesture number on an Analogs **Gestures** row. While the button is held,
    > turning a knob, on the controller or on screen, adds that knob to the gesture, in the scene the
    > blend is on (both scenes while the blend sits between them). The first turn of an endless knob, or

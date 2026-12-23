@@ -125,11 +125,15 @@ struct ControllerWizardDescriptor {
     std::vector<std::string> inputAliases;
     std::vector<std::string> outputAliases;
     std::function<std::unique_ptr<ControllerWizard>()> factory;
+    // Set for a stack only: the descriptors whose rows it adds. A stack has no
+    // aliases and no factory, so it matches no port and no row is ever its own.
+    std::vector<std::string> stackedIds = {};
 };
 
 // The registry the Controllers page's add row and discovery draw from, and
 // that a row's stored wizard id resolves against: one descriptor per app
-// device default, then one library descriptor for each kind in the
+// device default, then one per app device stack, then one library descriptor
+// for each kind in the
 // catalog's libraryDeviceKinds that the catalog has no device default of --
 // so a device stays reachable as a starting point in every app whose
 // catalog lists that kind.

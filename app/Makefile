@@ -148,7 +148,7 @@ MIDI_CATALOG_BIN := $(BUILD_DIR)/froggers_midi_catalog_tests
 # --- Controllers page real-catalog tests ------------------------------
 # Drives synth::MidiConfigViewModel/synth::ControllerWizard directly (no
 # Engine/SynthRig, no JUCE) against synth_froggers::FroggersMidiCatalog()'s
-# six real device defaults, the catalog Sheaf's own Controllers page tests
+# real device defaults, the catalog Sheaf's own Controllers page tests
 # never exercise (they build the wizard registry from an empty
 # synth::MidiAppCatalog{}, which only reaches the library's own
 # MfTwister/Launchpad/WRLD.Bldr descriptors).

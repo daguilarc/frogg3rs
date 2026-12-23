@@ -1,0 +1,87 @@
+## ADDED Requirements
+
+### Requirement: Sixty-four gestures
+The app SHALL have 64 gestures, numbered 0 to 63, on the desktop, in the plugin and in the browser. Each SHALL be mappable and SHALL move the knobs in it.
+
+#### Scenario: The last gesture works
+- **WHEN** a knob is recorded into gesture 63 and the gesture's control is raised
+- **THEN** the knob moves to the recorded setting
+- Check: `app/FroggersMidiCatalogTests.cpp`, `gesture_63_records_and_plays`.
+
+### Requirement: A patch keeps exactly the gestures it was saved with
+A patch SHALL store a knob's gesture when the knob is in it in either scene, or when it holds a setting that a later turn could bring back. It SHALL store nothing for any other gesture. Loading a patch SHALL clear every gesture the patch does not contain. A build that predates this format SHALL open the patch with every knob and modulation depth and with no gestures.
+
+#### Scenario: A patch round-trips
+- **WHEN** knobs and modulation depths are in several gestures, in one scene or both, and the patch is saved and loaded into an instance with other gestures in use
+- **THEN** every setting and membership is the saved one, and no other gesture remains
+- Check: `app/FroggersMidiCatalogTests.cpp`, `a_patch_restores_its_gestures_and_clears_the_rest`.
+
+#### Scenario: Unused gestures cost nothing
+- **WHEN** a knob is in no gesture
+- **THEN** its entry in the patch says nothing about gestures
+- Check: `External/Sheaf/projects/synth/tests/parameter_modulation_tests.cpp`, `gestures_are_stored_only_when_they_hold_something`.
+
+### Requirement: Knob squares show gesture numbers
+A knob in a gesture SHALL show a square with that gesture's number, counted from 0, in one colour that is readable behind white text and differs from every modulator's. A knob in more than 16 gestures SHALL show the first 15 and one square with a plus sign and the number left out. Gesture squares SHALL NOT cover modulator squares.
+
+#### Scenario: Gesture 63 reads 63
+- **WHEN** a knob is in gesture 63
+- **THEN** its square reads "63"
+- Check: `External/Sheaf/projects/synth/tests/portable_ui_tests.cpp`, `TestGestureBadgesShowTheirOwnNumber`.
+
+#### Scenario: A crowded knob
+- **WHEN** a knob is in all 64 gestures and has a modulator
+- **THEN** 16 gesture squares are drawn, the last reading "+49", and none overlaps the modulator's
+- Check: `External/Sheaf/projects/synth/tests/portable_ui_tests.cpp`, `TestCrowdedGestureBadgesStayInTheirHalf`.
+
+### Requirement: Randomize is recorded in one press
+While a gesture records, one press of Randomize All or Randomize Page SHALL put every knob and modulation depth it changes into that gesture at the value it drew, and SHALL leave the settings of the patch, its modulation depths included, as they were.
+
+#### Scenario: A randomized patch as a gesture
+- **WHEN** an empty pad is held, Randomize All is pressed once, and the pad is released
+- **THEN** every knob and depth has its own setting again, and pressing the pad brings the randomized ones
+- Check: `app/FroggersMidiCatalogTests.cpp`, `randomize_all_while_recording_is_captured_in_one_press`.
+
+### Requirement: The Launchpad Mini MK3 plays gestures on its grid
+The Launchpad Mini MK3 preset SHALL give its 64 pads gestures 0 to 63 from the top left. Holding an empty pad SHALL record: every knob moved while it is held, on a controller or on screen, joins the gesture at the setting it is moved to, and releasing the pad SHALL leave the gesture written and off. Pressing a written pad SHALL turn its gesture fully on, or off again. While Stop/Solo/Mute is held, pressing a pad SHALL delete its gesture. The arrow at the end of each of the first seven rows SHALL turn on the next written gesture in that row and turn off the others, returning to the first after the last. An empty pad SHALL be dark.
+
+#### Scenario: Record, release, repeat
+- **WHEN** an empty pad is held, a knob is turned, the pad is released, and the pad is pressed again
+- **THEN** the knob returns to its own setting on release and goes to the recorded one on the press
+- Check: `app/FroggersMidiCatalogTests.cpp`, `launchpad_pad_records_while_held_and_then_switches`.
+
+#### Scenario: Clear
+- **WHEN** Stop/Solo/Mute is held and a written pad is pressed
+- **THEN** no knob or depth is in that gesture in either scene, and the pad records again when next held
+- Check: `app/FroggersMidiCatalogTests.cpp`, `launchpad_stop_solo_mute_deletes_the_next_pad`.
+
+#### Scenario: Stepping a row
+- **WHEN** three pads in a row are written and the row's arrow is pressed four times
+- **THEN** they come on one at a time in order, and the fourth press turns on the first
+- Check: `app/FroggersMidiCatalogTests.cpp`, `launchpad_arrow_steps_its_row_and_wraps`.
+
+### Requirement: The Faderfox UC4 preset records and plays nine gestures
+The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical faders 1 to 8 SHALL move gestures 56 to 63 and the horizontal fader gesture 55. Each green button SHALL start and stop recording the gesture of the fader above it, and pushing encoder 8 SHALL do so for the horizontal fader. While encoder 5 is held pushed, pressing any of those nine buttons SHALL delete its gesture. While a gesture records, turning a knob SHALL change the gesture and not the knob's own setting, wherever the fader is; when recording stops, the fader's position SHALL apply again.
+
+#### Scenario: Recording with the fader down
+- **WHEN** a green button is pressed with its fader at the bottom, a knob is turned, the button is pressed again, and the fader is raised
+- **THEN** the knob returns to its own setting when recording stops, and the fader takes it to the recorded one
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_button_records_for_its_fader`.
+
+#### Scenario: Clearing from the UC4
+- **WHEN** encoder 5 is held pushed and encoder 8 or a green button is pressed
+- **THEN** that button's gesture is deleted and the others are kept
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_encoder_5_deletes_the_next_button`.
+
+### Requirement: The DiegoStack sets up three controllers at once
+The preset "The DiegoStack" SHALL add a MIDI Fighter Twister row, a Launchpad Mini MK3 row and a Faderfox UC4 row in one press, each bound to its connected device. A device that already has a row from the same preset SHALL be left as it is.
+
+#### Scenario: All three connected
+- **WHEN** the three devices are connected, no row uses them, and The DiegoStack is added
+- **THEN** there are three rows, each bound to its own device's ports, and none differs from its preset
+- Check: `app/FroggersControllersPageTests.cpp`, `the_diegostack_adds_and_binds_three_rows`.
+
+#### Scenario: A pad and a fader share a gesture
+- **WHEN** a knob is turned on the Twister while a bottom-row Launchpad pad is held
+- **THEN** the UC4 fader in the same column moves that knob to the recorded setting
+- Check: `app/FroggersMidiCatalogTests.cpp`, `stack_pad_and_fader_share_a_gesture`.

@@ -1121,9 +1121,18 @@ inline constexpr float kModulationNeutralEpsilon = 0.000001f;
 //     make its own assertion trivially true and silently gut the test.
 // Both share this one neutral-value/epsilon comparison, so the threshold that
 // decides "neutral" has exactly one definition site.
+// While a gesture records, a depth in it is read where the recording has put
+// it: its own setting is not what Randomize is writing.
 inline bool DepthIsModulatingInScene(const synth::Parameter& depth, std::size_t sceneIx) {
-    return std::fabs(depth.SceneCenter(sceneIx) - kNeutralModulationDepthCenter) >
-           kModulationNeutralEpsilon;
+    float center = depth.SceneCenter(sceneIx);
+    const synth::GestureMask recording = depth.Group().Manager().RecordingGestures();
+    for (std::size_t gestureIx = 0; recording != 0 && gestureIx < depth.Group().GestureCount(); ++gestureIx) {
+        if ((recording & (synth::GestureMask{1} << gestureIx)) != 0 && depth.GestureActive(sceneIx, gestureIx)) {
+            center = depth.GestureValue(sceneIx, gestureIx);
+            break;
+        }
+    }
+    return std::fabs(center - kNeutralModulationDepthCenter) > kModulationNeutralEpsilon;
 }
 
 inline bool DepthIsModulating(const synth::Parameter& depth) {
@@ -1145,10 +1154,23 @@ inline bool DepthIsModulating(const synth::Parameter& depth) {
 // RandomizeParameterModulationDepths and RandomizeAll's own neutral-depth
 // clear leave it at its default: Sheaf's randomize leaves gesture membership
 // alone.
+//
+// While a gesture records, Randomize's zero goes into the recording: the
+// depth joins at neutral and its own setting is still there afterwards. Reset
+// is never recorded.
 inline void ZeroExistingModulationDepths(synth::Parameter& parameter, bool clearGestures = false) {
+    const bool intoRecording = !clearGestures && parameter.Group().Manager().RecordingGestures() != 0;
     for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
         synth::Parameter* depth = parameter.ModulationDepthParameter(modIx);
         if (depth == nullptr) {
+            continue;
+        }
+        if (intoRecording) {
+            if (DepthIsModulating(*depth) || depth->GesturesInUse() != 0) {
+                for (const synth::SceneState& pole : kScenePoles) {
+                    depth->HandleSetAbsolute(pole, kNeutralModulationDepthCenter);
+                }
+            }
             continue;
         }
         for (const synth::SceneState& pole : kScenePoles) {
@@ -1324,7 +1346,23 @@ inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager,
             const float input = randomizeAll
                 ? DrawGeometricDepthRandomizeInput(manager, depth->TargetKind())
                 : manager.NextRandomValue();
-            if (randomizeAll && manager.SelectedGestureMask() == 0) {
+            // Why a recording gesture gets the drawn value in the same press:
+            //
+            // A gesture stores one destination per parameter in each scene:
+            // where it ends up, not how it moved there. The first relative
+            // change to a parameter outside the gesture (HandleIncDec, which
+            // RandomizeVisibleValue uses) only adds it, at the setting it
+            // already has, and that change itself is discarded. Turning a
+            // knob by hand sends many changes, so losing the first is barely
+            // noticeable. Randomize changes each parameter exactly once, so
+            // the discarded change would be the whole result, and the gesture
+            // would save where everything already was. HandleSetAbsolute adds
+            // the depth and writes its value together. The knobs themselves
+            // already go that way (PressBankWithRandomValue).
+            //
+            // Hold Gesture Select selects a gesture without recording it, and
+            // keeps the rule that the first press only adds the depth.
+            if ((randomizeAll && manager.SelectedGestureMask() == 0) || manager.RecordingGestures() != 0) {
                 const float center = depth->TargetKind() == synth::ModulationTargetKind::kOneWayAmount
                     ? 0.5f + 0.5f * input : input;
                 depth->HandleSetAbsolute(pole, center);

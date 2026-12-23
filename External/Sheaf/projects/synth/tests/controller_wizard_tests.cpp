@@ -489,9 +489,7 @@ TEST_CASE(MakeControllerWizardRegistryWithEmptyCatalogReturnsTwisterLaunchpadAnd
 TEST_CASE(MakeControllerWizardRegistryReturnsCatalogDefaultsThenLibraryForUncoveredKinds) {
     // The catalog covers MfTwister and Generic; Launchpad and WRLD.Bldr have
     // no catalog device, so a device of each stays reachable as a starting
-    // point via the library descriptors, appended after the catalog's own
-    // (frogg3rs' real shape: its six devices cover MfTwister/Generic/
-    // Launchpad, so only WRLD.Bldr gets a library descriptor appended).
+    // point via the library descriptors, appended after the catalog's own.
     synth::MidiAppCatalog catalog;
     catalog.deviceDefaults.push_back(AppDefault(
         "froggers.twister", "MIDI Fighter Twister", synth::MidiProfileKind::MfTwister,

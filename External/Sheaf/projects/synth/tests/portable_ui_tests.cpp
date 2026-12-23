@@ -909,6 +909,70 @@ void TestScopeWaveformCommandsAreNodeLocal()
     }
 }
 
+void TestGestureBadgesShowTheirOwnNumber()
+{
+    for (const std::size_t gestureIx : {0, 7, 8, 15, 16, 63})
+    {
+        synth::ui::EncoderDrawState state;
+        state.connected = true;
+        state.gestureColors.assign(64, synth::Color::Grey);
+        state.gesturesAffectingMask = std::uint64_t{1} << gestureIx;
+        std::vector<std::string> texts;
+        for (const auto& command : synth::ui::BuildEncoderDrawCommands(state, {0.0f, 0.0f, 128.0f, 128.0f}))
+        {
+            if (command.kind == synth::ui::DrawCommand::Kind::Text)
+            {
+                texts.push_back(command.text);
+            }
+        }
+        Require(texts == std::vector<std::string>{std::to_string(gestureIx)},
+                "a gesture badge is the gesture's own number, from 0");
+    }
+    Require(synth::ui::EncoderGeometry::BadgeText(true, 0) == "M1", "modulator badges count from M1");
+}
+
+// One knob in the first `gestures` gestures with one modulator, the widest
+// badge there is.
+void TestCrowdedGestureBadgesStayInTheirHalf()
+{
+    for (const std::size_t gestures : {std::size_t{16}, std::size_t{17}, std::size_t{64}})
+    {
+        synth::ui::EncoderDrawState state;
+        state.connected = true;
+        state.gestureColors.assign(64, synth::Color::Grey);
+        state.modulatorColors.assign(1, synth::Color::Red);
+        state.modulatorsAffectingMask = 1u;
+        state.gesturesAffectingMask =
+            gestures == 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << gestures) - 1u;
+        std::vector<synth::ui::DrawCommand> gestureTexts;
+        std::optional<synth::ui::DrawCommand> modulatorText;
+        for (const auto& command : synth::ui::BuildEncoderDrawCommands(state, {0.0f, 0.0f, 128.0f, 128.0f}))
+        {
+            if (command.kind != synth::ui::DrawCommand::Kind::Text)
+            {
+                continue;
+            }
+            if (command.text == "M1")
+            {
+                modulatorText = command;
+            }
+            else
+            {
+                gestureTexts.push_back(command);
+            }
+        }
+        Require(modulatorText.has_value(), "the modulator badge is drawn");
+        Require(gestureTexts.size() == 16, "a crowded knob draws sixteen gesture badges");
+        const std::string expected = gestures == 16 ? "15" : "+" + std::to_string(gestures - 15);
+        Require(gestureTexts.back().text == expected, "the last badge is gesture 15 or a count of the rest");
+        for (const auto& badge : gestureTexts)
+        {
+            Require(badge.bounds.y >= modulatorText->bounds.y + modulatorText->bounds.height - 0.01f,
+                    "no gesture badge reaches the modulator badges");
+        }
+    }
+}
+
 void TestEncoderDrawIsPositionIndependent()
 {
     const auto state = RepresentativeEncoderState();
@@ -3890,9 +3954,8 @@ int main()
     Require(snapshotEncoder.gestureColors == std::vector<synth::Color>{synth::Color::Orange},
             "encoder uses snapshot gesture badge colors");
 
-    Require(synth::ui::EncoderGeometry::BadgeText(false, 16) == "17", "gesture 16 badge is one-based");
-    Require(synth::ui::EncoderGeometry::BadgeText(false, 62) == "63", "gesture 62 badge is one-based");
-    Require(synth::ui::EncoderGeometry::BadgeText(false, 63) == "64", "gesture 63 badge is one-based");
+    TestGestureBadgesShowTheirOwnNumber();
+    TestCrowdedGestureBadgesStayInTheirHalf();
     synth::Parameter::UIState highGestureState(1, 0, 64);
     highGestureState.connected.store(true);
     highGestureState.voiceCount.store(1);
@@ -3908,9 +3971,9 @@ int main()
     const auto highGestureCommands = synth::ui::BuildEncoderDrawCommands(
         highGestureEncoder, {0.0f, 0.0f, 128.0f, 128.0f});
     Require(std::any_of(highGestureCommands.begin(), highGestureCommands.end(), [](const auto& command) {
-                return command.kind == synth::ui::DrawCommand::Kind::Text && command.text == "64";
+                return command.kind == synth::ui::DrawCommand::Kind::Text && command.text == "63";
             }),
-            "encoder renders gesture 63 as badge 64");
+            "encoder renders gesture 63 as badge 63");
 
     static_assert(synth::SynthApplication<TestApp>);
     static_assert(!synth::ui::kPortableUiUsesJuce);

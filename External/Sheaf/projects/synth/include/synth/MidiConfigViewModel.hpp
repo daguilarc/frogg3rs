@@ -258,6 +258,10 @@ enum class UISystemMessage {
     AppAction,
     HoldDrill,
     Shift,
+    GesturePad,
+    GestureRecord,
+    HoldGestureClear,
+    StepGestureRow,
 };
 
 struct UISystemMessageChoice {

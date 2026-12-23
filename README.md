@@ -109,6 +109,6 @@ Audio, Envelope, Filter, Drive, Delay, Reverb — parameter by parameter) and [`
 (the same six pages, one line per parameter).
 
 MIDI controllers: the standalone, browser and Android builds have a Controllers page where every front-screen
-control can be mapped, with ready-made presets for the MIDI Fighter Twister, the Akai APC40 mkII, and
-three Launchpad models. The manual's [MIDI controllers](MANUAL.md#midi-controllers) section describes
+control can be mapped, with ready-made presets for the MIDI Fighter Twister, the Akai APC40 mkII,
+three Launchpad models and the Faderfox UC4. The manual's [MIDI controllers](MANUAL.md#midi-controllers) section describes
 the page, the presets and the device settings each controller needs.

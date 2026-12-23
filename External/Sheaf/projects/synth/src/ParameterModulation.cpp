@@ -1446,25 +1446,37 @@ JSON Parameter::ToValueJSON(JsonArena& arena) const {
     }
     root.SetNew("sceneCenters", sceneCenters);
 
-    JSON gestureValues = arena.Array();
-    for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
-        JSON row = arena.Array();
-        for (std::size_t gestureIx = 0; gestureIx < group_.GestureCount(); ++gestureIx) {
-            row.AppendNew(arena.Real(GestureValue(sceneIx, gestureIx)));
+    // A gesture is stored when the parameter is in it in any scene, and also
+    // when a value left over from it differs from the default: the scene blend
+    // reads both scenes' values while either is active, and joining a gesture
+    // again overwrites only the scene the blend is on, so such a value can
+    // still be heard. Everything omitted is what loading starts from.
+    const float defaultValue = ClampToRange(config_.defaultValue, config_.range);
+    const std::size_t numScenes = group_.Config().numScenes;
+    JSON gestures = arena.Object();
+    for (std::size_t gestureIx = 0; gestureIx < group_.GestureCount(); ++gestureIx) {
+        bool holdsSomething = false;
+        for (std::size_t sceneIx = 0; sceneIx < numScenes; ++sceneIx) {
+            holdsSomething = holdsSomething || GestureActive(sceneIx, gestureIx) ||
+                             GestureValue(sceneIx, gestureIx) != defaultValue;
         }
-        gestureValues.AppendNew(row);
-    }
-    root.SetNew("gestureValues", gestureValues);
-
-    JSON gestureActive = arena.Array();
-    for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
-        JSON row = arena.Array();
-        for (std::size_t gestureIx = 0; gestureIx < group_.GestureCount(); ++gestureIx) {
-            row.AppendNew(arena.Boolean(GestureActive(sceneIx, gestureIx)));
+        if (!holdsSomething) {
+            continue;
         }
-        gestureActive.AppendNew(row);
+        JSON values = arena.Array();
+        JSON active = arena.Array();
+        for (std::size_t sceneIx = 0; sceneIx < numScenes; ++sceneIx) {
+            values.AppendNew(arena.Real(GestureValue(sceneIx, gestureIx)));
+            active.AppendNew(arena.Boolean(GestureActive(sceneIx, gestureIx)));
+        }
+        JSON gesture = arena.Object();
+        gesture.SetNew("values", values);
+        gesture.SetNew("active", active);
+        gestures.SetNew(std::to_string(gestureIx).c_str(), gesture);
     }
-    root.SetNew("gestureActive", gestureActive);
+    if (gestures.Size() != 0) {
+        root.SetNew("gestures", gestures);
+    }
 
     JSON modDepths = arena.Object();
     for (std::size_t modIx = 0; modIx < modulationDepths_.size(); ++modIx) {
@@ -1493,44 +1505,29 @@ bool Parameter::LoadValuesFromJSON(JSON json) {
         }
     }
 
-    JSON gestureValues = json.Get("gestureValues");
-    bool gestureValuesShapeMatches = !gestureValues.IsNull() && IsJsonArray(gestureValues) &&
-                                     gestureValues.Size() == group_.Config().numScenes;
-    if (gestureValuesShapeMatches) {
-        for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
-            JSON row = gestureValues.GetAt(sceneIx);
-            if (!IsJsonArray(row) || row.Size() != group_.GestureCount()) {
-                gestureValuesShapeMatches = false;
-                break;
+    // Only what the document stores. The caller has already reverted this
+    // parameter, which is what clears every gesture the document leaves out.
+    JSON gestures = json.Get("gestures");
+    if (IsJsonObject(gestures)) {
+        const std::size_t numScenes = group_.Config().numScenes;
+        const JsonMember* members = JsonObjectMembers(gestures);
+        for (std::size_t ix = 0; ix < gestures.Size(); ++ix) {
+            std::size_t gestureIx = 0;
+            if (members[ix].m_key == nullptr || !ParseDecimalIndex(members[ix].m_key, gestureIx) ||
+                gestureIx >= group_.GestureCount()) {
+                continue;
             }
-        }
-    }
-    if (gestureValuesShapeMatches) {
-        for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
-            JSON row = gestureValues.GetAt(sceneIx);
-            for (std::size_t gestureIx = 0; gestureIx < group_.GestureCount(); ++gestureIx) {
-                GestureValue(sceneIx, gestureIx) = static_cast<float>(row.GetAt(gestureIx).NumberValue());
+            const JSON gesture(members[ix].m_value);
+            const JSON values = gesture.Get("values");
+            const JSON active = gesture.Get("active");
+            if (!IsJsonArray(values) || values.Size() != numScenes || !IsJsonArray(active) ||
+                active.Size() != numScenes) {
+                continue;
             }
-        }
-    }
-
-    JSON gestureActive = json.Get("gestureActive");
-    bool gestureActiveShapeMatches = !gestureActive.IsNull() && IsJsonArray(gestureActive) &&
-                                     gestureActive.Size() == group_.Config().numScenes;
-    if (gestureActiveShapeMatches) {
-        for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
-            JSON row = gestureActive.GetAt(sceneIx);
-            if (!IsJsonArray(row) || row.Size() != group_.GestureCount()) {
-                gestureActiveShapeMatches = false;
-                break;
-            }
-        }
-    }
-    if (gestureActiveShapeMatches) {
-        for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
-            JSON row = gestureActive.GetAt(sceneIx);
-            for (std::size_t gestureIx = 0; gestureIx < group_.GestureCount(); ++gestureIx) {
-                SetGestureActive(sceneIx, gestureIx, row.GetAt(gestureIx).BooleanValue());
+            for (std::size_t sceneIx = 0; sceneIx < numScenes; ++sceneIx) {
+                GestureValue(sceneIx, gestureIx) =
+                    ClampToRange(static_cast<float>(values.GetAt(sceneIx).NumberValue()), config_.range);
+                SetGestureActive(sceneIx, gestureIx, active.GetAt(sceneIx).BooleanValue());
             }
         }
     }
@@ -1692,11 +1689,15 @@ void Parameter::HandleIncDec(const SceneState& scene, float delta) {
     ValidateSceneEndpoints(scene);
     const float blend = std::clamp(scene.blend, 0.0f, 1.0f);
 
+    const float joinOffset = RecordingJoinOffset(scene);
     auto armSelectedGesture = [&](std::size_t sceneIx, std::size_t gestureIx) {
         if (GestureActive(sceneIx, gestureIx)) {
             return false;
         }
-        GestureValue(sceneIx, gestureIx) = SceneCenter(sceneIx);
+        GestureValue(sceneIx, gestureIx) =
+            group_.Manager().GestureRecording(gestureIx)
+                ? ClampToRange(SceneCenter(sceneIx) + joinOffset, config_.range)
+                : SceneCenter(sceneIx);
         SetGestureActive(sceneIx, gestureIx, true);
         return true;
     };
@@ -1722,9 +1723,7 @@ void Parameter::HandleIncDec(const SceneState& scene, float delta) {
 
     float activeEffectiveWeightSum = 0.0f;
     float baseShareNumerator = 0.0f;
-    const GestureMask activeGestures =
-        (gestureActiveMasks_[scene.leftScene] | gestureActiveMasks_[scene.rightScene]) &
-        GestureCountMask(group_.GestureCount());
+    const GestureMask activeGestures = SoundingGestures(scene);
     ForEachGestureBit(activeGestures, [&](std::size_t gestureIx) {
         const float effectiveWeight = EffectiveGestureWeight(scene, gestureIx, blend);
         if (effectiveWeight == 0.0f) {
@@ -1845,12 +1844,16 @@ void Parameter::HandleSetAbsolute(const SceneState& scene, float normalizedTarge
         }
         snapshotReady = true;
 
+        const float joinOffset = RecordingJoinOffset(scene);
         auto armSelectedGesture = [&](std::size_t sceneIx, std::size_t gestureIx) {
             const GestureMask bit = GestureMask{1} << gestureIx;
             if ((gestureActiveMasks_[sceneIx] & bit) != 0) {
                 return;
             }
-            gestureValues_[sceneIx * gestureCount + gestureIx] = sceneCenters_[sceneIx];
+            gestureValues_[sceneIx * gestureCount + gestureIx] =
+                group_.Manager().GestureRecording(gestureIx)
+                    ? ClampToRange(sceneCenters_[sceneIx] + joinOffset, config_.range)
+                    : sceneCenters_[sceneIx];
             gestureActiveMasks_[sceneIx] |= bit;
         };
         ForEachGestureBit(selectedGestures, [&](std::size_t gestureIx) {
@@ -1868,9 +1871,7 @@ void Parameter::HandleSetAbsolute(const SceneState& scene, float normalizedTarge
 
         std::array<detail::AbsoluteGestureContribution, kMaxGestures> gestureContributions{};
         std::size_t contributionCount = 0;
-        const GestureMask activeGestures =
-            (gestureActiveMasks_[scene.leftScene] | gestureActiveMasks_[scene.rightScene]) &
-            validGestureMask;
+        const GestureMask activeGestures = SoundingGestures(scene);
         ForEachGestureBit(activeGestures, [&](std::size_t gestureIx) {
             const double weight = gestureWeights[gestureIx];
             const double effectiveWeight =
@@ -2342,6 +2343,21 @@ void Parameter::ValidateSceneEndpoints(const SceneState& scene) const {
     }
 }
 
+GestureMask Parameter::SoundingGestures(const SceneState& scene) const {
+    const GestureMask active = (gestureActiveMasks_[scene.leftScene] | gestureActiveMasks_[scene.rightScene]) &
+                               GestureCountMask(group_.GestureCount());
+    const GestureMask recording = active & group_.Manager().RecordingGestures();
+    return recording != 0 ? recording : active;
+}
+
+float Parameter::RecordingJoinOffset(const SceneState& scene) const {
+    if (group_.Manager().RecordingGestures() == 0) {
+        return 0.0f;
+    }
+    return ComputeRawCenter(scene) -
+           Blend(SceneCenter(scene.leftScene), SceneCenter(scene.rightScene), std::clamp(scene.blend, 0.0f, 1.0f));
+}
+
 float Parameter::EffectiveGestureWeight(const SceneState& scene, std::size_t gestureIx, float blend) const {
     const float clampedBlend = std::clamp(blend, 0.0f, 1.0f);
     const float groupWeight = group_.Manager().GestureValue(gestureIx);
@@ -2407,9 +2423,7 @@ float Parameter::ComputeRawCenter(const SceneState& scene) const {
 
     float weightedMixSum = 0.0f;
     float activeWeightSum = 0.0f;
-    const GestureMask activeGestures =
-        (gestureActiveMasks_[scene.leftScene] | gestureActiveMasks_[scene.rightScene]) &
-        GestureCountMask(group_.GestureCount());
+    const GestureMask activeGestures = SoundingGestures(scene);
     ForEachGestureBit(activeGestures, [&](std::size_t gestureIx) {
         if (group_.processingObserver_ != nullptr) {
             ++group_.processingObserver_->activeGestureVisits;
@@ -3095,6 +3109,35 @@ Parameter* Bank::TargetParameter() const {
     return ShowingModulation() ? selected_ : nullptr;
 }
 
+GestureMask Parameter::GesturesInUse() const {
+    GestureMask mask = 0;
+    for (const GestureMask sceneMask : gestureActiveMasks_) {
+        mask |= sceneMask;
+    }
+    if (assignedDepthCount_ != 0) {
+        for (const Parameter* depthParameter : modulationDepths_) {
+            if (depthParameter != nullptr) {
+                mask |= depthParameter->GesturesInUse();
+            }
+        }
+    }
+    return mask;
+}
+
+void Parameter::ClearGesture(std::size_t gestureIx) {
+    Wake();  // spm-96
+    const float defaultValue = ClampToRange(config_.defaultValue, config_.range);
+    for (std::size_t sceneIx = 0; sceneIx < group_.Config().numScenes; ++sceneIx) {
+        GestureValue(sceneIx, gestureIx) = defaultValue;
+        SetGestureActive(sceneIx, gestureIx, false);
+    }
+    for (Parameter* depthParameter : modulationDepths_) {
+        if (depthParameter != nullptr) {
+            depthParameter->ClearGesture(gestureIx);
+        }
+    }
+}
+
 GestureMask Bank::GesturesAffectingMask() const {
     GestureMask mask = 0;
     for (const Cell& cell : topLevel_) {
@@ -3524,6 +3567,8 @@ bool ParameterManager::LoadParameterValuesFromJSON(JSON json) {
         return false;
     }
 
+    // A recording belongs to the patch it was made in.
+    ReleaseGestureButtons();
     for (Parameter* parameter : parameters_) {
         if (parameter != nullptr) {
             parameter->RevertAllToDefault();
@@ -3653,6 +3698,7 @@ void ParameterManager::RevertAllToDefaults() {
         activePageOrdinal_.reset();
     }
 
+    ReleaseGestureButtons();
     for (std::size_t gestureIx = 0; gestureIx < GestureCount(); ++gestureIx) {
         const float value = gestureIx < defaultControlState_.gestureValues.size()
                                 ? defaultControlState_.gestureValues[gestureIx]
@@ -4052,12 +4098,132 @@ bool ParameterManager::GestureSelected(std::size_t gestureIx) const {
     return gestures_.Selected(gestureIx);
 }
 
+float& ParameterManager::GesturePosition(std::size_t gestureIx) {
+    return GestureRecording(gestureIx) ? positionsBehindRecording_[gestureIx] : gestures_.Value(gestureIx);
+}
+
 void ParameterManager::SetGestureValue(std::size_t gestureIx, float value) {
-    gestures_.Value(gestureIx) = std::clamp(value, 0.0f, 1.0f);
+    GesturePosition(gestureIx) = std::clamp(value, 0.0f, 1.0f);
 }
 
 float ParameterManager::GestureValue(std::size_t gestureIx) const {
     return gestures_.Value(gestureIx);
+}
+
+bool ParameterManager::GestureRecording(std::size_t gestureIx) const {
+    return gestureIx < GestureCount() && (recordingGestures_ & (GestureMask{1} << gestureIx)) != 0;
+}
+
+void ParameterManager::StartGestureRecording(std::size_t gestureIx) {
+    if (GestureRecording(gestureIx)) {
+        return;
+    }
+    positionsBehindRecording_[gestureIx] = gestures_.Value(gestureIx);
+    gestures_.Value(gestureIx) = 1.0f;
+    gestures_.Select(gestureIx, true);
+    recordingGestures_ |= GestureMask{1} << gestureIx;
+}
+
+void ParameterManager::StopGestureRecording(std::size_t gestureIx) {
+    if (!GestureRecording(gestureIx)) {
+        return;
+    }
+    recordingGestures_ &= ~(GestureMask{1} << gestureIx);
+    gestures_.Select(gestureIx, false);
+    gestures_.Value(gestureIx) = positionsBehindRecording_[gestureIx];
+}
+
+void ParameterManager::ReleaseGestureButtons() {
+    ForEachGestureBit(recordingGestures_, [this](std::size_t gestureIx) { StopGestureRecording(gestureIx); });
+    padRecordings_ = 0;
+    gestureClearHeld_ = false;
+}
+
+GestureMask ParameterManager::GesturesInUse() const {
+    GestureMask mask = 0;
+    for (const Parameter* parameter : parameters_) {
+        if (parameter != nullptr) {
+            mask |= parameter->GesturesInUse();
+        }
+    }
+    return mask;
+}
+
+void ParameterManager::ClearGesture(std::size_t gestureIx) {
+    StopGestureRecording(gestureIx);
+    gestures_.Value(gestureIx) = 0.0f;
+    for (Parameter* parameter : parameters_) {
+        if (parameter != nullptr) {
+            parameter->ClearGesture(gestureIx);
+        }
+    }
+}
+
+void ParameterManager::HandleGesturePad(std::size_t gestureIx, bool pressed) {
+    const GestureMask bit = GestureMask{1} << gestureIx;
+    if (!pressed) {
+        if ((padRecordings_ & bit) != 0) {
+            padRecordings_ &= ~bit;
+            StopGestureRecording(gestureIx);
+            gestures_.Value(gestureIx) = 0.0f;
+        }
+        return;
+    }
+    if (gestureClearHeld_) {
+        ClearGesture(gestureIx);
+    } else if ((GesturesInUse() & bit) == 0) {
+        if (!GestureRecording(gestureIx)) {
+            padRecordings_ |= bit;
+            StartGestureRecording(gestureIx);
+        }
+    } else {
+        float& position = GesturePosition(gestureIx);
+        position = position > 0.0f ? 0.0f : 1.0f;
+    }
+}
+
+void ParameterManager::HandleGestureRecord(std::size_t gestureIx) {
+    if (gestureClearHeld_) {
+        ClearGesture(gestureIx);
+    } else if (GestureRecording(gestureIx)) {
+        StopGestureRecording(gestureIx);
+    } else {
+        StartGestureRecording(gestureIx);
+    }
+}
+
+void ParameterManager::StepGestureRow(std::size_t firstGestureIx) {
+    const std::size_t end = std::min(firstGestureIx + kGestureRowLength, GestureCount());
+    const GestureMask inUse = GesturesInUse() & ~recordingGestures_;
+    const auto isInUse = [inUse](std::size_t gestureIx) {
+        return (inUse & (GestureMask{1} << gestureIx)) != 0;
+    };
+    std::optional<std::size_t> first;
+    std::optional<std::size_t> next;
+    bool passedOne = false;
+    for (std::size_t gestureIx = firstGestureIx; gestureIx < end; ++gestureIx) {
+        if (!isInUse(gestureIx)) {
+            continue;
+        }
+        if (!first.has_value()) {
+            first = gestureIx;
+        }
+        if (gestures_.Value(gestureIx) > 0.0f) {
+            passedOne = true;
+            next.reset();
+        } else if (passedOne && !next.has_value()) {
+            next = gestureIx;
+        }
+    }
+    if (!first.has_value()) {
+        return;
+    }
+    const std::size_t chosen = next.value_or(*first);
+    for (std::size_t gestureIx = firstGestureIx; gestureIx < end; ++gestureIx) {
+        if (isInUse(gestureIx)) {
+            SetGestureValue(gestureIx, gestureIx == chosen ? 1.0f : 0.0f);
+        }
+    }
 }
 
 GestureMetadata& ParameterManager::GestureMetadataAt(std::size_t gestureIx) {
@@ -4200,6 +4366,9 @@ void ParameterManager::PopulateUIState(UIState& state) const {
         state.gestures.selected[gestureIx].store(gestures_.Selected(gestureIx), std::memory_order_relaxed);
         state.gestures.colors[gestureIx].Store(gestures_.Metadata(gestureIx).gestureColor);
     }
+    state.gestures.inUseMask.store(GesturesInUse(), std::memory_order_relaxed);
+    state.gestures.recordingMask.store(recordingGestures_, std::memory_order_relaxed);
+    state.gestures.clearHeld.store(gestureClearHeld_, std::memory_order_relaxed);
     const std::size_t compactBankCount = std::min<std::size_t>({state.bankCapacity, banks_.size(), 32});
     for (std::size_t bankIx = 0; bankIx < compactBankCount; ++bankIx) {
         const GestureMask affecting = banks_[bankIx]->GesturesAffectingMask();
@@ -4523,6 +4692,30 @@ MessageIn MessageIn::AppActionTurn(std::uint64_t timestamp, std::size_t appActio
     return message;
 }
 
+MessageIn MessageIn::GesturePad(std::uint64_t timestamp, std::size_t gestureIx, bool pressed) {
+    MessageIn message = SetGestureSelect(timestamp, gestureIx, pressed);
+    message.type = Type::GesturePad;
+    return message;
+}
+
+MessageIn MessageIn::GestureRecord(std::uint64_t timestamp, std::size_t gestureIx) {
+    MessageIn message = ToggleGestureSelect(timestamp, gestureIx);
+    message.type = Type::GestureRecord;
+    return message;
+}
+
+MessageIn MessageIn::HoldGestureClear(std::uint64_t timestamp, bool held) {
+    MessageIn message = Shift(timestamp, held);
+    message.type = Type::HoldGestureClear;
+    return message;
+}
+
+MessageIn MessageIn::StepGestureRow(std::uint64_t timestamp, std::size_t firstGestureIx) {
+    MessageIn message = ToggleGestureSelect(timestamp, firstGestureIx);
+    message.type = Type::StepGestureRow;
+    return message;
+}
+
 MessageInBus::MessageInBus(ParameterManager* manager, std::size_t capacity)
     : manager_(manager),
       queue_(capacity == 0 ? 1 : capacity) {}
@@ -4617,8 +4810,29 @@ void MessageInBus::Apply(const MessageIn& message) {
             if (message.boolValue) {
                 manager_->SelectGesture(message.gestureIx);
             } else {
+                manager_->StopGestureRecording(message.gestureIx);
                 manager_->DeselectGesture(message.gestureIx);
             }
+        }
+        break;
+    case MessageIn::Type::GesturePad:
+        if (manager_ != nullptr && message.gestureIx < manager_->GestureCount()) {
+            manager_->HandleGesturePad(message.gestureIx, message.boolValue);
+        }
+        break;
+    case MessageIn::Type::GestureRecord:
+        if (manager_ != nullptr && message.gestureIx < manager_->GestureCount()) {
+            manager_->HandleGestureRecord(message.gestureIx);
+        }
+        break;
+    case MessageIn::Type::HoldGestureClear:
+        if (manager_ != nullptr) {
+            manager_->SetGestureClearHeld(message.boolValue);
+        }
+        break;
+    case MessageIn::Type::StepGestureRow:
+        if (manager_ != nullptr && message.gestureIx < manager_->GestureCount()) {
+            manager_->StepGestureRow(message.gestureIx);
         }
         break;
     case MessageIn::Type::SelectParamBank:

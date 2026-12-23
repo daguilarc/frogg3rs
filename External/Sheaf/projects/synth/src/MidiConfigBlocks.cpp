@@ -62,9 +62,7 @@ int BlockEndFromLast(int start, int last, bool mayRunDownward) {
 
 namespace {
 
-// MessageIn::Type's declaration order (ParamIncDec .. HoldDrill, Shift,
-// SceneBlendIncDec, TempoBpmIncDec, SetTempoBpmNormalized, AppCommand, 30
-// kinds) IS the type ordering component of SystemMessageSortKey --
+// MessageIn::Type's declaration order IS the type ordering component of SystemMessageSortKey --
 // static_cast the enum directly rather than maintaining a parallel table
 // that could drift.
 int TypeOrder(MessageIn::Type type) {
@@ -108,9 +106,12 @@ SystemMessageSortKey ComputeSystemMessageSortKey(const MidiControllerSystemMessa
             key.arg1 = message.slotIx;
             break;
         case MessageIn::Type::ToggleGestureSelect:
+        case MessageIn::Type::GestureRecord:
+        case MessageIn::Type::StepGestureRow:
             key.arg1 = message.gestureIx;
             break;
         case MessageIn::Type::SetGestureSelect:
+        case MessageIn::Type::GesturePad:
             key.arg1 = message.gestureIx;
             key.hasBoolValue = true;
             key.boolValue = message.boolValue;
@@ -167,6 +168,7 @@ SystemMessageSortKey ComputeSystemMessageSortKey(const MidiControllerSystemMessa
             key.arg1 = message.appActionIx;
             break;
         case MessageIn::Type::HoldDrill:
+        case MessageIn::Type::HoldGestureClear:
             key.hasBoolValue = message.hasBoolValue;
             key.boolValue = message.boolValue;
             break;

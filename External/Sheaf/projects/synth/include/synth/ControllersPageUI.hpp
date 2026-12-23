@@ -945,6 +945,16 @@ inline std::vector<ui::ControlOption> BuildLaunchpadVariantOptions(LaunchpadCont
     return options;
 }
 
+inline std::string JoinNames(const std::vector<std::string>& names)
+{
+    std::string joined;
+    for (const std::string& name : names)
+    {
+        joined += (joined.empty() ? "" : ", ") + name;
+    }
+    return joined;
+}
+
 // The plain Custom entry's option id: a preset is only a starting point, so
 // the add row offers exactly one unbound, no-mappings entry rather than one
 // per MidiProfileKind. It always installs the Generic kind (kCustomKind
@@ -1988,8 +1998,60 @@ private:
             return;
         }
 
+        // A stack adds one row per device it names, leaving alone a device
+        // that already has a row from the same preset.
+        std::vector<const ControllerWizardDescriptor*> toAdd;
+        if (descriptor->stackedIds.empty())
+        {
+            toAdd.push_back(descriptor);
+        }
+        for (const std::string& deviceId : descriptor->stackedIds)
+        {
+            const bool present = std::any_of(
+                instrument.controllers.begin(), instrument.controllers.end(),
+                [&](const MidiControllerSlot& row) { return IsActive(row) && row.wizardId == deviceId; });
+            const ControllerWizardDescriptor* device = FindControllerWizardDescriptor(layouts, deviceId);
+            if (!present && device != nullptr)
+            {
+                toAdd.push_back(device);
+            }
+        }
+        if (toAdd.empty())
+        {
+            SetStatus("Every controller in " + descriptor->displayName + " already has a row");
+            return;
+        }
+
+        MidiInstrumentConfig out = instrument;
+        std::vector<std::string> addedNames;
+        for (const ControllerWizardDescriptor* device : toAdd)
+        {
+            std::string refusal;
+            if (!AppendPresetRow(layouts, *device, out, addedNames, refusal))
+            {
+                SetStatus(refusal);
+                return;
+            }
+        }
+        if (Commit(std::move(out), "Added " + ControllersLayout::JoinNames(addedNames)))
+        {
+            for (const std::string& name : addedNames)
+            {
+                OpenAddedRow(name);
+            }
+        }
+    }
+
+    // Adds one row for a device preset to `out`, bound to a connected device
+    // no row in `out` uses yet. False leaves the reason in `refusal`.
+    bool AppendPresetRow(const std::vector<ControllerWizardDescriptor>& layouts,
+                         const ControllerWizardDescriptor& descriptor,
+                         MidiInstrumentConfig& out,
+                         std::vector<std::string>& addedNames,
+                         std::string& refusal)
+    {
         MidiControllerSlot slot;
-        slot.name = AvailableControllerName(instrument, descriptor->displayName);
+        slot.name = AvailableControllerName(out, descriptor.displayName);
 
         // A candidate needs an unclaimed input AND output matching the CHOSEN
         // preset's own aliases -- not only the descriptor discovery happened to
@@ -1998,11 +2060,11 @@ private:
         // Ableton entries) can share the exact same aliases. With only one
         // side connected there is no candidate, and both ports are left unset
         // so their combos read "(none)".
-        const WizardDiscovery addDiscovery = DiscoverControllerWizards(m_devices, instrument, layouts);
+        const WizardDiscovery addDiscovery = DiscoverControllerWizards(m_devices, out, layouts);
         for (const WizardCandidate& candidate : addDiscovery.available)
         {
-            if (MatchesAnyAlias(candidate.input.name, descriptor->inputAliases) &&
-                MatchesAnyAlias(candidate.output.name, descriptor->outputAliases))
+            if (MatchesAnyAlias(candidate.input.name, descriptor.inputAliases) &&
+                MatchesAnyAlias(candidate.output.name, descriptor.outputAliases))
             {
                 slot.input = {.identifier = candidate.input.identifier, .name = candidate.input.name};
                 slot.output = {.identifier = candidate.output.identifier, .name = candidate.output.name};
@@ -2011,22 +2073,18 @@ private:
         }
 
         std::string reason;
-        if (!ControllersLayout::InstallDescriptorProfile(layouts, *descriptor, slot, &reason))
+        if (!ControllersLayout::InstallDescriptorProfile(layouts, descriptor, slot, &reason))
         {
-            SetStatus("Refused: " + reason);
-            return;
+            refusal = "Refused: " + reason;
+            return false;
         }
-
-        MidiInstrumentConfig out = instrument;
         if (!out.AddController(slot))
         {
-            SetStatus(kGeneratedRecordInvalidStatus);
-            return;
+            refusal = kGeneratedRecordInvalidStatus;
+            return false;
         }
-        if (Commit(std::move(out), "Added " + slot.name))
-        {
-            OpenAddedRow(slot.name);
-        }
+        addedNames.push_back(slot.name);
+        return true;
     }
 
     static ui::NodeTree BuildControllersPageTree(const MidiConfigViewModel& vm,
@@ -2099,16 +2157,12 @@ private:
         };
 
         const auto diagnosticText = [](const char* label, const std::vector<MidiDeviceInfoRef>& devices) {
-            std::string text = label;
+            std::vector<std::string> names;
             for (const MidiDeviceInfoRef& device : devices)
             {
-                if (text.size() > std::string_view(label).size())
-                {
-                    text += ", ";
-                }
-                text += device.name;
+                names.push_back(device.name);
             }
-            return text;
+            return label + ControllersLayout::JoinNames(names);
         };
 
         // Every registry preset whose aliases match a waiting pair's port
@@ -2152,25 +2206,14 @@ private:
                                    {
                                        const WizardCandidate& candidate =
                                            discovery.available[candidateIx];
-                                       const std::vector<std::string> presetNames =
-                                           matchingPresetNames(candidate);
-                                       std::string joinedNames;
-                                       for (std::size_t nameIx = 0; nameIx < presetNames.size();
-                                            ++nameIx)
-                                       {
-                                           if (nameIx > 0)
-                                           {
-                                               joinedNames += ", ";
-                                           }
-                                           joinedNames += presetNames[nameIx];
-                                       }
                                        // Status only: no button dispatches an action for a
                                        // waiting device, so one label carries its port names
                                        // and every preset that matches them.
                                        available.StatusText(
                                            NodeIds::AvailableRow(candidateIx),
                                            candidate.input.name + " / " + candidate.output.name +
-                                               ": " + joinedNames,
+                                               ": " +
+                                               ControllersLayout::JoinNames(matchingPresetNames(candidate)),
                                            statusStyle(ControllersLayout::kStatusRowHeight));
                                    }
                                }

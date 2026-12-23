@@ -41,6 +41,14 @@ struct MidiAppDeviceDefault {
     MidiControllerProfileConfig config;
 };
 
+// Several of the catalog's own device defaults, offered as one preset that
+// adds a row for each.
+struct MidiAppDeviceStack {
+    std::string id;
+    std::string displayName;
+    std::vector<std::string> deviceIds;  // MidiAppDeviceDefault ids, in the order the rows are added
+};
+
 struct MidiAppCatalog {
     std::vector<MidiAppAction> actions;
     std::vector<UISystemMessage> libraryKinds;
@@ -59,6 +67,7 @@ struct MidiAppCatalog {
                                       // message buses with no clock and no range
     bool patchCarriesMappings = false;
     std::vector<MidiAppDeviceDefault> deviceDefaults;
+    std::vector<MidiAppDeviceStack> deviceStacks;
 };
 
 // Index of the first action in the catalog whose (action, value) pair

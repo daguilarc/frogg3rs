@@ -234,17 +234,13 @@ inline std::string BadgeText(bool modulator, std::size_t index)
     {
         return "M" + std::to_string(index + 1);
     }
-    if (index < 8)
-    {
-        return std::to_string(index + 1);
-    }
-    static constexpr const char* x_Symbols[] = {"U", "R", "D", "L", "UU", "RR", "DD", "LL"};
-    if (index < 16)
-    {
-        return x_Symbols[index - 8];
-    }
-    return std::to_string(index + 1);
+    // Gestures are numbered from 0 everywhere they are named.
+    return std::to_string(index);
 }
+
+// Two rows of eight fill one half of the dial. A third would start in the
+// other half, so a longer list ends in one badge counting what is left out.
+inline constexpr std::size_t kMaxBadgesPerHalf = 16;
 
 inline void GetBadgePosition(float centerX,
                              float centerY,
@@ -704,7 +700,8 @@ inline std::vector<DrawCommand> BuildEncoderDrawCommands(const EncoderDrawState&
                                             : (colors.empty() ? 0u : (std::uint64_t{1} << colors.size()) - 1u);
         assert((mask & ~validMask) == 0u && "badge mask index exceeds published color count");
         mask &= validMask;
-        const std::size_t total = EncoderGeometry::CountMaskBits(mask);
+        const std::size_t members = EncoderGeometry::CountMaskBits(mask);
+        const std::size_t total = std::min(members, EncoderGeometry::kMaxBadgesPerHalf);
         std::size_t badgeIndex = 0;
         for (std::size_t bit = 0; bit < colors.size() && badgeIndex < total; ++bit)
         {
@@ -718,7 +715,10 @@ inline std::vector<DrawCommand> BuildEncoderDrawCommands(const EncoderDrawState&
             float length = 0.0f;
             EncoderGeometry::GetBadgePosition(
                 centerX, centerY, baseRadius * 0.72f, badgeIndex, total, upper, x, y, length);
-            AppendBadge(commands, x, y, length, colors[bit], EncoderGeometry::BadgeText(modulator, bit));
+            const bool countsTheRest = members > total && badgeIndex + 1 == total;
+            AppendBadge(commands, x, y, length, colors[bit],
+                        countsTheRest ? "+" + std::to_string(members - badgeIndex)
+                                      : EncoderGeometry::BadgeText(modulator, bit));
             ++badgeIndex;
         }
     };

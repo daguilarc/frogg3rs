@@ -2112,6 +2112,36 @@ TEST_CASE(state_information_restore_reopens_a_patch_grown_past_launch_storage_wh
     fresh.releaseResources();
 }
 
+// The state the constructor prepares, for a starting patch that needs more than
+// the 256 KB its buffer starts with. The first check proves the patch is that
+// large: built into 256 KB, it does not fit.
+TEST_CASE(starting_state_larger_than_256_kb_is_not_empty) {
+    frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("large_starting_state"));
+    synth::ParameterManager& manager = processor.ApplicationForTest().Parameters().Group().Manager();
+    synth_froggers::FroggersParameterModel& model = processor.ApplicationForTest().Parameters();
+    for (std::size_t bankIx = 0; bankIx < synth_froggers::kFroggersPageCount; ++bankIx) {
+        for (std::size_t slotIx = 0; slotIx < 14; ++slotIx) {
+            for (std::size_t gestureIx = 0; gestureIx < manager.GestureCount(); ++gestureIx) {
+                model.PageParameter(bankIx, slotIx).SetGestureActive(0, gestureIx, true);
+            }
+        }
+    }
+    synth::JsonArena small(256 * 1024);
+    synth::BuildPatchJSON(small, "size", manager, {}, {}, false);
+    REQUIRE_TRUE(small.Failed());
+
+    processor.SeedStateCacheForTest();
+    juce::MemoryBlock state;
+    processor.getStateInformation(state);
+    const std::string text(static_cast<const char*>(state.getData()), state.getSize());
+    std::cout << "  [state] starting state: " << text.size() << " bytes\n";
+    synth::JsonArena parsed(64u * 1024u * 1024u);
+    const synth::JSON root = parsed.Loads(text.c_str());
+    REQUIRE_TRUE(!root.IsNull());
+    const std::string lastName = model.PageParameter(synth_froggers::kFroggersPageCount - 1, 13).Name();
+    REQUIRE_TRUE(root.Get("parameterValues").Get(lastName.c_str()).Get("gestures").Size() == manager.GestureCount());
+}
+
 // -- 2. Parameter-model growth -------------------------------------------------
 TEST_CASE(state_information_restore_defaults_parameters_missing_from_a_smaller_stored_model) {
     frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_smaller_source"));

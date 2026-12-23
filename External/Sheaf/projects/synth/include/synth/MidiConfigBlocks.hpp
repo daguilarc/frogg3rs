@@ -72,14 +72,13 @@ std::vector<SystemAddressField> SystemAddressSchema(MidiProfileKind kind);
 // (NormalizeMidiProfileConfig uses std::stable_sort for exactly this
 // reason).
 struct SystemMessageSortKey {
-    // MessageIn::Type's declaration order (ParamIncDec=0 .. HoldDrill=24, Shift=25, SceneBlendIncDec=26,
-    // TempoBpmIncDec=27, SetTempoBpmNormalized=28, 29 kinds).
+    // MessageIn::Type's declaration order.
     int typeOrder = 0;
     // Per-type semantic arguments (see the table in design.md D2):
     //   SceneSelect:                   arg1 = sceneIx
     //   SelectParamBank:                arg1 = slotIx,   arg2 = bankIx
     //   NextParamBank/PrevParamBank:     arg1 = slotIx
-    //   ToggleGestureSelect/SetGestureSelect: arg1 = gestureIx
+    //   ToggleGestureSelect/SetGestureSelect/GesturePad/GestureRecord/StepGestureRow: arg1 = gestureIx
     //   ToggleReset/Random/RandomMod:   (no positional args)
     //   ParamIncDec/ParamSetAbsolute/ParamPush: arg1 = slotIx, arg2 = position
     //   SetGestureValue:                arg1 = gestureIx

@@ -351,6 +351,10 @@ public:
     // code path, just a second caller.
     void PumpMessageThreadForTest() { timerCallback(); }
 
+    // The constructor's own first fill of the state the host reads, callable
+    // again once a test has made the patch as large as it needs.
+    void SeedStateCacheForTest() { SeedStateCache(); }
+
     // Public (not private, unlike the activity/counter state it gates)
     // specifically so app/vst/FroggersVstHostTests.cpp's staleness-teardown
     // test can drive exactly this window rather than hardcoding a second
@@ -756,6 +760,8 @@ private:
     // Load, a host snapshot request) both run there, never concurrently with
     // each other.
     std::optional<std::string> pendingRestoreJsonText_;
+
+    void SeedStateCache();
 
     std::uint64_t NowMicros() const;
 

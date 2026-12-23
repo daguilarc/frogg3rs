@@ -639,7 +639,7 @@ colour table are gone, and `check-ui-boundary` fails if any of them reappears.
   gesture-affecting masks through index 63.
 - [`portable_ui_tests.cpp`](../tests/portable_ui_tests.cpp): the exact
   `encoder snapshot preserves gesture bit 63` and
-  `encoder renders gesture 63 as badge 64` assertions pass a real
+  `encoder renders gesture 63 as badge 63` assertions pass a real
   `Parameter::UIState` through `EncoderDrawStateFromParameter` and the portable
   renderer.
 
@@ -688,9 +688,9 @@ colour table are gone, and `check-ui-boundary` fails if any of them reappears.
   `MessageInJsonRoundTripsHighGestureIndex` and
   `ControllerGesture63SelectsAndEditsManagerGestureWhileBankMaskRemains32Bit`
   cover controller index 63 while preserving the separate 32-bit bank selector.
-- [`portable_ui_tests.cpp`](../tests/portable_ui_tests.cpp): exact badge assertions
-  retain legacy labels through gesture 15 and distinguish gestures 16--63 with
-  one-based labels 17--64.
+- [`portable_ui_tests.cpp`](../tests/portable_ui_tests.cpp): badges
+  carry the gesture's own number, 0 to 63, and a knob in more than 16 gestures
+  ends in a count of the rest.
 
 ### `spm-74` - Neutral Local-Node Reclamation
 

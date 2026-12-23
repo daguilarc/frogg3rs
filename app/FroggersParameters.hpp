@@ -49,6 +49,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 #include <cstdint>
 #include <string>
 
@@ -276,39 +277,9 @@ inline const std::array<FroggersBankLayout, kFroggersPageCount>& FroggersBankLay
 // baseColor). Distinct from all six bank colours above.
 inline synth::Color FroggersCrunchyColor() { return synth::Color::Yellow; }
 
-// The eight gesture badge colours, one per FroggersParameterModel::kNumGestures
-// slot. Frogg3rs never writes a gesture's colour otherwise, so every gesture
-// would default to GestureMetadata::gestureColor's own default, Color::Off
-// (drawn as a black badge) -- see FroggersParameterModel::Init below.
-//
-// Every one of Frogg3rs's own bank colours except Blue, Delay's pink and
-// Reverb's Cyan is already the exact colour of one of the 15 modulator
-// sources FroggersModulation.hpp registers (Audio bank Red == VCO1 Audio,
-// Drive Orange == VCO2 Audio, Crunchy/no-bank Yellow == VCO3 Audio,
-// Envelope Green == External Audio, and White == Noise), by deliberate
-// construction -- those sources are painted to match their related bank.
-// So only four of Sheaf's ten named Color.hpp constants
-// (Color::Cyan/Blue/Indigo/Grey, excluding Color::Off) are free of a
-// modulator collision, four short of eight. The other four are brightness
-// variants of named colours instead, at 0.75 -- distinct from every
-// existing 0.55 (VCO EF) and 0.7 (comb visualizer) variant already in the
-// codebase, and from every one of FroggersModulation.hpp's own colours
-// (the six generated LaneColor hues included), byte-verified. Each stays
-// well above the near-black encoder body fill (kSurfaceBackground,
-// Rgb(18,20,22)), so it reads against it.
-inline synth::Color FroggersGestureColor(std::size_t gestureIx) {
-    static const std::array<synth::Color, 8> kColors{
-        synth::Color::Cyan,
-        synth::Color::Blue,
-        synth::Color::Indigo,
-        synth::Color::Grey,
-        synth::Color::Red.AdjustBrightness(0.75f),
-        synth::Color::Orange.AdjustBrightness(0.75f),
-        synth::Color::Yellow.AdjustBrightness(0.75f),
-        synth::Color::Green.AdjustBrightness(0.75f),
-    };
-    return kColors.at(gestureIx);
-}
+// Every gesture's square is this one colour: the number tells gestures apart.
+// No modulator source is grey, and white text reads on it.
+inline const synth::Color kFroggersGestureColor = synth::Color::Grey;
 
 class FroggersParameterModel {
 public:
@@ -333,16 +304,11 @@ public:
     // either one is always audible. This is a deliberate product decision,
     // not an oversight -- do not "restore" Braid 4's convention here.
     static constexpr std::size_t kNumScenes = 2;
-    // Gesture faders the engine allocates. Each parameter stores a value and
-    // an active flag per scene per gesture, and modulation-depth children
-    // store the same, so this multiplies patch JSON: at 8, `BuildPatchJSON`
-    // uses 198,216 arena bytes for the default patch, and the plugin's
-    // constructor-time state seed
-    // (app/vst/FroggersPluginProcessor.cpp) builds the whole patch into one
-    // non-growing 256KB arena. Twelve gestures overruns that seed, which
-    // fails silently and leaves the host with empty state, so this is the
-    // ceiling rather than the 64 the engine's GestureMask allows.
-    static constexpr std::size_t kNumGestures = 8;
+    // Every gesture Sheaf's GestureMask has a bit for. Each parameter and each
+    // modulation depth reserves a value per scene for all of them, so this
+    // costs memory; a patch stores only the gestures a knob holds something
+    // for, so an unused gesture adds nothing to it.
+    static constexpr std::size_t kNumGestures = std::numeric_limits<synth::GestureMask>::digits;
     // Sized for the 107 top-level parameters this class itself registers (6
     // banks x 14 page
     // parameters + 6 per-bank Crispy + 1 shared Crunchy = 91, then the LooP
@@ -373,12 +339,10 @@ public:
         // Must precede CreateGroup: SetGestureCount refuses once the manager
         // owns a group, and this is the only group Froggers creates.
         manager.SetGestureCount(kNumGestures);
-        // Every gesture gets a colour here -- otherwise each one keeps
-        // GestureMetadata::gestureColor's own default, Color::Off, and a
-        // knob's gesture badge draws black (FroggersGestureColor's own
-        // comment above).
+        // Left unset, a gesture's colour is Color::Off and its square draws
+        // black.
         for (std::size_t gestureIx = 0; gestureIx < kNumGestures; ++gestureIx) {
-            manager.GestureMetadataAt(gestureIx).gestureColor = FroggersGestureColor(gestureIx);
+            manager.GestureMetadataAt(gestureIx).gestureColor = kFroggersGestureColor;
         }
         group_ = &manager.CreateGroup({
             .numVoices = kNumVoices,

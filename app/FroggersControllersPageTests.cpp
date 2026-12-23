@@ -1,11 +1,11 @@
 // FroggersControllersPageTests.cpp -- drives the Controllers page's view
 // model (synth::MidiConfigViewModel) against synth_froggers::
-// FroggersMidiCatalog()'s six real device defaults (the MIDI Fighter
-// Twister, both APC40 mkII variants, and the three Launchpad models).
+// FroggersMidiCatalog()'s real device defaults (the MIDI Fighter Twister,
+// both APC40 mkII variants, the three Launchpad models and the UC4).
 // Sheaf's own page tests build the wizard registry from an empty
 // synth::MidiAppCatalog{}, which falls back to the library's own
 // MfTwister/Launchpad/WRLD.Bldr descriptors, so none of them ever drive
-// these six shipping defaults through the page. This proves the real catalog resolves through
+// these shipping defaults through the page. This proves the real catalog resolves through
 // MakeControllerWizardRegistry()/MakeControllerWizard(), that each device's
 // wizard-generated profile installs as a real MidiControllerSlot, and that
 // every section/group the resulting slots offer accepts an Add or Block
@@ -70,7 +70,7 @@ struct Register {
         }                                                                        \
     } while (false)
 
-// One real, wizard-generated MidiControllerSlot per registry descriptor --
+// One real, wizard-generated MidiControllerSlot per device in the registry --
 // the same ConfigForm()/GenerateProfile() path the Controllers
 // page's add row uses for an app default, never a hand-built config.
 std::vector<synth::MidiControllerSlot> GenerateCatalogSlots(
@@ -78,6 +78,9 @@ std::vector<synth::MidiControllerSlot> GenerateCatalogSlots(
     std::vector<synth::MidiControllerSlot> slots;
     slots.reserve(registry.size());
     for (const synth::ControllerWizardDescriptor& descriptor : registry) {
+        if (!descriptor.stackedIds.empty()) {
+            continue;  // a stack is a list of the devices already here
+        }
         std::unique_ptr<synth::ControllerWizard> wizard =
             synth::MakeControllerWizard(registry, descriptor.id);
         REQUIRE_TRUE(wizard != nullptr);
@@ -103,20 +106,36 @@ std::vector<synth::MidiControllerSlot> GenerateCatalogSlots(
 // ---------------------------------------------------------------------------
 TEST_CASE(real_catalog_registers_exactly_one_descriptor_per_device_default) {
     const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
-    REQUIRE_TRUE(catalog.deviceDefaults.size() == 6);
+    REQUIRE_TRUE(catalog.deviceDefaults.size() == 7);
+    REQUIRE_TRUE(catalog.deviceStacks.size() == 1);
 
     const std::vector<synth::ControllerWizardDescriptor> registry =
         synth::MakeControllerWizardRegistry(catalog);
     // Frogg3rs sets libraryDeviceKinds empty, so MakeControllerWizardRegistry
     // appends no library descriptor for any kind: the registry is exactly
-    // the catalog's own six devices, matched one-for-one in order (proving
+    // the catalog's own seven devices, matched one-for-one in order (proving
     // the registry actually resolved this catalog rather than silently
-    // falling back to the library-only registry an empty catalog gets).
-    REQUIRE_TRUE(registry.size() == catalog.deviceDefaults.size());
+    // falling back to the library-only registry an empty catalog gets), then
+    // The DiegoStack.
+    REQUIRE_TRUE(registry.size() == catalog.deviceDefaults.size() + 1);
+    REQUIRE_TRUE(registry.back().displayName == "The DiegoStack");
+    for (const std::string& deviceId : registry.back().stackedIds) {
+        REQUIRE_TRUE(synth::FindControllerWizardDescriptor(registry, deviceId) != nullptr);
+    }
     for (std::size_t ix = 0; ix < catalog.deviceDefaults.size(); ++ix) {
         REQUIRE_TRUE(registry[ix].id == catalog.deviceDefaults[ix].id);
         REQUIRE_TRUE(registry[ix].kind == catalog.deviceDefaults[ix].kind);
     }
+
+    // What the Preset selector lists, as a player reads it.
+    std::vector<std::string> offered;
+    for (const synth::ui::ControlOption& option : synth::runtime_ui::ControllersLayout::BuildAddPresetOptions(registry)) {
+        offered.push_back(option.label);
+    }
+    REQUIRE_TRUE((offered == std::vector<std::string>{
+                                 "MIDI Fighter Twister", "Akai APC40 mkII (Generic)", "Akai APC40 mkII (Ableton)",
+                                 "Launchpad X", "Launchpad Pro MK3", "Launchpad Mini MK3", "Faderfox UC4",
+                                 "The DiegoStack", "Custom"}));
 }
 
 // ---------------------------------------------------------------------------
@@ -128,13 +147,9 @@ TEST_CASE(real_catalog_defaults_generate_and_accept_adds_through_the_view_model)
     const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
     const std::vector<synth::ControllerWizardDescriptor> registry =
         synth::MakeControllerWizardRegistry(catalog);
-    // Frogg3rs sets libraryDeviceKinds empty, so the registry is exactly the
-    // catalog's own six devices, no library descriptor appended;
-    // GenerateCatalogSlots below builds one slot per registry entry.
-    REQUIRE_TRUE(registry.size() == catalog.deviceDefaults.size());
-
+    // GenerateCatalogSlots below builds one slot per device in the registry.
     std::vector<synth::MidiControllerSlot> slots = GenerateCatalogSlots(registry);
-    REQUIRE_TRUE(slots.size() == registry.size());
+    REQUIRE_TRUE(slots.size() == catalog.deviceDefaults.size());
 
     synth::MidiInstrumentConfig instrument;
     synth::MidiConnectionState connection;
@@ -142,7 +157,7 @@ TEST_CASE(real_catalog_defaults_generate_and_accept_adds_through_the_view_model)
         REQUIRE_TRUE(instrument.AddController(std::move(slot)));
         connection.controllers.push_back({});
     }
-    REQUIRE_TRUE(instrument.controllers.size() == registry.size());
+    REQUIRE_TRUE(instrument.controllers.size() == catalog.deviceDefaults.size());
 
     synth::MidiConfigViewModel vm;
     vm.Rebuild(instrument, connection);
@@ -221,8 +236,8 @@ TEST_CASE(real_catalog_defaults_generate_and_accept_adds_through_the_view_model)
                     synth::MidiInstrumentConfig afterBlock;
                     std::string blockReason;
                     const bool blockOk = blockVm.AddBlock(controllerIx, section, group, afterBlock, &blockReason);
-                    // The shared Launchpad pad map (FroggersMidiCatalog.hpp's
-                    // LaunchpadPadMap()) fills the transport row (y=-1) at
+                    // The shared Launchpad top row (FroggersMidiCatalog.hpp's
+                    // LaunchpadTopRow()) fills the transport row (y=-1) at
                     // x=0..7, leaving exactly one free cell in that row.
                     // AddBlock's SystemMessages/System branch for Launchpad
                     // kind (MidiConfigViewModel.cpp) reuses AddSingle's
@@ -230,7 +245,7 @@ TEST_CASE(real_catalog_defaults_generate_and_accept_adds_through_the_view_model)
                     // widens it by 2 without checking the neighbor cell
                     // (unlike the Grid group's own NextFreeLaunchpadGridPair,
                     // which checks both cells), so the default block always
-                    // collides with the pad map. Which of the two refusals
+                    // collides with that row. Which of the two refusals
                     // fires depends on the model's shape (MidiController.cpp's
                     // LaunchpadShapeSupports): the free cell sits at the
                     // right edge of LaunchpadX/MiniMk3's 0-8 column range, so
@@ -238,13 +253,20 @@ TEST_CASE(real_catalog_defaults_generate_and_accept_adds_through_the_view_model)
                     // column is free instead, so widening it collides with
                     // the transport row's existing button one cell over.
                     // Legitimate for all three Launchpad defaults, since they
-                    // share this pad map; anything else refusing is a real
+                    // share this row; anything else refusing is a real
                     // failure.
                     const bool isLaunchpadSystemBlockEdgeOverflow =
                         slot.kind == synth::MidiProfileKind::Launchpad &&
                         section == synth::MidiConfigSection::SystemMessages && group == RowGroup::System;
+                    // The Mini's preset maps all 64 pads, so there is no room
+                    // for a grid block.
+                    const bool isMiniGridFull =
+                        slot.wizardId == "froggers.launchpad.minimk3" && group == RowGroup::Grid;
                     if (expectedRefusal.has_value()) {
                         REQUIRE_TRUE(!blockOk && blockReason == *expectedRefusal);
+                    } else if (isMiniGridFull) {
+                        REQUIRE_TRUE(!blockOk &&
+                                     blockReason == "no free launchpad two-cell range for a new grid block");
                     } else if (isLaunchpadSystemBlockEdgeOverflow) {
                         REQUIRE_TRUE(!blockOk && (blockReason == "launchpad coordinate is outside this controller's grid" ||
                                                   blockReason == "section would create a duplicate address"));
@@ -679,6 +701,7 @@ TEST_CASE(launchpad_presets_pair_with_the_port_names_a_host_reports) {
         {"froggers.launchpad.minimk3", "Launchpad Mini MK3 LPMiniMK3 MIDI Out",
          "Launchpad Mini MK3 LPMiniMK3 MIDI In", "Launchpad Mini MK3 LPMiniMK3 DAW Out",
          "Launchpad Mini MK3 LPMiniMK3 DAW In"},
+        {"froggers.faderfox.uc4", "Faderfox UC4", "Faderfox UC4", nullptr, nullptr},
     };
     constexpr std::size_t kPortCount = sizeof(kPorts) / sizeof(kPorts[0]);
 
@@ -719,7 +742,7 @@ TEST_CASE(launchpad_presets_pair_with_the_port_names_a_host_reports) {
     }
 
     REQUIRE_TRUE(discovery.available.size() == kPortCount);
-    REQUIRE_TRUE(discovery.unmatchedInputs.size() == kPortCount - 1);
+    REQUIRE_TRUE(discovery.unmatchedInputs.size() == 3);  // the Launchpads' DAW ports
     for (const synth::MidiDeviceInfoRef& unmatched : discovery.unmatchedInputs) {
         REQUIRE_TRUE(unmatched.name.find("DAW") != std::string::npos);
     }
@@ -1010,6 +1033,75 @@ TEST_CASE(a_row_change_passes_the_focus_hold) {
     setRow("Row B");
     binding.Refresh(page);
     REQUIRE_TRUE(page.ViewModel().Controllers().at(0).name == "Row B");
+}
+
+// ---------------------------------------------------------------------------
+// the_diegostack_adds_and_binds_three_rows
+// ---------------------------------------------------------------------------
+// Adds the stack through the page's own Preset selector and Add button, with
+// the three units connected: once from nothing, once more, and once with the
+// Twister already set up.
+TEST_CASE(the_diegostack_adds_and_binds_three_rows) {
+    namespace Actions = synth::runtime_ui::Actions;
+    synth::MidiInstrumentConfig instrument;
+    synth::MidiDeviceList devices;
+    const std::vector<std::string> midiIns = {"Midi Fighter Twister", "Launchpad Mini MK3 LPMiniMK3 MIDI Out",
+                                              "Faderfox UC4"};
+    const std::vector<std::string> midiOuts = {"Midi Fighter Twister", "Launchpad Mini MK3 LPMiniMK3 MIDI In",
+                                               "Faderfox UC4"};
+    for (std::size_t ix = 0; ix < midiIns.size(); ++ix) {
+        devices.inputs.push_back({"in" + std::to_string(ix), midiIns[ix]});
+        devices.outputs.push_back({"out" + std::to_string(ix), midiOuts[ix]});
+    }
+    std::size_t commits = 0;
+    std::string status;
+    synth::runtime_ui::ControllersPageCallbacks callbacks;
+    callbacks.instrumentSnapshot = [&] { return instrument; };
+    callbacks.connectionState = [&] {
+        synth::MidiConnectionState state;
+        state.controllers.resize(instrument.controllers.size());
+        return state;
+    };
+    callbacks.enumerateDevices = [&] { return devices; };
+    callbacks.commitInstrument = [&](synth::MidiInstrumentConfig next) {
+        instrument = std::move(next);
+        ++commits;
+        return true;
+    };
+    callbacks.saveRuntimeConfiguration = [] { return true; };
+    callbacks.setStatus = [&](std::string text) { status = std::move(text); };
+    callbacks.layouts = synth::MakeControllerWizardRegistry(synth_froggers::FroggersMidiCatalog());
+    synth::runtime_ui::ControllersPageSurface page(callbacks);
+    page.SetEnumerateDevices(devices);
+    const auto addStack = [&] {
+        page.DispatchAction(synth::ui::Action::WithValue(Actions::kAddPresetDraft, "froggers.diegostack"));
+        page.DispatchAction(synth::ui::Action::Named(Actions::kAddController));
+    };
+    const auto requireThreeBoundRows = [&] {
+        REQUIRE_TRUE(instrument.controllers.size() == 3);
+        const std::vector<synth::MidiControllerRowVM>& rows = page.ViewModel().Controllers();
+        REQUIRE_TRUE(rows.size() == 3);
+        for (std::size_t ix = 0; ix < 3; ++ix) {
+            REQUIRE_TRUE(instrument.controllers[ix].input.name == midiIns[ix]);
+            REQUIRE_TRUE(instrument.controllers[ix].output.name == midiOuts[ix]);
+            REQUIRE_TRUE(rows[ix].hasResolvedWizard && rows[ix].matchesWizardProfile);
+        }
+    };
+
+    addStack();
+    std::cout << "  status: " << status << "\n";
+    requireThreeBoundRows();
+    REQUIRE_TRUE(commits == 1);
+
+    addStack();
+    REQUIRE_TRUE(commits == 1);
+    REQUIRE_TRUE(instrument.controllers.size() == 3);
+    REQUIRE_TRUE(status == "Every controller in The DiegoStack already has a row");
+
+    instrument.controllers.resize(1);
+    addStack();
+    requireThreeBoundRows();
+    REQUIRE_TRUE(commits == 2);
 }
 
 }  // namespace

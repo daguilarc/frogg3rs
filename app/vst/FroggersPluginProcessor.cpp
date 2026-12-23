@@ -370,20 +370,7 @@ FroggersPluginProcessor::FroggersPluginProcessor(synth::RuntimeDataPaths dataPat
     // host-snapshot consumer above and PumpStatePersistence()'s own
     // comment) -- a fresh instance's cache is shaped exactly like every
     // snapshot that follows it, never a special-cased first one.
-    {
-        constexpr std::size_t kInitialArenaCapacity = synth::PatchSerializationContext{}.initialArenaCapacity;
-        synth::JsonArena arena(kInitialArenaCapacity);
-        synth::JSON root = synth::BuildPatchJSON(arena, kSessionStatePatchName, engine_.Manager(),
-                                                 engine_.InstrumentSnapshot(), {},
-                                                 engine_.MidiCatalog().patchCarriesMappings);
-        if (!root.IsNull() && !arena.Failed()) {
-            AttachSessionExtras(arena, root);
-            if (char* dumped = root.Dumps(JSON_ENCODE_ANY)) {
-                cachedStateJsonText_ = dumped;
-                std::free(dumped);
-            }
-        }
-    }
+    SeedStateCache();
 
     // Pump engine_.MessageThreadTick() from a message-thread juce::Timer,
     // same as Sheaf Runtime.hpp (`Runtime::Start()`,
@@ -409,6 +396,30 @@ FroggersPluginProcessor::FroggersPluginProcessor(synth::RuntimeDataPaths dataPat
     // drives timerCallback() directly and deterministically.
     if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) {
         startTimerHz(30);
+    }
+}
+
+// See the constructor's own comment at its call. The buffer grows until the
+// patch fits, so a starting patch of any size leaves the host with state.
+void FroggersPluginProcessor::SeedStateCache() {
+    synth::JsonArena arena(synth::PatchSerializationContext{}.initialArenaCapacity);
+    const auto build = [this, &arena] {
+        synth::JSON root = synth::BuildPatchJSON(arena, kSessionStatePatchName, engine_.Manager(),
+                                                 engine_.InstrumentSnapshot(), {},
+                                                 engine_.MidiCatalog().patchCarriesMappings);
+        if (!arena.Failed()) {
+            AttachSessionExtras(arena, root);
+        }
+        return root;
+    };
+    synth::JSON root = build();
+    while (arena.Failed()) {
+        arena.GrowAndReset();
+        root = build();
+    }
+    if (char* dumped = root.Dumps(JSON_ENCODE_ANY)) {
+        cachedStateJsonText_ = dumped;
+        std::free(dumped);
     }
 }
 

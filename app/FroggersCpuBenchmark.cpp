@@ -91,17 +91,18 @@ Run Measure(double sampleRate, std::size_t frames, Scenario scenario, std::uint3
     engine->Prepare(engineRate.EngineRate(), static_cast<int>(engineRate.MaxEngineFrames()));
 
     std::vector<float> input(frames, 0.0f), left(frames, 0.0f), right(frames, 0.0f);
-    const float* inputs[] = {input.data()};
+    const float* inputs[] = {input.data(), input.data()};
+    const int inputCount = synth_froggers::FroggersApp::Config().numAudioInputs;
     float* outputs[] = {left.data(), right.data()};
     Run run;
     const auto process = [&] {
         synth::AudioBlock block;
         block.inputs = inputs;
         block.outputs = outputs;
-        block.numInputChannels = 1;
+        block.numInputChannels = inputCount;
         block.numOutputChannels = 2;
         block.numFrames = frames;
-        block.numRequestedInputChannels = 1;
+        block.numRequestedInputChannels = inputCount;
         timestamp += static_cast<std::uint64_t>(1.0e6 * static_cast<double>(frames) / sampleRate);
         const auto start = std::chrono::steady_clock::now();
         synth::ProcessAtEngineRate(engineRate, *engine, block, timestamp);

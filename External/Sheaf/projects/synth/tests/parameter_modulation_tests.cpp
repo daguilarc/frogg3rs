@@ -15002,6 +15002,31 @@ TEST_CASE(randomized_recursive_modulation_ui_tree_round_trips_into_fresh_initial
     }
 }
 
+// A gesture is written when the parameter is in it in either scene, or when a
+// value is left over from it: joining it again overwrites only the scene the
+// blend is on, so the other scene's value would be heard.
+TEST_CASE(gestures_are_stored_only_when_they_hold_something) {
+    synth::ParameterManager manager;
+    manager.SetGestureCount(64);
+    auto& group = manager.CreateGroup({.numVoices = 1, .numModulators = 0, .numScenes = 2, .maxParameters = 1});
+    synth::Parameter& knob =
+        manager.ParameterById(manager.RegisterParameter(group, {.name = "Knob", .defaultValue = 0.25f}));
+    synth::JsonArena arena(1024 * 1024);
+    const auto stored = [&] { return manager.ParameterValuesToJSON(arena).Get("Knob").Get("gestures"); };
+
+    REQUIRE_TRUE(stored().IsNull());
+    knob.SetGestureActive(1, 63, true);
+    knob.GestureValue(0, 5) = 0.75f;
+    REQUIRE_TRUE(stored().Size() == 2);
+    REQUIRE_TRUE(stored().Get("63").Get("active").GetAt(1).BooleanValue());
+    REQUIRE_TRUE(!stored().Get("5").Get("active").GetAt(0).BooleanValue());
+    REQUIRE_NEAR(stored().Get("5").Get("values").GetAt(0).NumberValue(), 0.75, 1e-6);
+
+    manager.ClearGesture(5);
+    manager.ClearGesture(63);
+    REQUIRE_TRUE(stored().IsNull());
+}
+
 TEST_CASE(parameter_values_json_round_trips_values_by_name_and_live_mod_slot) {
     synth::ParameterManager source;
     source.SetGestureCount(2);

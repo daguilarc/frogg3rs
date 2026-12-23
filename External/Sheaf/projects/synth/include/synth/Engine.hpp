@@ -1199,6 +1199,21 @@ public:
                                                            controllers[ix].kind));
         }
         midiProcessors_ = std::move(rebuilt);
+
+        // The release of a gesture button held through this rebuild may never
+        // arrive: its row may be gone. So nothing stays recording, and clear
+        // does not stay held to delete the next pad pressed.
+        if (uiState_ != nullptr) {
+            if (uiState_->gestures.clearHeld.load(std::memory_order_relaxed)) {
+                uiBus_.Push(MessageIn::HoldGestureClear(0, false));
+            }
+            const GestureMask recording = uiState_->gestures.recordingMask.load(std::memory_order_relaxed);
+            for (std::size_t gestureIx = 0; gestureIx < manager_.GestureCount(); ++gestureIx) {
+                if ((recording & (GestureMask{1} << gestureIx)) != 0) {
+                    uiBus_.Push(MessageIn::SetGestureSelect(0, gestureIx, false));
+                }
+            }
+        }
     }
 
     // Test-only alias for RebuildMidiProcessors(), kept for existing test

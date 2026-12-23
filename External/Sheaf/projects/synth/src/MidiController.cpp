@@ -246,6 +246,14 @@ const char* MessageTypeName(MessageIn::Type type) {
         return "tempoBpmIncDec";
     case MessageIn::Type::SetTempoBpmNormalized:
         return "setTempoBpmNormalized";
+    case MessageIn::Type::GesturePad:
+        return "gesturePad";
+    case MessageIn::Type::GestureRecord:
+        return "gestureRecord";
+    case MessageIn::Type::HoldGestureClear:
+        return "holdGestureClear";
+    case MessageIn::Type::StepGestureRow:
+        return "stepGestureRow";
     }
     return "clock";
 }
@@ -309,6 +317,14 @@ bool ParseMessageType(std::string_view value, MessageIn::Type& type) {
         type = MessageIn::Type::TempoBpmIncDec;
     } else if (value == "setTempoBpmNormalized") {
         type = MessageIn::Type::SetTempoBpmNormalized;
+    } else if (value == "gesturePad") {
+        type = MessageIn::Type::GesturePad;
+    } else if (value == "gestureRecord") {
+        type = MessageIn::Type::GestureRecord;
+    } else if (value == "holdGestureClear") {
+        type = MessageIn::Type::HoldGestureClear;
+    } else if (value == "stepGestureRow") {
+        type = MessageIn::Type::StepGestureRow;
     } else {
         return false;
     }
@@ -1937,6 +1953,40 @@ SystemMessageOutputState SystemMessageOutputInfo::Evaluate(const MessageIn& mess
         }
         return {.color = GestureColor(message.gestureIx), .isOn = false};
     }
+    case MessageIn::Type::GesturePad:
+    case MessageIn::Type::GestureRecord:
+    case MessageIn::Type::HoldGestureClear:
+    case MessageIn::Type::StepGestureRow: {
+        if (parameters == nullptr) {
+            return {};
+        }
+        const ParameterManager::GestureManagerUIState& gestures = parameters->gestures;
+        if (message.type == MessageIn::Type::HoldGestureClear) {
+            const bool held = gestures.clearHeld.load(std::memory_order_relaxed);
+            return {.color = held ? Color::Red : Color::Red.AdjustBrightness(0.25f), .isOn = held};
+        }
+        if (message.gestureIx >= gestures.gestureCapacity) {
+            return {};
+        }
+        const GestureMask inUse = gestures.inUseMask.load(std::memory_order_relaxed);
+        if (message.type == MessageIn::Type::StepGestureRow) {
+            constexpr GestureMask kRow = (GestureMask{1} << ParameterManager::kGestureRowLength) - 1;
+            const bool any = (inUse & (kRow << message.gestureIx)) != 0;
+            return any ? SystemMessageOutputState{.color = Color::Grey, .isOn = true} : SystemMessageOutputState{};
+        }
+        const GestureMask bit = GestureMask{1} << message.gestureIx;
+        const bool recording = (gestures.recordingMask.load(std::memory_order_relaxed) & bit) != 0;
+        if (recording) {
+            return {.color = Color::Red, .isOn = true};
+        }
+        // A record button's light says only whether it is recording.
+        const bool on = message.type == MessageIn::Type::GesturePad &&
+                        gestures.values[message.gestureIx].load(std::memory_order_relaxed) > 0.0f;
+        if ((inUse & bit) == 0) {
+            return {};
+        }
+        return {.color = on ? Color::Green : Color::Green.AdjustBrightness(0.25f), .isOn = on};
+    }
     case MessageIn::Type::ParamIncDec:
     case MessageIn::Type::ParamSetAbsolute:
     case MessageIn::Type::ParamSetAbsoluteOnBank:
@@ -2042,7 +2092,10 @@ void SystemCcMidiOutProcessor::Process() {
         if (cache.valid && cache.isOn == state.isOn) {
             continue;
         }
-        if (!Enqueue(BasicMidi::CC(0, association.control.channel, association.control.cc, state.isOn ? 127 : 0))) {
+        const std::uint8_t value = state.isOn ? 127 : 0;
+        const MidiControlAddress& control = association.control;
+        if (!Enqueue(control.type == MidiControlType::Note ? BasicMidi::Note(0, control.channel, control.cc, value)
+                                                           : BasicMidi::CC(0, control.channel, control.cc, value))) {
             break;
         }
         cache = {.valid = true, .isOn = state.isOn};
@@ -2564,6 +2617,10 @@ JSON ToJSON(JsonArena& arena, const MessageIn& value) {
     case MessageIn::Type::SceneBlendIncDec:
     case MessageIn::Type::TempoBpmIncDec:
     case MessageIn::Type::SetTempoBpmNormalized:
+    case MessageIn::Type::GesturePad:
+    case MessageIn::Type::GestureRecord:
+    case MessageIn::Type::HoldGestureClear:
+    case MessageIn::Type::StepGestureRow:
         break;
     }
     json.SetNew("slotIx", arena.Integer(static_cast<int64_t>(value.slotIx)));
@@ -2644,6 +2701,10 @@ bool FromJSON(JSON json, MessageIn& value) {
     case MessageIn::Type::SceneBlendIncDec:
     case MessageIn::Type::TempoBpmIncDec:
     case MessageIn::Type::SetTempoBpmNormalized:
+    case MessageIn::Type::GesturePad:
+    case MessageIn::Type::GestureRecord:
+    case MessageIn::Type::HoldGestureClear:
+    case MessageIn::Type::StepGestureRow:
         break;
     }
     if (!ReadSize(json.Get("slotIx"), parsed.slotIx) || !ReadSize(json.Get("position"), parsed.position) ||
@@ -3253,8 +3314,11 @@ MidiControllerProfileResult CreateMidiControllerProfileImpl(
     };
     for (const MidiControllerSystemMessageAssociation& association : config.systemMessages) {
         // MF Twister side buttons are CC input-only; position-based controllers still use their own output paths.
-        if (association.control.has_value() && association.control->type == MidiControlType::Cc &&
-            association.outputFeedback) {
+        // A note address is answered only for a gesture record button, whose light is the only sign that it is
+        // still recording once the finger is off it.
+        if (association.control.has_value() && association.outputFeedback &&
+            (association.control->type == MidiControlType::Cc ||
+             association.feedback.type == MessageIn::Type::GestureRecord)) {
             ccOutput.associations.push_back({
                 .control = *association.control,
                 .message = association.feedback,

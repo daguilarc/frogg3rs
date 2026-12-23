@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -445,7 +446,7 @@ TEST_CASE(catalog_names_the_bpm_action_as_its_tempo_action) {
 // ---------------------------------------------------------------------------
 TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls) {
     const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
-    REQUIRE_TRUE(catalog.deviceDefaults.size() == 6);
+    REQUIRE_TRUE(catalog.deviceDefaults.size() == 7);
 
     // Every default must validate against the same per-kind validator the
     // runtime uses (MidiInstrumentConfig::AddController's own check).
@@ -1057,6 +1058,9 @@ TEST_CASE(launchpad_defaults_pad_actions_resolve_against_the_catalog) {
     for (const LaunchpadPresetId& preset : kLaunchpadPresetIds) {
         const synth::MidiAppDeviceDefault& device = RequireDeviceDefault(catalog, preset.id);
         for (const synth::MidiControllerSystemMessageAssociation& assoc : device.config.systemMessages) {
+            if (assoc.press.type != synth::MessageIn::Type::AppAction) {
+                continue;  // a library job, with no app action to resolve
+            }
             const std::optional<std::size_t> ix =
                 synth::FindMidiAppAction(catalog, assoc.appAction, assoc.appActionValue);
             if (!ix.has_value()) {
@@ -1076,6 +1080,9 @@ TEST_CASE(launchpad_defaults_page_column_covers_every_page) {
     const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
 
     for (const LaunchpadPresetId& preset : kLaunchpadPresetIds) {
+        if (preset.controller == synth::LaunchpadController::LaunchpadMiniMk3) {
+            continue;  // its column steps and clears gestures instead
+        }
         const synth::MidiAppDeviceDefault& device = RequireDeviceDefault(catalog, preset.id);
         std::size_t pagePadCount = 0;
         for (const synth::MidiControllerSystemMessageAssociation& assoc : device.config.systemMessages) {
@@ -1448,41 +1455,36 @@ TEST_CASE(gesture_is_part_of_the_patch) {
 }
 
 // ---------------------------------------------------------------------------
-// gesture_colours_are_distinct_visible_and_not_modulator_colours
+// gesture_squares_are_one_readable_colour_no_modulator_uses
 // ---------------------------------------------------------------------------
 //
-// Reads the eight colours FroggersParameterModel::Init actually installs
-// (through the real ParameterManager::GestureMetadataAt accessor, not the
-// FroggersGestureColor() helper's own return values, so this exercises the
-// wiring, not just the palette table). Fails with the assignment loop in
-// app/FroggersParameters.hpp removed, since every gesture then keeps
-// GestureMetadata::gestureColor's own default, Color::Off, which collapses
-// every "pairwise distinct" and "none is Off" case at once.
-TEST_CASE(gesture_colours_are_distinct_visible_and_not_modulator_colours) {
+// Reads the colours FroggersParameterModel::Init installs. White text is
+// checked against the square as AppendBadge draws it: the colour at 0.9 alpha
+// over its (32, 34, 36) shell, at the 4.5:1 WCAG AA asks of small text.
+TEST_CASE(gesture_squares_are_one_readable_colour_no_modulator_uses) {
     Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("gesture_colours"));
     rig.RunBlocks(4);
-
     synth::ParameterManager& manager = rig.Engine().Manager();
-    std::array<synth::Color, synth_froggers::FroggersParameterModel::kNumGestures> colors{};
-    for (std::size_t gestureIx = 0; gestureIx < colors.size(); ++gestureIx) {
-        colors[gestureIx] = manager.GestureMetadataAt(gestureIx).gestureColor;
-        REQUIRE_TRUE(colors[gestureIx] != synth::Color::Off);
-        REQUIRE_TRUE(colors[gestureIx] != synth::kSurfaceBackground);
-    }
-    for (std::size_t i = 0; i < colors.size(); ++i) {
-        for (std::size_t j = i + 1; j < colors.size(); ++j) {
-            REQUIRE_TRUE(colors[i] != colors[j]);
-        }
+    REQUIRE_TRUE(manager.GestureCount() == 64);
+    const synth::Color color = manager.GestureMetadataAt(0).gestureColor;
+    for (std::size_t gestureIx = 0; gestureIx < manager.GestureCount(); ++gestureIx) {
+        REQUIRE_TRUE(manager.GestureMetadataAt(gestureIx).gestureColor == color);
     }
 
-    // The one group Froggers creates (app.Parameters().Init's own comment);
-    // any parameter reaches the same modulator metadata.
+    const auto linear = [](float channel) {
+        const float c = channel / 255.0f;
+        return c <= 0.03928f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const auto drawn = [](std::uint8_t channel, float shell) { return 0.9f * channel + 0.1f * shell; };
+    const float luminance = 0.2126f * linear(drawn(color.r, 32.0f)) + 0.7152f * linear(drawn(color.g, 34.0f)) +
+                            0.0722f * linear(drawn(color.b, 36.0f));
+    const float contrast = 1.05f / (luminance + 0.05f);
+    std::cout << "  white on a gesture square: " << contrast << ":1\n";
+    REQUIRE_TRUE(contrast >= 4.5f);
+
     synth::Parameter& anyParameter = rig.Application().Parameters().PageParameter(0, 0);
-    const std::span<const synth::ModulatorMetadata> metadata = anyParameter.Group().GetModulators().Metadata();
-    for (const synth::Color& gestureColor : colors) {
-        for (const synth::ModulatorMetadata& source : metadata) {
-            REQUIRE_TRUE(gestureColor != source.sourceColor);
-        }
+    for (const synth::ModulatorMetadata& source : anyParameter.Group().GetModulators().Metadata()) {
+        REQUIRE_TRUE(color != source.sourceColor);
     }
 }
 
@@ -1541,6 +1543,527 @@ TEST_CASE(a_knob_in_a_gesture_draws_its_gesture_dot) {
 }
 
 // ---------------------------------------------------------------------------
+// The gesture presets, driven through the MIDI each unit sends
+// ---------------------------------------------------------------------------
+
+// Rows for the named presets, in the order given, so a preset's position in
+// `ids` is its controller index.
+synth::MidiInstrumentConfig InstrumentFromPresets(const std::vector<std::string>& ids) {
+    const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
+    synth::MidiInstrumentConfig instrument;
+    for (const std::string& id : ids) {
+        const synth::MidiAppDeviceDefault& device = RequireDeviceDefault(catalog, id);
+        synth::MidiControllerSlot slot;
+        slot.name = device.displayName;
+        slot.kind = device.kind;
+        slot.wizardId = device.id;
+        slot.config = device.config;
+        REQUIRE_TRUE(instrument.AddController(std::move(slot)));
+    }
+    return instrument;
+}
+
+struct GestureRig {
+    Rig rig;
+    explicit GestureRig(const char* name, const std::vector<std::string>& presets)
+        : rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths(name)) {
+        rig.RunBlocks(4);
+        rig.InstallInstrumentForTest(InstrumentFromPresets(presets));
+        rig.SelectBank(0, 1);  // Envelope
+        rig.RunBlocks(kSettleBlocks);
+    }
+    synth::Parameter& Knob(std::size_t position) {
+        return rig.Application().Parameters().PageParameter(1, position);
+    }
+    synth::ParameterManager& Manager() { return rig.Engine().Manager(); }
+    void Send(std::size_t controllerIx, const synth::BasicMidi& midi) {
+        rig.SendMidi(controllerIx, midi);
+        rig.RunBlocks(kSettleBlocks);
+    }
+    // The first detent joins the knob to what is recording and moves nothing;
+    // the second moves it.
+    void TurnTwice(std::size_t position, float delta) {
+        rig.Turn(0, position, delta);
+        rig.RunBlocks(kSettleBlocks);
+        rig.Turn(0, position, delta);
+        rig.RunBlocks(kSettleBlocks);
+    }
+};
+
+// Programmer mode layout, Launchpad Mini MK3 Programmer's Reference Manual
+// page 10: pads 11 to 88 as notes, the right column as CC 89 down to 19.
+synth::BasicMidi MiniPad(std::size_t gestureIx, bool down) {
+    const std::size_t note = 81 - 10 * (gestureIx / 8) + gestureIx % 8;
+    return synth::BasicMidi::Note(0, 0, static_cast<std::uint8_t>(note), down ? 127 : 0);
+}
+synth::BasicMidi MiniColumn(std::size_t row, bool down) {
+    return synth::BasicMidi::CC(0, 0, static_cast<std::uint8_t>(89 - 10 * row), down ? 127 : 0);
+}
+constexpr std::size_t kStopSoloMuteRow = 7;
+
+// Factory setup 01 with its first fader group, UC4 user manual version 3.
+synth::BasicMidi Uc4Fader(std::size_t fader, std::uint8_t value) {
+    return synth::BasicMidi::CC(0, 0, static_cast<std::uint8_t>(fader == 9 ? 112 : 31 + fader), value);
+}
+synth::BasicMidi Uc4Green(std::size_t button, bool down) {
+    const std::uint8_t note = static_cast<std::uint8_t>(63 + button);
+    return down ? synth::BasicMidi::Note(0, 0, note, 127) : synth::BasicMidi::NoteOff(0, 0, note);
+}
+synth::BasicMidi Uc4EncoderPush(std::size_t encoder, bool down) {
+    const std::uint8_t note = static_cast<std::uint8_t>(encoder - 1);
+    return down ? synth::BasicMidi::Note(0, 0, note, 127) : synth::BasicMidi::NoteOff(0, 0, note);
+}
+
+const std::vector<std::string> kMiniOnly = {"froggers.launchpad.minimk3"};
+const std::vector<std::string> kUc4Only = {"froggers.faderfox.uc4"};
+
+synth::Color LightFor(Rig& rig, const synth::MessageIn& message) {
+    return synth::SystemMessageOutputInfo(&rig.UIState()).Evaluate(message).color;
+}
+
+// A pad records while it is held, is off once released, and each later press
+// switches it.
+TEST_CASE(launchpad_pad_records_while_held_and_then_switches) {
+    GestureRig t("launchpad_pad_records", kMiniOnly);
+    constexpr std::size_t kPad = 10;
+    const synth::MessageIn padMessage = synth::MessageIn::GesturePad(0, kPad, true);
+    synth::Parameter& knob = t.Knob(0);
+    synth::Parameter& untouched = t.Knob(1);
+    const float base = knob.SceneCenter(0);
+
+    REQUIRE_TRUE(LightFor(t.rig, padMessage) == synth::Color::Off);
+    t.Send(0, MiniPad(kPad, true));
+    REQUIRE_TRUE(LightFor(t.rig, padMessage) == synth::Color::Red);
+    t.TurnTwice(0, 0.2f);
+    const float recorded = knob.GestureValue(0, kPad);
+    REQUIRE_TRUE(std::fabs(recorded - base) > 0.1f);
+    REQUIRE_TRUE(knob.SceneCenter(0) == base);
+    REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), recorded));
+
+    t.Send(0, MiniPad(kPad, false));
+    REQUIRE_TRUE(t.Manager().SelectedGestureMask() == 0);
+    REQUIRE_TRUE(!untouched.GestureActive(0, kPad));
+    REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), base));
+    REQUIRE_TRUE(LightFor(t.rig, padMessage) == synth::Color::Green.AdjustBrightness(0.25f));
+
+    for (const float expected : {recorded, base, recorded}) {
+        t.Send(0, MiniPad(kPad, true));
+        t.Send(0, MiniPad(kPad, false));
+        REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), expected));
+        REQUIRE_TRUE(knob.GestureValue(0, kPad) == recorded);
+    }
+    REQUIRE_TRUE(LightFor(t.rig, padMessage) == synth::Color::Green);
+}
+
+// Held Stop/Solo/Mute deletes what is pressed, out of both scenes and out of
+// modulation depths, and nothing else.
+TEST_CASE(launchpad_stop_solo_mute_deletes_the_next_pad) {
+    GestureRig t("launchpad_clear", kMiniOnly);
+    synth::Parameter& knob = t.Knob(0);
+    synth::Parameter* depth = knob.EnsureModulationDepth(2);
+    REQUIRE_TRUE(depth != nullptr);
+    for (const std::size_t gestureIx : {std::size_t{4}, std::size_t{5}}) {
+        for (const std::size_t sceneIx : {std::size_t{0}, std::size_t{1}}) {
+            for (synth::Parameter* parameter : {&knob, depth}) {
+                parameter->GestureValue(sceneIx, gestureIx) = 0.9f;
+                parameter->SetGestureActive(sceneIx, gestureIx, true);
+            }
+        }
+    }
+    t.Send(0, MiniPad(4, true));
+    t.Send(0, MiniPad(4, false));
+    REQUIRE_TRUE(t.Manager().GestureValue(4) == 1.0f);
+
+    t.Send(0, MiniColumn(kStopSoloMuteRow, true));
+    t.Send(0, MiniPad(4, true));
+    t.Send(0, MiniPad(4, false));
+    t.Send(0, MiniColumn(kStopSoloMuteRow, false));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 5);
+    REQUIRE_TRUE(t.Manager().GestureValue(4) == 0.0f);
+
+    // With the button up again the emptied pad records.
+    t.Send(0, MiniPad(4, true));
+    REQUIRE_TRUE(t.Manager().GestureRecording(4));
+    t.Send(0, MiniPad(4, false));
+    REQUIRE_TRUE(!t.Manager().GestureRecording(4));
+}
+
+TEST_CASE(launchpad_arrow_steps_its_row_and_wraps) {
+    GestureRig t("launchpad_arrow", kMiniOnly);
+    // Every arrow turns on its own row's gesture.
+    for (std::size_t row = 0; row < kStopSoloMuteRow; ++row) {
+        const std::size_t gestureIx = row * 8 + row;
+        t.Knob(0).SetGestureActive(0, gestureIx, true);
+        t.Send(0, MiniColumn(row, true));
+        t.Send(0, MiniColumn(row, false));
+        REQUIRE_TRUE(t.Manager().GestureValue(gestureIx) == 1.0f);
+        t.Manager().ClearGesture(gestureIx);
+    }
+    // Row 3 holds gestures 16 to 23. 40 is in another row and stays on.
+    for (const std::size_t gestureIx : {17, 20, 23, 40}) {
+        t.Knob(0).SetGestureActive(0, gestureIx, true);
+    }
+    t.Send(0, MiniPad(40, true));
+    t.Send(0, MiniPad(40, false));
+    for (const std::size_t expected : {17, 20, 23, 17}) {
+        t.Send(0, MiniColumn(2, true));
+        t.Send(0, MiniColumn(2, false));
+        for (std::size_t gestureIx = 16; gestureIx < 24; ++gestureIx) {
+            REQUIRE_TRUE(t.Manager().GestureValue(gestureIx) == (gestureIx == expected ? 1.0f : 0.0f));
+        }
+        REQUIRE_TRUE(t.Manager().GestureValue(40) == 1.0f);
+    }
+}
+
+// Recording works with the fader at the bottom, and the fader's own position
+// is what applies afterwards, even one it was moved to meanwhile.
+TEST_CASE(uc4_button_records_for_its_fader) {
+    GestureRig t("uc4_record", kUc4Only);
+    struct Control { std::size_t fader; std::size_t gestureIx; };
+    std::size_t position = 0;
+    for (const Control control : {Control{1, 56}, Control{8, 63}, Control{9, 55}}) {
+        const auto button = [&](bool down) {
+            return control.fader == 9 ? Uc4EncoderPush(8, down) : Uc4Green(control.fader, down);
+        };
+        synth::Parameter& knob = t.Knob(position);
+        const float base = knob.SceneCenter(0);
+        const float step = base > 0.5f ? -0.2f : 0.2f;  // away from the nearer end stop
+        std::cout << "  knob " << position << " starts at " << base << "\n";
+        t.Send(0, button(true));
+        t.Send(0, button(false));
+        REQUIRE_TRUE(t.Manager().GestureRecording(control.gestureIx));
+        t.TurnTwice(position, step);
+        REQUIRE_TRUE(knob.SceneCenter(0) == base);
+        const float recorded = knob.GestureValue(0, control.gestureIx);
+        REQUIRE_TRUE(std::fabs(recorded - base) > 0.1f);
+        t.Send(0, Uc4Fader(control.fader, 1));
+        t.Send(0, button(true));
+        t.Send(0, button(false));
+        REQUIRE_TRUE(!t.Manager().GestureRecording(control.gestureIx));
+        REQUIRE_TRUE(NearlyEqual(t.Manager().GestureValue(control.gestureIx), 1.0f / 127.0f));
+        t.Send(0, Uc4Fader(control.fader, 0));
+        REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), base));
+        t.Send(0, Uc4Fader(control.fader, 127));
+        REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), recorded));
+        ++position;
+    }
+}
+
+TEST_CASE(uc4_encoder_5_deletes_the_next_button) {
+    GestureRig t("uc4_clear", kUc4Only);
+    for (const std::size_t gestureIx : {55, 56, 57}) {
+        t.Knob(0).SetGestureActive(0, gestureIx, true);
+    }
+    t.Send(0, Uc4EncoderPush(5, true));
+    t.Send(0, Uc4EncoderPush(8, true));
+    t.Send(0, Uc4EncoderPush(8, false));
+    t.Send(0, Uc4Green(1, true));
+    t.Send(0, Uc4Green(1, false));
+    t.Send(0, Uc4EncoderPush(5, false));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 57);
+    // Let go, a button records again instead of deleting.
+    t.Send(0, Uc4Green(2, true));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 57);
+    REQUIRE_TRUE(t.Manager().GestureRecording(57));
+}
+
+// Every green button is the gesture of the fader above it, and is sent its own
+// note back while that gesture records. An empty pad is sent black.
+TEST_CASE(gesture_buttons_are_sent_their_lights) {
+    struct Sink final : synth::IMidiOutputSink {
+        std::vector<std::vector<std::uint8_t>> sent;
+        void Send(const synth::BasicMidi& midi) override { sent.push_back(midi.raw); }
+        bool Has(const std::vector<std::uint8_t>& raw) const {
+            return std::find(sent.begin(), sent.end(), raw) != sent.end();
+        }
+    };
+    GestureRig t("gesture_lights", kUc4Only);
+    const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
+    const auto lightsOf = [&](const char* id) {
+        Sink sink;
+        synth::MidiSender sender;
+        sender.SetSink(0, &sink);
+        sender.Start();
+        synth::MidiControllerProfileResult profile = synth::CreateMidiControllerProfile(
+            RequireDeviceDefault(catalog, id).config, nullptr, &sender, &t.rig.UIState());
+        for (const auto& output : profile.outputs) {
+            output->Process();
+        }
+        REQUIRE_TRUE(sender.FlushForTests(std::chrono::milliseconds(2000)));
+        sender.ClearSinkSync(0);
+        sender.Stop();
+        return sink;
+    };
+    for (std::uint8_t button = 1; button <= 8; ++button) {
+        const std::uint8_t note = static_cast<std::uint8_t>(63 + button);
+        const std::size_t gestureIx = 55 + button;
+        t.Send(0, Uc4Green(button, true));
+        REQUIRE_TRUE(t.Manager().RecordingGestures() == synth::GestureMask{1} << gestureIx);
+        REQUIRE_TRUE(lightsOf("froggers.faderfox.uc4").Has({0x90, note, 127}));
+        t.Send(0, Uc4Green(button, true));
+        REQUIRE_TRUE(t.Manager().RecordingGestures() == 0);
+        REQUIRE_TRUE(lightsOf("froggers.faderfox.uc4").Has({0x80, note, 0}));
+    }
+    const std::vector<std::uint8_t> dark =
+        synth::LaunchpadColorSysex(0, synth::LaunchpadController::LaunchpadMiniMk3, 3, 2, synth::Color::Off).raw;
+    REQUIRE_TRUE(lightsOf("froggers.launchpad.minimk3").Has(dark));
+    t.Knob(0).SetGestureActive(0, 19, true);  // the pad at column 3, row 2
+    t.rig.RunBlocks(kSettleBlocks);
+    REQUIRE_TRUE(!lightsOf("froggers.launchpad.minimk3").Has(dark));
+}
+
+// A knob another raised gesture already moves: recording starts from where the
+// knob sounds, the joining detent moves nothing, and neither that gesture nor
+// the knob's own setting changes.
+TEST_CASE(recording_changes_only_the_gesture_being_recorded) {
+    for (const bool absolute : {false, true}) {
+        for (const float otherPosition : {0.5f, 1.0f}) {
+            GestureRig t("recording_isolated", kUc4Only);
+            synth::Parameter& knob = t.Knob(0);
+            const float base = knob.SceneCenter(0);
+            knob.GestureValue(0, 56) = 0.3f;
+            knob.SetGestureActive(0, 56, true);
+            t.Manager().SetGestureValue(56, otherPosition);
+            t.rig.RunBlocks(kSettleBlocks);
+            const float before = knob.GetRaw(0);
+
+            t.Send(0, Uc4Green(2, true));
+            if (absolute) {
+                knob.HandleSetAbsolute(t.Manager().Scene(), 0.95f);
+            } else {
+                t.rig.Turn(0, 0, 0.2f);
+                t.rig.RunBlocks(kSettleBlocks);
+                REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), before));
+                t.rig.Turn(0, 0, 0.2f);
+            }
+            t.rig.RunBlocks(kSettleBlocks);
+            const float expected = absolute ? 0.95f : before + 0.2f;
+            REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), expected));
+            REQUIRE_TRUE(NearlyEqual(knob.GestureValue(0, 57), expected));
+            REQUIRE_TRUE(knob.GestureValue(0, 56) == 0.3f);
+            REQUIRE_TRUE(knob.SceneCenter(0) == base);
+            t.Send(0, Uc4Green(2, true));
+            REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), before));
+        }
+    }
+}
+
+// One Randomize All while a pad is held is the whole gesture: knobs and depths
+// go to what it drew, and letting go brings back every setting of the patch,
+// the depths it had included.
+TEST_CASE(randomize_all_while_recording_is_captured_in_one_press) {
+    GestureRig t("randomize_recorded", kMiniOnly);
+    synth_froggers::FroggersParameterModel& model = t.rig.Application().Parameters();
+    // A depth of the patch's own, which Randomize All would otherwise zero.
+    synth::Parameter* own = t.Knob(0).EnsureModulationDepth(2);
+    REQUIRE_TRUE(own != nullptr);
+    own->SceneCenter(0) = own->SceneCenter(1) = 0.8f;
+    t.rig.RunBlocks(kSettleBlocks);
+
+    struct Setting { synth::Parameter* parameter; std::array<float, 2> centers; };
+    std::vector<Setting> before;
+    const auto remember = [&](synth::Parameter& parameter) {
+        before.push_back({&parameter, {parameter.SceneCenter(0), parameter.SceneCenter(1)}});
+    };
+    for (std::size_t bankIx = 0; bankIx < synth_froggers::kFroggersPageCount; ++bankIx) {
+        for (std::size_t slotIx = 0; slotIx < synth_froggers::kFroggersParamsPerBank; ++slotIx) {
+            synth::Parameter& knob = model.PageParameter(bankIx, slotIx);
+            remember(knob);
+            for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+                if (synth::Parameter* depth = knob.ModulationDepthParameter(modIx)) {
+                    remember(*depth);
+                }
+            }
+        }
+    }
+
+    t.Send(0, MiniPad(7, true));
+    t.rig.Application().PortableSurface().DispatchAction(
+        synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomizeAll));
+    t.rig.RunBlocks(kSettleBlocks);
+    std::size_t movedKnobs = 0;
+    std::size_t drawnDepths = 0;
+    for (std::size_t bankIx = 0; bankIx < synth_froggers::kFroggersPageCount; ++bankIx) {
+        for (std::size_t slotIx = 0; slotIx < synth_froggers::kFroggersParamsPerBank; ++slotIx) {
+            synth::Parameter& knob = model.PageParameter(bankIx, slotIx);
+            movedKnobs += knob.GestureActive(0, 7) && !NearlyEqual(knob.GestureValue(0, 7), knob.SceneCenter(0));
+            for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+                const synth::Parameter* depth = knob.ModulationDepthParameter(modIx);
+                drawnDepths += depth != nullptr && depth->GestureActive(0, 7) &&
+                               !NearlyEqual(depth->GestureValue(0, 7), 0.5f);
+            }
+        }
+    }
+    std::cout << "  one press moved " << movedKnobs << " knobs and drew " << drawnDepths << " depths\n";
+    REQUIRE_TRUE(movedKnobs > 70);
+    REQUIRE_TRUE(drawnDepths > 0);
+    const float recorded = t.Knob(1).GestureValue(0, 7);
+
+    t.Send(0, MiniPad(7, false));
+    for (const Setting& setting : before) {
+        REQUIRE_TRUE(setting.parameter->SceneCenter(0) == setting.centers[0]);
+        REQUIRE_TRUE(setting.parameter->SceneCenter(1) == setting.centers[1]);
+    }
+    REQUIRE_TRUE(own->GestureActive(0, 7));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 7);
+    t.Send(0, MiniPad(7, true));
+    t.Send(0, MiniPad(7, false));
+    REQUIRE_TRUE(t.Manager().GestureValue(7) == 1.0f);
+    REQUIRE_TRUE(t.Knob(1).GestureValue(0, 7) == recorded);
+}
+
+// Reset All empties a gesture whose pad was on. Recorded again, it is off when
+// the pad is let go.
+TEST_CASE(a_pad_recorded_again_after_reset_all_is_off_when_released) {
+    GestureRig t("pad_after_reset", kMiniOnly);
+    const auto press = [&](std::size_t pad) {
+        t.Send(0, MiniPad(pad, true));
+        t.Send(0, MiniPad(pad, false));
+    };
+    t.Send(0, MiniPad(5, true));
+    t.TurnTwice(0, 0.2f);
+    t.Send(0, MiniPad(5, false));
+    press(5);
+    REQUIRE_TRUE(t.Manager().GestureValue(5) == 1.0f);
+    t.rig.Application().PortableSurface().DispatchAction(
+        synth::ui::Action::Named(synth_froggers::FroggersActions::kResetAll));
+    t.rig.RunBlocks(kSettleBlocks);
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == 0);
+    t.Send(0, MiniPad(5, true));
+    t.TurnTwice(0, 0.2f);
+    t.Send(0, MiniPad(5, false));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 5);
+    REQUIRE_TRUE(t.Manager().GestureValue(5) == 0.0f);
+    REQUIRE_TRUE(NearlyEqual(t.Knob(0).GetRaw(0), t.Knob(0).SceneCenter(0)));
+}
+
+// Nothing leaves delete or a recording on without a button to end it: a
+// shifted button cannot have a job that ends on release, and removing the row
+// lets go of what it held.
+TEST_CASE(gesture_buttons_cannot_stick) {
+    synth::MidiConfigViewModel vm;
+    vm.SetMessageCatalog(synth::MakeUISystemMessageChoices(synth_froggers::FroggersMidiCatalog()));
+    REQUIRE_TRUE(vm.ShiftCatalog().size() > 1);
+    for (const synth::UISystemMessageChoice& choice : vm.ShiftCatalog()) {
+        REQUIRE_TRUE(!synth::MakeUISystemMessageAssociation(choice).release.has_value());
+    }
+
+    GestureRig t("gesture_buttons_stick", kUc4Only);
+    t.Knob(0).SetGestureActive(0, 3, true);
+    t.Send(0, Uc4Green(1, true));
+    t.Send(0, Uc4EncoderPush(5, true));
+    REQUIRE_TRUE(t.Manager().GestureRecording(56));
+    t.rig.InstallInstrumentForTest(InstrumentFromPresets(kMiniOnly));
+    t.rig.RunBlocks(kSettleBlocks);
+    REQUIRE_TRUE(t.Manager().RecordingGestures() == 0);
+    REQUIRE_TRUE(t.Manager().SelectedGestureMask() == 0);
+    t.Send(0, MiniPad(3, true));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 3);
+}
+
+TEST_CASE(stack_pad_and_fader_share_a_gesture) {
+    const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
+    REQUIRE_TRUE(catalog.deviceStacks.size() == 1);
+    GestureRig t("stack_shares", catalog.deviceStacks[0].deviceIds);
+    constexpr std::size_t kTwister = 0, kMini = 1, kUc4 = 2;
+    synth::Parameter& knob = t.Knob(3);
+    const float base = knob.SceneCenter(0);
+    t.Send(kMini, MiniPad(58, true));
+    // Encoder 4 clockwise on the Twister: channel 1, CC 3, value 41H.
+    for (int detent = 0; detent < 40; ++detent) {
+        t.Send(kTwister, synth::BasicMidi::CC(0, 0, 3, 0x41));
+    }
+    t.Send(kMini, MiniPad(58, false));
+    const float recorded = knob.GestureValue(0, 58);
+    REQUIRE_TRUE(std::fabs(recorded - base) > 0.1f);
+    REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), base));
+    t.Send(kUc4, Uc4Fader(3, 127));
+    REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), recorded));
+
+    // A tap on the empty pad does not end what the UC4 is recording.
+    t.Send(kUc4, Uc4Green(4, true));
+    t.Send(kMini, MiniPad(59, true));
+    t.Send(kMini, MiniPad(59, false));
+    REQUIRE_TRUE(t.Manager().GestureRecording(59));
+}
+
+// A row built by hand on the last gesture: Hold Gesture Select and a Gestures
+// row, both numbered 63.
+TEST_CASE(gesture_63_records_and_plays) {
+    GestureRig t("gesture_63", kUc4Only);
+    synth::MidiInstrumentConfig instrument;
+    synth::MidiControllerSlot slot;
+    slot.name = "Custom";
+    slot.kind = synth::MidiProfileKind::Generic;
+    synth::MidiControllerSystemMessageAssociation hold =
+        synth::MakeUISystemMessageAssociation({.label = {}, .message = synth::UISystemMessage::HoldGestureSelect}, 63);
+    hold.control = synth::MidiControlAddress{.channel = 0, .cc = 20};
+    slot.config.systemMessages.push_back(hold);
+    slot.config.analogInput = synth::AnalogMidiInConfig{};
+    slot.config.analogInput->gestures.push_back({.control = {.channel = 0, .cc = 21}, .gestureIx = 63});
+    REQUIRE_TRUE(instrument.AddController(std::move(slot)));
+    t.rig.InstallInstrumentForTest(instrument);
+    t.rig.RunBlocks(4);
+
+    synth::Parameter& knob = t.Knob(0);
+    const float base = knob.SceneCenter(0);
+    t.Send(0, synth::BasicMidi::CC(0, 0, 21, 127));
+    t.Send(0, synth::BasicMidi::CC(0, 0, 20, 127));
+    t.TurnTwice(0, 0.2f);
+    t.Send(0, synth::BasicMidi::CC(0, 0, 20, 0));
+    REQUIRE_TRUE(knob.GestureActive(0, 63));
+    REQUIRE_TRUE(knob.GesturesInUse() == synth::GestureMask{1} << 63);
+    REQUIRE_TRUE(std::fabs(knob.GetRaw(0) - base) > 0.1f);
+    t.Send(0, synth::BasicMidi::CC(0, 0, 21, 0));
+    REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), base));
+}
+
+// Saved through the File page's route and opened over an instance whose own
+// gestures are in use. Values left behind on the scene a gesture is not in are
+// compared too: they are heard when the blend moves.
+TEST_CASE(a_patch_restores_its_gestures_and_clears_the_rest) {
+    struct Entry { bool onDepth; std::size_t sceneIx; std::size_t gestureIx; float value; bool active; };
+    const std::vector<Entry> entries = {
+        {false, 0, 0, 0.11f, true}, {false, 1, 0, 0.93f, false}, {false, 0, 63, 0.22f, true},
+        {false, 1, 63, 0.77f, true}, {true, 1, 31, 0.33f, true}, {true, 0, 12, 0.44f, false},
+    };
+    const auto parameterFor = [](GestureRig& t, bool onDepth) -> synth::Parameter& {
+        return onDepth ? *t.Knob(0).EnsureModulationDepth(2) : t.Knob(0);
+    };
+    const std::filesystem::path patchDir =
+        std::filesystem::temp_directory_path() / "froggers-midi-catalog-tests" / "a_patch_restores_its_gestures";
+    std::filesystem::remove_all(patchDir);
+
+    GestureRig saver("patch_gestures_saver", kMiniOnly);
+    for (const Entry& entry : entries) {
+        synth::Parameter& parameter = parameterFor(saver, entry.onDepth);
+        parameter.GestureValue(entry.sceneIx, entry.gestureIx) = entry.value;
+        parameter.SetGestureActive(entry.sceneIx, entry.gestureIx, entry.active);
+    }
+    REQUIRE_TRUE(saver.rig.SavePatchAs(patchDir) == synth_rig::RigPatchStatus::Written);
+    const std::optional<std::filesystem::path> version = synth::LatestPatchVersion(patchDir);
+    REQUIRE_TRUE(version.has_value());
+
+    GestureRig opener("patch_gestures_opener", kMiniOnly);
+    for (const std::size_t gestureIx : {1, 40, 63}) {
+        for (std::size_t position = 0; position < 3; ++position) {
+            opener.Knob(position).GestureValue(1, gestureIx) = 0.66f;
+            opener.Knob(position).SetGestureActive(1, gestureIx, true);
+        }
+    }
+    REQUIRE_TRUE(opener.rig.LoadPatch(*version) == synth_rig::RigPatchStatus::Ok);
+    for (const Entry& entry : entries) {
+        synth::Parameter& parameter = parameterFor(opener, entry.onDepth);
+        REQUIRE_TRUE(parameter.GestureValue(entry.sceneIx, entry.gestureIx) == entry.value);
+        REQUIRE_TRUE(parameter.GestureActive(entry.sceneIx, entry.gestureIx) == entry.active);
+    }
+    const auto bit = [](std::size_t gestureIx) { return synth::GestureMask{1} << gestureIx; };
+    REQUIRE_TRUE(opener.Manager().GesturesInUse() == (bit(0) | bit(63) | bit(31)));
+    REQUIRE_TRUE(opener.Knob(1).GesturesInUse() == 0);
+    REQUIRE_TRUE(opener.Knob(1).GestureValue(1, 40) == saver.Knob(1).GestureValue(1, 40));
+}
+
+// ---------------------------------------------------------------------------
 // catalog_offers_hold_gesture_select
 // ---------------------------------------------------------------------------
 //
@@ -1568,12 +2091,9 @@ TEST_CASE(catalog_offers_hold_gesture_select) {
 // a_gesture_row_past_the_app_gestures_is_refused
 // ---------------------------------------------------------------------------
 //
-// Sheaf 3.2's cap (viewmodel_tests.cpp's GestureFieldPastTheAppsGesturesIsRefused
-// / GestureCountCapRefusesABlockAnAddAndAHoldGestureSelectArgument), driven
-// through Frogg3rs's own gesture count instead of a hand-picked one: 7.3(b)'s
-// record showed gesture 8 accepted with no count set, so this proves the app
-// actually wires FroggersParameterModel::kNumGestures into the view model
-// that refuses it now that Sheaf 3.2 has landed.
+// The library's own cap (viewmodel_tests.cpp's
+// GestureFieldPastTheAppsGesturesIsRefused), driven through Frogg3rs's
+// gesture count, so the first number refused is the first the app lacks.
 TEST_CASE(a_gesture_row_past_the_app_gestures_is_refused) {
     using RowGroup = synth::MidiMappingRowVM::RowGroup;
     using Field = synth::MidiMappingRowVM::Field;
@@ -1589,7 +2109,7 @@ TEST_CASE(a_gesture_row_past_the_app_gestures_is_refused) {
     const double holdGestureSelectMessageIx =
         static_cast<double>(std::distance(messageCatalog.begin(), holdGestureSelectIx));
 
-    // (a) A Gestures row's GestureIx field refuses 8.
+    // (a) A Gestures row's GestureIx field refuses 64.
     {
         synth::MidiInstrumentConfig instrument;
         synth::MidiControllerSlot slot;
@@ -1609,14 +2129,16 @@ TEST_CASE(a_gesture_row_past_the_app_gestures_is_refused) {
 
         synth::MidiInstrumentConfig out;
         std::string reason;
-        REQUIRE_TRUE(!vm.ApplyMappingEdit(0, synth::MidiConfigSection::Analogs, 0, Field::GestureIx, 8.0, out,
+        REQUIRE_TRUE(!vm.ApplyMappingEdit(0, synth::MidiConfigSection::Analogs, 0, Field::GestureIx, 64.0, out,
                                           &reason));
-        REQUIRE_TRUE(reason == "gesture must be an integer 0-7");
+        REQUIRE_TRUE(reason == "gesture must be an integer 0-63");
         REQUIRE_TRUE(out.controllers.empty());
         REQUIRE_TRUE(instrument.controllers[0].config.analogInput->gestures[0].gestureIx == 0);
+        REQUIRE_TRUE(vm.ApplyMappingEdit(0, synth::MidiConfigSection::Analogs, 0, Field::GestureIx, 63.0, out,
+                                         &reason));
     }
 
-    // (b) A Hold Gesture Select row's argument refuses 8.
+    // (b) A Hold Gesture Select row's argument refuses 64.
     {
         synth::MidiInstrumentConfig instrument;
         synth::MidiControllerSlot slot;
@@ -1644,9 +2166,9 @@ TEST_CASE(a_gesture_row_past_the_app_gestures_is_refused) {
         vm.SetGestureCount(synth_froggers::FroggersParameterModel::kNumGestures);
 
         synth::MidiInstrumentConfig out;
-        REQUIRE_TRUE(!vm.ApplyMappingEdit(0, synth::MidiConfigSection::SystemMessages, 0, Field::MessageArg, 8.0, out,
+        REQUIRE_TRUE(!vm.ApplyMappingEdit(0, synth::MidiConfigSection::SystemMessages, 0, Field::MessageArg, 64.0, out,
                                           &reason));
-        REQUIRE_TRUE(reason == "gesture must be an integer 0-7");
+        REQUIRE_TRUE(reason == "gesture must be an integer 0-63");
         REQUIRE_TRUE(withKind.controllers[0].config.systemMessages[0].press.gestureIx == 0);
     }
 }

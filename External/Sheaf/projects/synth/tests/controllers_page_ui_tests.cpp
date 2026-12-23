@@ -592,9 +592,7 @@ void TestAddPresetDropdownListsRegistryDescriptorsThenOneCustomEntry()
         synth::MakeControllerWizardRegistry(catalog);
     // This catalog covers Generic and MfTwister, so a device must still stay
     // reachable for Launchpad and WRLD.Bldr: the registry appends a library
-    // descriptor for each, before the dropdown's one Custom entry (frogg3rs'
-    // real shape: its six devices cover MfTwister/Generic/Launchpad, so only
-    // WRLD.Bldr gets appended there).
+    // descriptor for each, before the dropdown's one Custom entry.
     Require(appRegistry.size() == 4, "the app registry is its 2 catalog devices plus library Launchpad and"
                                      " WRLD.Bldr, the 2 kinds this catalog does not cover");
     const std::vector<synth::ui::ControlOption> appOptions =

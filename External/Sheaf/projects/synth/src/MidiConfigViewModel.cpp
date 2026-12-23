@@ -25,6 +25,9 @@ std::optional<std::size_t> PrimaryMessageArg(const MessageIn& message) {
         case MessageIn::Type::ToggleGestureSelect:
         case MessageIn::Type::SetGestureSelect:
         case MessageIn::Type::SetGestureValue:
+        case MessageIn::Type::GesturePad:
+        case MessageIn::Type::GestureRecord:
+        case MessageIn::Type::StepGestureRow:
             return message.gestureIx;
         case MessageIn::Type::SelectParamBank:
             return message.bankIx;
@@ -54,6 +57,7 @@ std::optional<std::size_t> PrimaryMessageArg(const MessageIn& message) {
         case MessageIn::Type::SceneBlendIncDec:
         case MessageIn::Type::TempoBpmIncDec:
         case MessageIn::Type::SetTempoBpmNormalized:
+        case MessageIn::Type::HoldGestureClear:
             return std::nullopt;
     }
     return std::nullopt;
@@ -69,6 +73,9 @@ bool SetPrimaryMessageArg(MessageIn& message, std::size_t arg) {
         case MessageIn::Type::ToggleGestureSelect:
         case MessageIn::Type::SetGestureSelect:
         case MessageIn::Type::SetGestureValue:
+        case MessageIn::Type::GesturePad:
+        case MessageIn::Type::GestureRecord:
+        case MessageIn::Type::StepGestureRow:
             message.gestureIx = arg;
             return true;
         case MessageIn::Type::SelectParamBank:
@@ -102,6 +109,7 @@ bool SetPrimaryMessageArg(MessageIn& message, std::size_t arg) {
         case MessageIn::Type::SceneBlendIncDec:
         case MessageIn::Type::TempoBpmIncDec:
         case MessageIn::Type::SetTempoBpmNormalized:
+        case MessageIn::Type::HoldGestureClear:
             return false;
     }
     return false;
@@ -114,6 +122,9 @@ bool UISystemMessageHasArg(UISystemMessage message) {
         case UISystemMessage::ParamPush:
         case UISystemMessage::ToggleGestureSelect:
         case UISystemMessage::HoldGestureSelect:
+        case UISystemMessage::GesturePad:
+        case UISystemMessage::GestureRecord:
+        case UISystemMessage::StepGestureRow:
         case UISystemMessage::SelectParamBank:
         case UISystemMessage::NextParamBank:
         case UISystemMessage::PrevParamBank:
@@ -134,6 +145,7 @@ bool UISystemMessageHasArg(UISystemMessage message) {
         case UISystemMessage::AppAction:
         case UISystemMessage::HoldDrill:
         case UISystemMessage::Shift:
+        case UISystemMessage::HoldGestureClear:
             return false;
     }
     return false;
@@ -170,6 +182,14 @@ UISystemMessage UISystemMessageForAssociation(const MidiControllerSystemMessageA
             return UISystemMessage::ToggleGestureSelect;
         case MessageIn::Type::SetGestureSelect:
             return UISystemMessage::HoldGestureSelect;
+        case MessageIn::Type::GesturePad:
+            return UISystemMessage::GesturePad;
+        case MessageIn::Type::GestureRecord:
+            return UISystemMessage::GestureRecord;
+        case MessageIn::Type::HoldGestureClear:
+            return UISystemMessage::HoldGestureClear;
+        case MessageIn::Type::StepGestureRow:
+            return UISystemMessage::StepGestureRow;
         case MessageIn::Type::SelectParamBank:
             return UISystemMessage::SelectParamBank;
         case MessageIn::Type::NextParamBank:
@@ -241,6 +261,14 @@ MessageIn PressForUISystemMessage(UISystemMessage message, const MidiControllerS
             return MessageIn::ToggleGestureSelect(0, arg);
         case UISystemMessage::HoldGestureSelect:
             return MessageIn::SetGestureSelect(0, arg, true);
+        case UISystemMessage::GesturePad:
+            return MessageIn::GesturePad(0, arg, true);
+        case UISystemMessage::GestureRecord:
+            return MessageIn::GestureRecord(0, arg);
+        case UISystemMessage::HoldGestureClear:
+            return MessageIn::HoldGestureClear(0, true);
+        case UISystemMessage::StepGestureRow:
+            return MessageIn::StepGestureRow(0, arg);
         case UISystemMessage::SelectParamBank:
             return MessageIn::SelectParamBank(0, previous.press.slotIx, arg);
         case UISystemMessage::NextParamBank:
@@ -281,6 +309,10 @@ std::optional<MessageIn> ReleaseForUISystemMessage(UISystemMessage message, cons
             return MessageIn::SetRandomMod(0, false);
         case UISystemMessage::HoldGestureSelect:
             return MessageIn::SetGestureSelect(0, press.gestureIx, false);
+        case UISystemMessage::GesturePad:
+            return MessageIn::GesturePad(0, press.gestureIx, false);
+        case UISystemMessage::HoldGestureClear:
+            return MessageIn::HoldGestureClear(0, false);
         case UISystemMessage::ParamIncDec:
         case UISystemMessage::ParamSetAbsolute:
         case UISystemMessage::ParamPush:
@@ -288,6 +320,8 @@ std::optional<MessageIn> ReleaseForUISystemMessage(UISystemMessage message, cons
         case UISystemMessage::ToggleRandom:
         case UISystemMessage::ToggleRandomMod:
         case UISystemMessage::ToggleGestureSelect:
+        case UISystemMessage::GestureRecord:
+        case UISystemMessage::StepGestureRow:
         case UISystemMessage::SelectParamBank:
         case UISystemMessage::NextParamBank:
         case UISystemMessage::PrevParamBank:
@@ -501,6 +535,10 @@ const std::vector<UISystemMessageChoice>& UISystemMessageCatalog() {
         UISystemMessageChoice{.label = "Hold Random Mod", .message = UISystemMessage::HoldRandomMod},
         UISystemMessageChoice{.label = "Toggle Gesture Select", .message = UISystemMessage::ToggleGestureSelect},
         UISystemMessageChoice{.label = "Hold Gesture Select", .message = UISystemMessage::HoldGestureSelect},
+        UISystemMessageChoice{.label = "Gesture Pad", .message = UISystemMessage::GesturePad},
+        UISystemMessageChoice{.label = "Record Gesture", .message = UISystemMessage::GestureRecord},
+        UISystemMessageChoice{.label = "Hold Gesture Clear", .message = UISystemMessage::HoldGestureClear},
+        UISystemMessageChoice{.label = "Step Gesture Row", .message = UISystemMessage::StepGestureRow},
         UISystemMessageChoice{.label = "Bank Select", .message = UISystemMessage::SelectParamBank},
         UISystemMessageChoice{.label = "Next Bank", .message = UISystemMessage::NextParamBank},
         UISystemMessageChoice{.label = "Previous Bank", .message = UISystemMessage::PrevParamBank},
@@ -606,7 +644,9 @@ std::vector<UISystemMessageChoice> DeriveShiftCatalog(const std::vector<UISystem
         if (UISystemMessageHasArg(choice.message)) {
             continue;
         }
-        if (choice.message == UISystemMessage::Shift || choice.message == UISystemMessage::HoldDrill) {
+        // Letting a shifted button go sends its ordinary job's release, never
+        // the shifted one's, so a job that ends on release would never end.
+        if (MakeUISystemMessageAssociation(choice).release.has_value()) {
             continue;
         }
         catalog.push_back(choice);
@@ -704,22 +744,25 @@ bool SlotMatchesWizardProfile(const MidiControllerSlot& slot,
         return false;
     }
 
+    // The buffer grows until the profile fits: a grid of 64 pads takes about
+    // 256 KB, and one that did not fit would read as edited.
     JsonArena arena(256 * 1024);
-    char* existingDump = ToJSON(arena, slot.config).Dumps(JSON_ENCODE_ANY);
-    if (existingDump == nullptr) {
-        return false;
-    }
-    const std::string existingJson(existingDump);
-    std::free(existingDump);
-
-    char* generatedDump = ToJSON(arena, generated.config).Dumps(JSON_ENCODE_ANY);
-    if (generatedDump == nullptr) {
-        return false;
-    }
-    const std::string generatedJson(generatedDump);
-    std::free(generatedDump);
-
-    return existingJson == generatedJson;
+    const auto serialized = [&arena](const MidiControllerProfileConfig& config) {
+        arena.Reset();
+        JSON json = ToJSON(arena, config);
+        while (arena.Failed()) {
+            arena.GrowAndReset();
+            json = ToJSON(arena, config);
+        }
+        std::string text;
+        if (char* dumped = json.Dumps(JSON_ENCODE_ANY)) {
+            text = dumped;
+            std::free(dumped);
+        }
+        return text;
+    };
+    const std::string existing = serialized(slot.config);
+    return !existing.empty() && existing == serialized(generated.config);
 }
 
 std::string DescribeMessage(const MessageIn& message) {
@@ -751,6 +794,18 @@ std::string DescribeMessage(const MessageIn& message) {
             break;
         case MessageIn::Type::SetGestureSelect:
             oss << "set gesture " << message.gestureIx << " " << (message.boolValue ? "on" : "off");
+            break;
+        case MessageIn::Type::GesturePad:
+            oss << "gesture pad " << message.gestureIx << " " << (message.boolValue ? "down" : "up");
+            break;
+        case MessageIn::Type::GestureRecord:
+            oss << "record gesture " << message.gestureIx;
+            break;
+        case MessageIn::Type::HoldGestureClear:
+            oss << (message.boolValue ? "gesture clear on" : "gesture clear off");
+            break;
+        case MessageIn::Type::StepGestureRow:
+            oss << "step gesture row from " << message.gestureIx;
             break;
         case MessageIn::Type::SelectParamBank:
             oss << "select bank " << message.bankIx << " (slot " << message.slotIx << ")";
@@ -2539,9 +2594,8 @@ bool HasDuplicateSystemAddress(const std::vector<MidiControllerSystemMessageAsso
 }
 
 // The slot's gesture references at or above `count`: a Gestures row's
-// gestureIx, and a System row whose press is a SetGestureSelect,
-// ToggleGestureSelect or SetGestureValue message carrying a gesture index
-// there. Used to refuse an edit that raises this count once a gesture count
+// gestureIx, and a System row whose press is one of the messages listed
+// below, carrying a gesture index there. Used to refuse an edit that raises this count once a gesture count
 // is set (ApplyMappingEdit/AddSingle/AddBlock below), so a row can never
 // name a gesture the app does not have.
 std::size_t CountGestureReferencesAtOrAbove(const MidiControllerSlot& slot, std::size_t count) {
@@ -2557,7 +2611,10 @@ std::size_t CountGestureReferencesAtOrAbove(const MidiControllerSlot& slot, std:
         const MessageIn& press = association.press;
         const bool isGestureMessage = press.type == MessageIn::Type::SetGestureSelect ||
                                       press.type == MessageIn::Type::ToggleGestureSelect ||
-                                      press.type == MessageIn::Type::SetGestureValue;
+                                      press.type == MessageIn::Type::SetGestureValue ||
+                                      press.type == MessageIn::Type::GesturePad ||
+                                      press.type == MessageIn::Type::GestureRecord ||
+                                      press.type == MessageIn::Type::StepGestureRow;
         if (isGestureMessage && press.gestureIx >= count) {
             ++total;
         }

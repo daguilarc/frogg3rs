@@ -624,6 +624,13 @@ public:
     void SetGestureActive(std::size_t sceneIx, std::size_t gestureIx, bool active);
     bool GestureActive(std::size_t sceneIx, std::size_t gestureIx) const;
     GestureMask GesturesAffectingMask() const;
+    // Every gesture this parameter or any of its modulation depths is in, in
+    // any scene, whatever the scene blend is.
+    GestureMask GesturesInUse() const;
+    // Takes this parameter and its modulation depths out of one gesture in
+    // every scene, and returns the values stored for it to the default, which
+    // is what a parameter that never met the gesture holds.
+    void ClearGesture(std::size_t gestureIx);
 
     // spm-96: clears quiescence, so the group runs this parameter's next lite
     // steps in full. Called by every function that writes a value the lite
@@ -687,6 +694,14 @@ private:
     std::size_t SceneGestureIndex(std::size_t sceneIx, std::size_t gestureIx) const;
     void ValidateSceneGestureIndices(std::size_t sceneIx, std::size_t gestureIx) const;
     void ValidateSceneEndpoints(const SceneState& scene) const;
+    // The gestures that move this parameter at this scene blend. While it is in
+    // a recording gesture only the recording ones do, so the turn being
+    // recorded changes nothing else and is heard alone.
+    GestureMask SoundingGestures(const SceneState& scene) const;
+    // What joining a recording gesture adds to each scene's own value so that
+    // the parameter carries on from where it sounds, whichever gestures were
+    // moving it.
+    float RecordingJoinOffset(const SceneState& scene) const;
     float EffectiveGestureWeight(const SceneState& scene, std::size_t gestureIx, float blend) const;
     void ResetSceneToDefault(std::size_t sceneIx, float defaultValue);
     void ResetModulationDepthToNeutral(const SceneState& scene);
@@ -986,6 +1001,9 @@ public:
         std::unique_ptr<std::atomic<bool>[]> connected;
         std::unique_ptr<std::atomic<std::uint32_t>[]> bankAffectingMask;
         std::unique_ptr<std::atomic<std::size_t>[]> bankAffectingCount;
+        std::atomic<GestureMask> inUseMask{0};
+        std::atomic<GestureMask> recordingMask{0};
+        std::atomic<bool> clearHeld{false};
     };
 
     struct BankUIState {
@@ -1134,8 +1152,37 @@ public:
     void ToggleGestureSelected(std::size_t gestureIx);
     bool GestureSelected(std::size_t gestureIx) const;
     GestureMask SelectedGestureMask() const { return gestures_.SelectedMask(); }
+    // A control's position for a gesture. While the gesture records it is held
+    // fully up, so the position is kept and applied when recording ends.
     void SetGestureValue(std::size_t gestureIx, float value);
     float GestureValue(std::size_t gestureIx) const;
+
+    // Recording: the gesture is selected and held fully up, so a turned knob
+    // changes the gesture and not its own value. Starting twice or stopping
+    // twice does nothing.
+    void StartGestureRecording(std::size_t gestureIx);
+    void StopGestureRecording(std::size_t gestureIx);
+    bool GestureRecording(std::size_t gestureIx) const;
+    GestureMask RecordingGestures() const { return recordingGestures_; }
+    // Ends every recording and lets go of clear, as if every button were let go.
+    void ReleaseGestureButtons();
+    // Every gesture some parameter or depth is in, in any scene.
+    GestureMask GesturesInUse() const;
+    // Deletes a gesture: nothing is in it, its control reads zero, and any
+    // recording of it ends.
+    void ClearGesture(std::size_t gestureIx);
+    // While held, a pad or record button deletes its gesture instead.
+    void SetGestureClearHeld(bool held) { gestureClearHeld_ = held; }
+    // A pad: records an empty gesture while held, leaving it off when let go,
+    // and switches a written one fully on or off.
+    void HandleGesturePad(std::size_t gestureIx, bool pressed);
+    // A latching record button.
+    void HandleGestureRecord(std::size_t gestureIx);
+    // Of the kGestureRowLength gestures from firstGestureIx, turns on the next
+    // one in use after the one that is on, wrapping, and turns off the rest.
+    static constexpr std::size_t kGestureRowLength = 8;
+    void StepGestureRow(std::size_t firstGestureIx);
+
     GestureMetadata& GestureMetadataAt(std::size_t gestureIx);
     const GestureMetadata& GestureMetadataAt(std::size_t gestureIx) const;
 
@@ -1166,7 +1213,14 @@ private:
 
     SceneState scene_;
     DefaultControlState defaultControlState_;
+    // Where the gesture's own control is, behind any recording.
+    float& GesturePosition(std::size_t gestureIx);
+
     Gestures gestures_;
+    GestureMask recordingGestures_ = 0;
+    GestureMask padRecordings_ = 0;  // the recordings a held pad began, ended by its release
+    std::array<float, std::numeric_limits<GestureMask>::digits> positionsBehindRecording_{};
+    bool gestureClearHeld_ = false;
     bool resetHeld_ = false;
     bool randomHeld_ = false;
     bool randomModHeld_ = false;
@@ -1242,6 +1296,15 @@ struct MessageIn {
         // resolved appActionIx and the signed detent count in `delta`.
         // Forwarded to the message thread like AppAction.
         AppActionTurn,
+        // Appended after AppActionTurn so every existing enumerator keeps its
+        // ordinal. The four gesture jobs a button can do; see
+        // ParameterManager::HandleGesturePad, HandleGestureRecord,
+        // SetGestureClearHeld and StepGestureRow. StepGestureRow's gestureIx
+        // is the row's first gesture.
+        GesturePad,
+        GestureRecord,
+        HoldGestureClear,
+        StepGestureRow,
     };
 
     std::uint64_t timestamp = 0;
@@ -1318,6 +1381,10 @@ struct MessageIn {
     static MessageIn SetTempoBpmNormalized(std::uint64_t timestamp, float normalized);
     static MessageIn AppCommand(std::uint64_t timestamp, std::size_t command, float value);
     static MessageIn AppActionTurn(std::uint64_t timestamp, std::size_t appActionIx, float detents);
+    static MessageIn GesturePad(std::uint64_t timestamp, std::size_t gestureIx, bool pressed);
+    static MessageIn GestureRecord(std::uint64_t timestamp, std::size_t gestureIx);
+    static MessageIn HoldGestureClear(std::uint64_t timestamp, bool held);
+    static MessageIn StepGestureRow(std::uint64_t timestamp, std::size_t firstGestureIx);
 };
 
 class MessageInBus {

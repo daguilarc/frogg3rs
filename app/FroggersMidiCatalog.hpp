@@ -4,11 +4,12 @@
 // actions a controller can dispatch (transport, randomize/reset, page and
 // scene selection, BPM), the library kinds the Controllers page keeps
 // around for this app (parameter inc/dec, absolute set, push, scene blend,
-// hold drill, shift), and the six device defaults offered from the
-// Controllers page's Preset dropdown -- MIDI Fighter Twister, Akai APC40
+// hold drill, shift, the gesture jobs), and the device defaults offered from
+// the Controllers page's Preset dropdown -- MIDI Fighter Twister, Akai APC40
 // mkII (Generic), Akai APC40 mkII (Ableton), Launchpad X, Launchpad Pro
-// MK3, and Launchpad Mini MK3. Choosing one of the six installs its
-// mappings onto the selected slot; Custom adds an empty Generic row instead.
+// MK3, Launchpad Mini MK3 and Faderfox UC4. Choosing one adds a row with its
+// mappings; The DiegoStack adds the Twister's, the Mini's and the UC4's rows
+// together; Custom adds an empty Generic row instead.
 //
 // Twister: the manual's Utility settings must match this default --
 // every encoder set to relative (Enc 3FH/41H, not the factory absolute
@@ -94,6 +95,14 @@ inline synth::MidiControllerSystemMessageAssociation HeldButton(synth::MidiContr
     association.release = drill ? synth::MessageIn::HoldDrill(0, false) : synth::MessageIn::Shift(0, false);
     association.outputFeedback = false;
     return association;
+}
+
+// A button that does one of the library's gesture jobs, with the press, release
+// and light the Controllers page itself gives that job. The caller gives the
+// address.
+inline synth::MidiControllerSystemMessageAssociation GestureButton(synth::UISystemMessage kind,
+                                                                   std::size_t gestureIx) {
+    return synth::MakeUISystemMessageAssociation({.label = {}, .message = kind}, gestureIx);
 }
 
 inline synth::MidiAppDeviceDefault TwisterDeviceDefault() {
@@ -259,13 +268,12 @@ inline synth::MidiControllerSystemMessageAssociation LaunchpadPadButton(synth::L
     return association;
 }
 
-// The transport/randomize/reset/scene row above the pad grid, plus the page
-// column beside it -- identical across all three Launchpad models, so this
-// one table is shared by every LaunchpadDeviceDefault() call below. The 8x8
-// pad grid itself (x 0..7, y 0..7) is left unmapped.
-inline std::vector<synth::MidiControllerSystemMessageAssociation> LaunchpadPadMap(
+// The transport/randomize/reset/scene row above the pad grid, the same on all
+// three Launchpad models. What the grid and the column beside it do differs:
+// AppendLaunchpadPageColumn or AppendLaunchpadGestureGrid below.
+inline std::vector<synth::MidiControllerSystemMessageAssociation> LaunchpadTopRow(
     synth::LaunchpadController controller) {
-    std::vector<synth::MidiControllerSystemMessageAssociation> associations = {
+    return {
         LaunchpadPadButton(controller, 0, -1, FroggersActions::kPlay, ""),
         LaunchpadPadButton(controller, 1, -1, FroggersActions::kStop, ""),
         LaunchpadPadButton(controller, 2, -1, FroggersActions::kFreeze, ""),
@@ -275,17 +283,47 @@ inline std::vector<synth::MidiControllerSystemMessageAssociation> LaunchpadPadMa
         LaunchpadPadButton(controller, 6, -1, FroggersActions::kRandomizePage, ""),
         LaunchpadPadButton(controller, 7, -1, FroggersActions::kResetPage, ""),
     };
+}
+
+// Launchpad X and Pro MK3: the column beside the grid selects pages, and the
+// grid is left unmapped.
+inline void AppendLaunchpadPageColumn(synth::LaunchpadController controller,
+                                      std::vector<synth::MidiControllerSystemMessageAssociation>& associations) {
     for (std::size_t ix = 0; ix < kFroggersPageCount; ++ix) {
         associations.push_back(LaunchpadPadButton(controller, 8, static_cast<int>(ix), FroggersActions::kPageSelect,
                                                     std::to_string(FroggersBankAtDisplayPosition(ix))));
     }
-    return associations;
 }
 
-// The three Launchpad presets below differ only in the model, the
-// descriptor id, the display name, the port aliases, and the
-// programmer-mode SysEx -- everything else (kind, pad map) is shared, so
-// one helper builds every descriptor. The aliases are per direction: a
+inline constexpr std::size_t kLaunchpadGridSide = 8;
+static_assert(kLaunchpadGridSide == synth::ParameterManager::kGestureRowLength &&
+              kLaunchpadGridSide * kLaunchpadGridSide == FroggersParameterModel::kNumGestures);
+
+// Launchpad Mini MK3: pads are gestures 0 to 63 from the top left. The arrow
+// beside each of the first seven rows steps through that row's gestures. The
+// eighth button of that column is the unit's Stop/Solo/Mute, and it deletes.
+inline void AppendLaunchpadGestureGrid(synth::LaunchpadController controller,
+                                       std::vector<synth::MidiControllerSystemMessageAssociation>& associations) {
+    const auto add = [&](std::size_t x, std::size_t y, synth::UISystemMessage kind, std::size_t gestureIx = 0) {
+        associations.push_back(GestureButton(kind, gestureIx));
+        associations.back().launchpadPosition = synth::LaunchpadGridPosition{
+            .controller = controller, .x = static_cast<int>(x), .y = static_cast<int>(y)};
+    };
+    for (std::size_t y = 0; y < kLaunchpadGridSide; ++y) {
+        const std::size_t firstGestureIx = y * kLaunchpadGridSide;
+        for (std::size_t x = 0; x < kLaunchpadGridSide; ++x) {
+            add(x, y, synth::UISystemMessage::GesturePad, firstGestureIx + x);
+        }
+        if (y + 1 < kLaunchpadGridSide) {
+            add(kLaunchpadGridSide, y, synth::UISystemMessage::StepGestureRow, firstGestureIx);
+        } else {
+            add(kLaunchpadGridSide, y, synth::UISystemMessage::HoldGestureClear);
+        }
+    }
+}
+
+// The three Launchpad presets below share the top row, the kind and the shape
+// of everything else, so one helper builds every descriptor. The aliases are per direction: a
 // Launchpad's two endpoints carry the direction word in their names, and it
 // is the opposite word on each side, so the application's input is the
 // unit's MIDI Out.
@@ -303,7 +341,12 @@ inline synth::MidiAppDeviceDefault LaunchpadDeviceDefault(synth::LaunchpadContro
 
     synth::MidiControllerProfileConfig config;
     config.launchpadModel = controller;
-    config.systemMessages = LaunchpadPadMap(controller);
+    config.systemMessages = LaunchpadTopRow(controller);
+    if (controller == synth::LaunchpadController::LaunchpadMiniMk3) {
+        AppendLaunchpadGestureGrid(controller, config.systemMessages);
+    } else {
+        AppendLaunchpadPageColumn(controller, config.systemMessages);
+    }
     config.openSysEx = {std::move(programmerModeSysEx)};
     device.config = std::move(config);
     return device;
@@ -345,6 +388,45 @@ inline synth::MidiAppDeviceDefault LaunchpadMiniMk3DeviceDefault() {
         {"Launchpad Mini MK3 LPMiniMK3 MIDI In", "LPMiniMK3 MIDI",
          "Launchpad Mini MK3 LPMiniMK3 MIDI", "Launchpad Mini MK3"},
         {0xF0, 0x00, 0x20, 0x29, 0x02, 0x0D, 0x0E, 0x01, 0xF7});
+}
+
+// Faderfox UC4, factory setup 01 with its first encoder and fader groups (user manual version 3, "Factory
+// settings"): everything on channel 1, faders 1 to 8 on CC 32 to 39, the
+// horizontal fader 9 on CC 112, the green buttons on notes 64 to 71, encoder
+// pushes 1 to 8 on notes 0 to 7. The unit's Shift and Edit keys send no MIDI,
+// so encoder pushes 8 and 5, the two nearest them, do those jobs.
+//
+// The gesture numbers put each vertical fader on the Launchpad pad in the
+// same column of the bottom row, and the horizontal fader on the pad that ends
+// the row above, so the two units work the same gestures in The DiegoStack.
+inline synth::MidiAppDeviceDefault FaderfoxUc4DeviceDefault() {
+    constexpr std::size_t kVerticalFaders = 8;
+    constexpr std::size_t kFirstVerticalGesture = FroggersParameterModel::kNumGestures - kVerticalFaders;
+    constexpr std::size_t kHorizontalGesture = kFirstVerticalGesture - 1;
+
+    synth::MidiAppDeviceDefault device;
+    device.id = "froggers.faderfox.uc4";
+    device.displayName = "Faderfox UC4";
+    device.kind = synth::MidiProfileKind::Generic;
+    device.inputAliases = {"Faderfox UC4"};
+    device.outputAliases = {"Faderfox UC4"};
+
+    synth::AnalogMidiInConfig faders;
+    const auto addButton = [&device](std::size_t note, synth::UISystemMessage kind, std::size_t gestureIx = 0) {
+        device.config.systemMessages.push_back(GestureButton(kind, gestureIx));
+        device.config.systemMessages.back().control = synth::MidiControlAddress{
+            .channel = 0, .cc = static_cast<std::uint8_t>(note), .type = synth::MidiControlType::Note};
+    };
+    for (std::size_t ix = 0; ix < kVerticalFaders; ++ix) {
+        faders.gestures.push_back({.control = {.channel = 0, .cc = static_cast<std::uint8_t>(32 + ix)},
+                                   .gestureIx = kFirstVerticalGesture + ix});
+        addButton(64 + ix, synth::UISystemMessage::GestureRecord, kFirstVerticalGesture + ix);
+    }
+    faders.gestures.push_back({.control = {.channel = 0, .cc = 112}, .gestureIx = kHorizontalGesture});
+    addButton(7, synth::UISystemMessage::GestureRecord, kHorizontalGesture);
+    addButton(4, synth::UISystemMessage::HoldGestureClear);
+    device.config.analogInput = std::move(faders);
+    return device;
 }
 
 }  // namespace
@@ -390,6 +472,10 @@ inline synth::MidiAppCatalog FroggersMidiCatalog() {
         // mechanism -- see FroggersMidiCatalogTests.cpp). No
         // ToggleGestureSelect: Frogg3rs offers only the hold form.
         synth::UISystemMessage::HoldGestureSelect,
+        synth::UISystemMessage::GesturePad,
+        synth::UISystemMessage::GestureRecord,
+        synth::UISystemMessage::HoldGestureClear,
+        synth::UISystemMessage::StepGestureRow,
     };
     catalog.encoderPressAction = FroggersActions::kEncoderPress;
     catalog.tempoAction = FroggersActions::kBpm;
@@ -405,6 +491,12 @@ inline synth::MidiAppCatalog FroggersMidiCatalog() {
         LaunchpadXDeviceDefault(),
         LaunchpadProMk3DeviceDefault(),
         LaunchpadMiniMk3DeviceDefault(),
+        FaderfoxUc4DeviceDefault(),
+    };
+    catalog.deviceStacks = {
+        {.id = "froggers.diegostack",
+         .displayName = "The DiegoStack",
+         .deviceIds = {"froggers.twister", "froggers.launchpad.minimk3", "froggers.faderfox.uc4"}},
     };
     return catalog;
 }

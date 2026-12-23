@@ -90,6 +90,10 @@ bool TwisterArgumentEnabled(UISystemMessage message) {
         case UISystemMessage::AppAction:
         case UISystemMessage::HoldDrill:
         case UISystemMessage::Shift:
+        case UISystemMessage::GesturePad:
+        case UISystemMessage::GestureRecord:
+        case UISystemMessage::HoldGestureClear:
+        case UISystemMessage::StepGestureRow:
             return false;
     }
     return false;
@@ -421,6 +425,17 @@ std::vector<ControllerWizardDescriptor> MakeControllerWizardRegistry(const MidiA
                 return std::make_unique<AppDefaultControllerWizard>(
                     deviceDefault.id, deviceDefault.kind, deviceDefault.config);
             }});
+    }
+
+    for (const MidiAppDeviceStack& stack : catalog.deviceStacks) {
+        registry.push_back(ControllerWizardDescriptor{
+            .id = stack.id,
+            .displayName = stack.displayName,
+            .kind = MidiProfileKind::Generic,
+            .inputAliases = {},
+            .outputAliases = {},
+            .factory = {},
+            .stackedIds = stack.deviceIds});
     }
 
     const auto catalogCovers = [&catalog](MidiProfileKind kind) {
