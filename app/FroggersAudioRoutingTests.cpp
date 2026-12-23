@@ -4696,7 +4696,7 @@ std::vector<Rig::OutputFrame> Render(const std::string& name, bool modMode, floa
         // not required, the rig replays this same buffer every block.
         input[i] = inputPeak * std::sin(2.0f * 3.14159265f * 375.0f * static_cast<float>(i) / 48000.0f);
     }
-    REQUIRE_TRUE(rig.SetInputChannel(0, input));
+    REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
 
     rig.StartAt(0);
     rig.RunBlocks(48);
@@ -4743,7 +4743,7 @@ std::vector<Rig::OutputFrame> RenderStopped(const std::string& name, synth_frogg
     for (std::size_t i = 0; i < blockFrames; ++i) {
         input[i] = inputPeak * std::sin(2.0f * 3.14159265f * 375.0f * static_cast<float>(i) / 48000.0f);
     }
-    REQUIRE_TRUE(rig.SetInputChannel(0, input));
+    REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
     rig.RunBlocks(48);  // transport never started
     REQUIRE_TRUE(!rig.SawNaN());
     REQUIRE_TRUE(rig.Application().PassActive() == (mode == synth_froggers::ExternalInputMode::Pass));
@@ -4804,7 +4804,7 @@ TEST_CASE(pass_drive_and_filter_pages_do_not_turn_the_input_up) {
             double in = 0.0, out = 0.0;
             for (int block = 0; block < 200; ++block) {
                 for (float& v : input) v = level * noise(rng);
-                REQUIRE_TRUE(rig.SetInputChannel(0, input));
+                REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
                 rig.ClearOutput();
                 rig.RunBlocks(1);  // transport never started
                 if (block < 100) continue;
@@ -4847,7 +4847,7 @@ ClosedLoopLevels ClosedLoopLevelsDb(const std::string& name, float loopGain) {
     std::size_t wholeFrames = 0, tailFrames = 0;
     const std::size_t blocks = 30 * 48000 / blockFrames;
     for (std::size_t b = 0; b < blocks; ++b) {
-        REQUIRE_TRUE(rig.SetInputChannel(0, input));
+        REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
         rig.ClearOutput();
         rig.RunBlocks(1);
         REQUIRE_TRUE(!rig.SawNaN());

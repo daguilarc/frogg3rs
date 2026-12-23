@@ -135,7 +135,9 @@ async function audioResources(page: Page): Promise<any> {
 
 async function expectGrantedInputAcquisition(
   page: Page,
-  expected: { sourceChannels: number; physicalChannels: number; statusCode?: number },
+  // `suppliedChannels` is what the fixture's device supplies, where that is not
+  // the count the page could register.
+  expected: { sourceChannels: number; physicalChannels: number; suppliedChannels?: number; statusCode?: number },
 ): Promise<void> {
   await expect.poll(async () => {
     const resources = await audioResources(page);
@@ -169,7 +171,7 @@ async function expectGrantedInputAcquisition(
       outputIndex: 0,
       inputIndex: 0,
       sourceChannels: expected.sourceChannels,
-      physicalChannels: expected.physicalChannels,
+      physicalChannels: expected.suppliedChannels ?? expected.physicalChannels,
     }],
   });
   const acquiredResources = await audioResources(page);
@@ -234,7 +236,7 @@ for (const scenario of [
     values: INPUT_VALUES.quadOut0Dominant,
     // No live capture diagnostic applies here, so the selection
     // acknowledgement the device combo set on dispatch shows through instead.
-    status: "Input requested 4 / active 4 - Using System Default",
+    status: "Input requested 4 / active 4 - Audio In: Fixture Microphone",
   },
   {
     name: "four-channel source shape with four published physical channels out1",
@@ -243,7 +245,7 @@ for (const scenario of [
     values: INPUT_VALUES.quadOut1Dominant,
     // Same as the out0 case above: no live diagnostic, so the selection
     // acknowledgement shows through.
-    status: "Input requested 4 / active 4 - Using System Default",
+    status: "Input requested 4 / active 4 - Audio In: Fixture Microphone",
   },
 ] as const) {
   test(`real Wasm probe transforms ${scenario.name}`, async ({ page }) => {
@@ -338,13 +340,14 @@ test("unreported shortfall keeps deterministic input and non-audio runtime funct
   });
 
   await selectFixtureAudioInput(page);
-  await expectAudioStatus(page, "Input requested 4 / active 2 - microphone channel count unreported, input channel shortfall");
+  await expectAudioStatus(page, "Input requested 4 / active 1 - microphone channel count unreported, input channel shortfall");
   await expectGrantedInputAcquisition(page, {
     sourceChannels: 4,
-    physicalChannels: 2,
+    physicalChannels: 1,
+    suppliedChannels: 2,
     statusCode: AUDIO_INPUT_STATUS.channelCountUnreported,
   });
-  await expectNativePeak(page, expectedProbePeakMicrounits(values, 2));
+  await expectNativePeak(page, expectedProbePeakMicrounits(values, 1));
   await expectRuntimeFunctionsLive(page);
 });
 
@@ -364,7 +367,7 @@ test("stream termination clears active input while output, UI, persistence, and 
   });
   await selectFixtureAudioInput(page);
   // No live diagnostic applies yet, so the selection acknowledgement shows through.
-  await expectAudioStatus(page, "Input requested 4 / active 4 - Using System Default");
+  await expectAudioStatus(page, "Input requested 4 / active 4 - Audio In: Fixture Microphone");
   await expectGrantedInputAcquisition(page, { sourceChannels: 4, physicalChannels: 4 });
   await expectNativePeak(page, expectedProbePeakMicrounits(values, 4));
 

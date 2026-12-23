@@ -73,6 +73,7 @@
 #include "synth/Engine.hpp"
 #include "synth/PatchPersistence.hpp"
 #include "synth/PortableUI.hpp"
+#include "synth/RuntimePages.hpp"
 #include "synth/ThreadId.hpp"
 
 #include "EngineMidiConnections.hpp"
@@ -80,10 +81,6 @@
 #include "MidiConnectionManager.hpp"
 
 #include <juce_audio_devices/juce_audio_devices.h>
-#if JUCE_ANDROID
-#include <sched.h>
-#include <unistd.h>
-#endif
 #include <juce_gui_extra/juce_gui_extra.h>
 
 #include <algorithm>
@@ -95,7 +92,6 @@
 #include <memory>
 #include <optional>
 #include <utility>
-#include <vector>
 
 namespace synth_runtime {
 
@@ -152,9 +148,6 @@ public:
     // Startup ordering (binding):
     //   0. synth::ValidateRuntimeConfig(App::Config()) before anything else
     //   1. resolve/create runtime data paths and configure log directory
-    //   2a. wire engine_.SetAudioDeviceChangedCallback to
-    //       OnEngineAudioDeviceChanged for future runtime-config-initiated
-    //       audio changes
     //   3. engine_.Initialize()
     //   4. start the MidiSender worker
     //   5. synchronously reconcile MIDI devices, then start the MIDI poller
@@ -199,11 +192,6 @@ public:
         }
         engine_.SetRuntimeDataPaths(dataPaths_);
 
-        // Wired before Initialize() so future runtime-config-initiated audio
-        // changes can be applied through the same host path. Patch load
-        // is parameter-only and never fires this callback.
-        engine_.SetAudioDeviceChangedCallback([this] { OnEngineAudioDeviceChanged(); });
-
         engine_.Initialize();
         INFO("Runtime started: %s", appConfig.appName.c_str());
         const synth::RuntimeConfig& config = engine_.Config();
@@ -238,15 +226,15 @@ public:
         // Prefer the persisted output device over the platform default, but
         // only when it's actually present among
         // the currently enumerated output devices — an absent device leaves
-        // the just-initialised default device alone, no failure, matching
-        // OnEngineAudioDeviceChanged's "absent -> keep current" contract.
+        // the just-initialised default device alone, no failure.
         const juce::String wantedOutputName = juce::String(engine_.AudioDeviceSnapshot().outputDeviceName);
         if (wantedOutputName.isNotEmpty() && IsEnumeratedOutputDevice(wantedOutputName)) {
             SwitchOutputDevice(wantedOutputName, "startup");
         } else {
             ApplyPreferredRateAndBlockSize();
             if (wantedOutputName.isNotEmpty()) {
-                const juce::String message = "audio device not found: " + wantedOutputName;
+                const juce::String message =
+                    MissingText(synth::runtime_ui::Layout::AudioDeviceRole::Output, wantedOutputName);
                 INFO("%s", message.toRawUTF8());
                 SetAudioStatus(message);
             }
@@ -255,14 +243,14 @@ public:
         // Apply persisted input device (same contract as output, above).
         // config.numAudioInputs > 0 gates input selection availability.
         if (config.numAudioInputs > 0) {
-            const juce::String wantedInputName = juce::String(engine_.AudioDeviceSnapshot().inputDeviceName);
+            const juce::String wantedInputName = WantedInputName();
             if (wantedInputName.isNotEmpty() && IsEnumeratedInputDevice(wantedInputName)) {
                 // sar-43: request record permission before opening the
                 // persisted input. Desktop platforms grant at once
                 // (juce::RuntimePermissions' class doc comment), so this
                 // callback runs synchronously here and every existing
-                // startup check is unaffected; on Android a refusal leaves
-                // output running with no input opened (4.9).
+                // startup check is unaffected; a refusal leaves output
+                // running with no input opened.
                 juce::RuntimePermissions::request(
                     juce::RuntimePermissions::recordAudio, [this, wantedInputName](bool granted) {
                         if (!granted) {
@@ -275,12 +263,15 @@ public:
                     });
             } else {
                 if (wantedInputName.isNotEmpty()) {
-                    const juce::String message = "audio input device not found: " + wantedInputName;
+                    const juce::String message =
+                        MissingText(synth::runtime_ui::Layout::AudioDeviceRole::Input, wantedInputName);
                     INFO("%s", message.toRawUTF8());
                     SetAudioStatus(message);
                 }
             }
         }
+
+        inputRoutingSignal_.SetWantedChangedCallback([this](bool wanted) { OnInputWantedChanged(wanted); });
 
         // SyncAudioSelection() notifies the Audio page (if one is alive) to
         // re-enumerate devices and re-sync its combo's selection to
@@ -340,7 +331,7 @@ public:
     // Installs the Audio page's status sink: invoked by
     // Runtime's own device-switch paths (Start()'s startup preference
     // handling, ApplyAudioDeviceSelection, ApplyAudioDeviceInputSelection,
-    // OnEngineAudioDeviceChanged) with human-readable status text whenever
+    // OnInputWantedChanged) with human-readable status text whenever
     // one of those paths has something to report. JuceRuntimeMainServices installs
     // this on construction and clears it (via an empty std::function) from
     // its destructor, so Runtime never calls into a destroyed page.
@@ -358,7 +349,7 @@ public:
 
     // Installs the Audio page's re-sync hook: invoked
     // whenever Runtime has changed the audio device state out from under a
-    // live page (startup preference handling or OnEngineAudioDeviceChanged)
+    // live page (startup preference handling or OnInputWantedChanged)
     // so the page can re-enumerate devices
     // and re-select the combo entry matching engine.AudioDeviceSnapshot()
     // without applying anything itself (no device switch, no notification --
@@ -392,7 +383,7 @@ public:
         newState.outputDeviceName = outputName.toStdString();
         engine_.SetAudioDeviceFromHost(newState);
         SwitchOutputDevice(outputName, "selection");
-        SetAudioStatus(outputName.isEmpty() ? "Audio: System Default" : "Audio: " + outputName);
+        SetAudioStatus(ChoiceText(synth::runtime_ui::Layout::AudioDeviceRole::Output, outputName));
         SyncAudioSelection();
         RefreshInputRoutedState();
     }
@@ -439,12 +430,11 @@ public:
     // picked an input device in the combo, on the message thread. Wired
     // identically to ApplyAudioDeviceSelection above, just for the input
     // device name field: records the selection via
-    // engine_.SetAudioDeviceFromHost (same shadow-advancing rationale) then
+    // engine_.SetAudioDeviceFromHost then
     // applies it via ApplyInputDeviceSetup, with the same absent-device
     // handling (an inputName not currently enumerated is not applied; the
-    // status label reports it, matching SwitchOutputDevice/
-    // OnEngineAudioDeviceChanged's "absent -> keep current, no failure"
-    // contract). "System Default" (the empty host-neutral name) is passed
+    // status label reports it, matching SwitchOutputDevice's "absent -> keep
+    // current, no failure" contract). "System Default" (the empty host-neutral name) is passed
     // through as-is: an empty inputDeviceName is what opens no input device
     // at all, which is the correct outcome for declining input, not a hazard
     // to route around.
@@ -454,7 +444,8 @@ public:
         engine_.SetAudioDeviceFromHost(newState);
 
         if (inputName.isNotEmpty() && !IsEnumeratedInputDevice(inputName)) {
-            const juce::String message = "audio input device not found: " + inputName;
+            const juce::String message =
+                MissingText(synth::runtime_ui::Layout::AudioDeviceRole::Input, inputName);
             INFO("%s", message.toRawUTF8());
             SetAudioStatus(message);
             SyncAudioSelection();
@@ -482,7 +473,7 @@ public:
                 return;
             }
             ApplyPreferredRateAndBlockSize();
-            SetAudioStatus(inputName.isEmpty() ? "Audio In: System Default" : "Audio In: " + inputName);
+            SetAudioStatus(ChoiceText(synth::runtime_ui::Layout::AudioDeviceRole::Input, inputName));
             SyncAudioSelection();
             RefreshInputRoutedState();
         };
@@ -492,6 +483,30 @@ public:
             return;
         }
         juce::RuntimePermissions::request(juce::RuntimePermissions::recordAudio, openSelectedInput);
+    }
+
+    // Whether the app has a use for input, so whether the Audio page offers it.
+    bool InputWanted() const { return inputRoutingSignal_.Wanted(); }
+
+    // InputRoutingSignal's wanted-changed callback. The chosen device is kept
+    // either way; only whether it is open changes.
+    void OnInputWantedChanged(bool wanted) {
+        if (wanted) {
+            ApplyAudioDeviceInputSelection(juce::String(engine_.AudioDeviceSnapshot().inputDeviceName));
+            return;
+        }
+        if (deviceManager_.getAudioDeviceSetup().inputDeviceName.isNotEmpty() &&
+            ApplyInputDeviceSetup(juce::String(), "not wanted")) {
+            ApplyPreferredRateAndBlockSize();
+        }
+        // Whatever the line said was about input, or acknowledged a choice
+        // since made; with no input claim left it says nothing.
+        audioStatusDetail_.clear();
+        if (audioStatusHook_) {
+            audioStatusHook_(juce::String());
+        }
+        SyncAudioSelection();
+        RefreshInputRoutedState();
     }
 
     // The current audio callback load, as a percentage. The shell's
@@ -576,16 +591,11 @@ private:
     // prefix are passed through at their own logical positions -- compacting
     // them would renumber every channel after the gap. Nothing here allocates,
     // logs, or renders text: the audio thread only stores the active count for
-    // the message thread's PublishPendingInputStatus() to render. The one
-    // exception is sar-44's single affinity syscall on an Android audio
-    // thread's first block (PlaceAudioThreadOnFastCores below).
+    // the message thread's PublishPendingInputStatus() to render.
     void audioDeviceIOCallbackWithContext(const float* const* inputChannelData, int numInputChannels,
                                           float* const* outputChannelData, int numOutputChannels, int numSamples,
                                           const juce::AudioIODeviceCallbackContext&) override {
         synth::ScopedThreadId tag(synth::ThreadId::Audio);
-#if JUCE_ANDROID
-        PlaceAudioThreadOnFastCores();
-#endif
         const int requestedInputChannels = requestedInputChannels_;
         const int activeInputChannels = std::clamp(numInputChannels, 0, requestedInputChannels);
         activeInputChannels_.store(activeInputChannels, std::memory_order_relaxed);
@@ -600,75 +610,8 @@ private:
         synth::ProcessAtEngineRate(engineRate_, engine_, block, NowMicros());
     }
 
-#if JUCE_ANDROID
-    // sar-44. Android may run the real-time audio thread on a phone's slowest
-    // cores: on a Galaxy S20 FE it placed it on a 1.8 GHz Cortex-A55, where
-    // frogg3rs's engine used 98.5% of the core with the transport stopped
-    // (DSP pinned at 100%, playback slowing and skipping); on the 2.4 GHz
-    // Cortex-A77s the same build used 76.7% of one. The faster cores are every
-    // core whose maximum frequency is above the slowest readable core's; a
-    // core whose cpufreq file cannot be read (offline, or denied) is skipped,
-    // and with fewer than two distinct readable frequencies the mask is 0 and
-    // placement stays Android's. Message thread only: it reads files.
-    static std::uint64_t FastCoreMask() {
-        const long configured = sysconf(_SC_NPROCESSORS_CONF);
-        const int coreCount = static_cast<int>(std::clamp<long>(configured, 0, 64));
-        std::vector<std::pair<int, long>> readable;
-        for (int core = 0; core < coreCount; ++core) {
-            const juce::File file("/sys/devices/system/cpu/cpu" + juce::String(core) + "/cpufreq/cpuinfo_max_freq");
-            const long khz = file.loadFileAsString().trim().getLargeIntValue();
-            if (khz > 0) {
-                readable.emplace_back(core, khz);
-            }
-        }
-        if (readable.size() < 2) {
-            return 0;
-        }
-        const auto [minIt, maxIt] = std::minmax_element(
-            readable.begin(), readable.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
-        if (minIt->second == maxIt->second) {
-            return 0;
-        }
-        std::uint64_t mask = 0;
-        for (const auto& [core, khz] : readable) {
-            if (khz > minIt->second) {
-                mask |= std::uint64_t{1} << core;
-            }
-        }
-        return mask;
-    }
-
-    // Audio thread: applies the mask audioDeviceAboutToStart() computed, once
-    // per audio thread (Oboe makes a new thread when it reopens a stream) and
-    // again only if the mask changes. The attempt is recorded even if the
-    // syscall fails, so a refused placement is never retried here. One mask
-    // per process is assumed: the record is per thread, not per Runtime.
-    void PlaceAudioThreadOnFastCores() {
-        static thread_local std::uint64_t appliedMask = 0;
-        const std::uint64_t mask = fastCoreMask_.load(std::memory_order_relaxed);
-        if (mask == 0 || mask == appliedMask) {
-            return;
-        }
-        appliedMask = mask;
-        cpu_set_t cores;
-        CPU_ZERO(&cores);
-        for (int core = 0; core < 64; ++core) {
-            if ((mask >> core) & 1u) {
-                CPU_SET(core, &cores);
-            }
-        }
-        sched_setaffinity(0, sizeof(cores), &cores);
-    }
-
-    std::atomic<std::uint64_t> fastCoreMask_{0};
-#endif
 
     void audioDeviceAboutToStart(juce::AudioIODevice* device) override {
-#if JUCE_ANDROID
-        // sar-44: decided here, on the message thread, so the audio callback
-        // never touches a file. Re-read on every device start.
-        fastCoreMask_.store(FastCoreMask(), std::memory_order_relaxed);
-#endif
         if (device != nullptr) {
             double sampleRate = device->getCurrentSampleRate();
             int blockSize = device->getCurrentBufferSizeSamples();
@@ -695,8 +638,7 @@ private:
 
     // True when `name` is one of deviceManager_.getCurrentDeviceTypeObject()'s
     // enumerated output device names. Guards both the startup-preference path
-    // in Start() and the runtime paths (ApplyAudioDeviceSelection,
-    // OnEngineAudioDeviceChanged) against naming a device that isn't
+    // in Start() and ApplyAudioDeviceSelection against naming a device that isn't
     // currently present.
     bool IsEnumeratedOutputDevice(const juce::String& name) const {
         juce::AudioIODeviceType* deviceType = deviceManager_.getCurrentDeviceTypeObject();
@@ -714,7 +656,7 @@ private:
     // current device state. Routed iff the user-selected input device name
     // -- engine_.AudioDeviceSnapshot().inputDeviceName, the same persisted
     // selection Start() applies at startup (:248-276) and
-    // ApplyAudioDeviceInputSelection/OnEngineAudioDeviceChanged apply live --
+    // ApplyAudioDeviceInputSelection/OnInputWantedChanged apply live --
     // is non-empty AND matches deviceManager_'s CURRENTLY OPEN input device
     // (getAudioDeviceSetup().inputDeviceName, with a device actually current).
     //
@@ -731,13 +673,19 @@ private:
     // synchronously from Publish(), on whichever thread calls this method,
     // and every caller of this method is a message-thread path (Start(),
     // ApplyAudioDeviceSelection, ApplyAudioDeviceInputSelection,
-    // OnEngineAudioDeviceChanged), never the audio callback.
+    // OnInputWantedChanged), never the audio callback.
     void RefreshInputRoutedState() {
-        const juce::String selectedInputName = juce::String(engine_.AudioDeviceSnapshot().inputDeviceName);
+        const juce::String selectedInputName = WantedInputName();
         const bool routed = selectedInputName.isNotEmpty() &&
                             deviceManager_.getCurrentAudioDevice() != nullptr &&
                             deviceManager_.getAudioDeviceSetup().inputDeviceName == selectedInputName;
         inputRoutingSignal_.Publish(routed);
+    }
+
+    // The input device to have open: the chosen one while the app wants input.
+    juce::String WantedInputName() const {
+        return inputRoutingSignal_.Wanted() ? juce::String(engine_.AudioDeviceSnapshot().inputDeviceName)
+                                            : juce::String();
     }
 
     // Builds and applies the AudioDeviceSetup for `inputDeviceName`, and owns
@@ -939,15 +887,24 @@ private:
     // A zero-input application is unchanged: its status line is exactly the
     // diagnostic text, with no input claim attached.
     juce::String ComposeAudioStatus(int activeInputChannels) const {
-        if (requestedInputChannels_ <= 0) {
-            return audioStatusDetail_;
-        }
-        juce::String text = "Input requested " + juce::String(requestedInputChannels_) + " / active " +
-                            juce::String(activeInputChannels);
-        if (audioStatusDetail_.isNotEmpty()) {
-            text += " - " + audioStatusDetail_;
-        }
-        return text;
+        return juce::String::fromUTF8(synth::runtime_ui::Layout::BuildAudioStatusLine(
+                                          inputRoutingSignal_.Wanted()
+                                              ? static_cast<std::size_t>(std::max(0, requestedInputChannels_))
+                                              : 0,
+                                          static_cast<std::size_t>(std::max(0, activeInputChannels)),
+                                          App::Config().mixesInputsToMono,
+                                          audioStatusDetail_.toStdString())
+                                          .c_str());
+    }
+
+    // The status detail for a chosen device, and for one that is not there.
+    static juce::String ChoiceText(synth::runtime_ui::Layout::AudioDeviceRole role, const juce::String& name) {
+        return juce::String::fromUTF8(
+            synth::runtime_ui::Layout::AudioChoiceDetail(role, name.toStdString()).c_str());
+    }
+    static juce::String MissingText(synth::runtime_ui::Layout::AudioDeviceRole role, const juce::String& name) {
+        return juce::String::fromUTF8(
+            synth::runtime_ui::Layout::AudioDeviceMissingDetail(role, name.toStdString()).c_str());
     }
 
     // Forwards to audioSyncHook_ (the Audio page's re-sync hook), same
@@ -957,69 +914,6 @@ private:
         if (audioSyncHook_) {
             audioSyncHook_();
         }
-    }
-
-    // engine_.SetAudioDeviceChangedCallback's target. Patch load is
-    // parameter-only and never reaches this path; it is reserved for
-    // runtime-config-initiated audio changes that are sourced from
-    // engine.AudioDeviceSnapshot() instead of a combo pick. The callback
-    // tolerates running before a current device exists, which keeps startup
-    // ordering flexible for persisted configuration loading.
-    void OnEngineAudioDeviceChanged() {
-        const synth::AudioDeviceState state = engine_.AudioDeviceSnapshot();
-        const juce::String outputName = juce::String(state.outputDeviceName);
-        if (outputName.isEmpty()) {
-            if (deviceManager_.getCurrentAudioDevice() != nullptr) {
-                SwitchOutputDevice(outputName, "engine");
-            }
-            SetAudioStatus("Audio: System Default");
-        } else if (!IsEnumeratedOutputDevice(outputName)) {
-            // Pre-device-open case (see this method's doc comment) also
-            // lands here (no device type yet -> "not enumerated"), which is
-            // correct: nothing to log as missing yet, Start()'s device-open
-            // step will find it. Distinguish the two by whether a device
-            // manager is already up.
-            if (deviceManager_.getCurrentAudioDevice() != nullptr) {
-                const juce::String message = "audio device not found: " + outputName;
-                INFO("%s", message.toRawUTF8());
-                SetAudioStatus(message);
-            }
-        } else {
-            SwitchOutputDevice(outputName, "engine");
-            SetAudioStatus("Audio: " + outputName);
-        }
-
-        // Input-side counterpart: the old
-        // implementation only ever applied outputDeviceName here, so a patch
-        // that changed just the input device would sync the combo's display
-        // (SyncAudioSelection() below reads engine_.AudioDeviceSnapshot()
-        // directly) without ever actually switching the input device on
-        // deviceManager_. Apply it the same way ApplyAudioDeviceInputSelection
-        // does, via ApplyInputDeviceSetup, still tolerant of the
-        // pre-device-open case (see this method's doc comment): an empty
-        // deviceManager_ device type makes IsEnumeratedInputDevice return
-        // false unconditionally, so this is a no-op until Start()'s own
-        // device-open step runs. The persisted name is passed straight
-        // through, empty included -- an empty inputName is a deliberate "no
-        // input device" choice, not a value to resolve away.
-        const juce::String inputName = juce::String(state.inputDeviceName);
-        if (inputName.isEmpty() || IsEnumeratedInputDevice(inputName)) {
-            if (deviceManager_.getCurrentAudioDevice() != nullptr) {
-                const juce::AudioDeviceManager::AudioDeviceSetup currentSetup = deviceManager_.getAudioDeviceSetup();
-                if (currentSetup.inputDeviceName != inputName) {
-                    if (ApplyInputDeviceSetup(inputName, "patch")) {
-                        ApplyPreferredRateAndBlockSize();
-                    }
-                }
-            }
-        } else if (deviceManager_.getCurrentAudioDevice() != nullptr) {
-            const juce::String message = "audio input device not found: " + inputName;
-            INFO("%s", message.toRawUTF8());
-            SetAudioStatus(message);
-        }
-
-        SyncAudioSelection();
-        RefreshInputRoutedState();
     }
 
     // Timer tick order (binding): engine message-thread tick -> MIDI

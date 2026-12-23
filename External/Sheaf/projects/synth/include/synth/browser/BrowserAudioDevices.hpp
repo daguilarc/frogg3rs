@@ -3,6 +3,7 @@
 #include "synth/PatchPersistence.hpp"
 #include "synth/RuntimePages.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -105,6 +106,8 @@ struct BrowserAudioInputState
 {
     std::size_t requestedChannels = 0;
     std::size_t activeChannels = 0;
+    // RuntimeConfig::mixesInputsToMono.
+    bool mixesToMono = false;
     BrowserAudioInputStatus status = BrowserAudioInputStatus::NotRequested;
 };
 
@@ -195,31 +198,73 @@ inline std::string BrowserAudioInputDetail(const BrowserAudioInputState& input)
         return {};
     }
     std::string detail = BrowserAudioInputStatusText(input.status);
-    if (BrowserAudioInputCaptureLive(input.status) && input.activeChannels < input.requestedChannels)
+    const std::size_t neededChannels = input.mixesToMono ? 1 : input.requestedChannels;
+    if (BrowserAudioInputCaptureLive(input.status) && input.activeChannels < neededChannels)
     {
         detail = detail.empty() ? "input channel shortfall" : detail + ", input channel shortfall";
     }
     return detail;
 }
 
-// The same stable requested/active line the JUCE runtime publishes: the
-// counts always lead, and whatever diagnostic is current follows them instead of
-// displacing them. A zero-input application makes no input claim at all and gets
-// exactly the detail it was given.
-inline std::string ComposeBrowserAudioStatusLine(const BrowserAudioInputState& input,
-                                                 const std::string& detail)
+// Whether the submitted list holds an input of this name; an empty name is no
+// device.
+inline bool BrowserInputListed(const std::vector<BrowserAudioDevice>& devices, const std::string& name)
 {
-    if (input.requestedChannels == 0)
+    return !name.empty() && std::any_of(devices.begin(), devices.end(), [&name](const BrowserAudioDevice& device) {
+        return device.kind == BrowserAudioDeviceKind::Input && device.label == name;
+    });
+}
+
+// Whether there are inputs and none has a name, which is what a page holding
+// no capture permission enumerates.
+inline bool BrowserInputsUnnamed(const std::vector<BrowserAudioDevice>& devices)
+{
+    bool anyInput = false;
+    for (const BrowserAudioDevice& device : devices)
     {
-        return detail;
+        if (device.kind != BrowserAudioDeviceKind::Input)
+        {
+            continue;
+        }
+        if (!device.label.empty())
+        {
+            return false;
+        }
+        anyInput = true;
     }
-    std::string text = "Input requested " + std::to_string(input.requestedChannels) +
-                       " / active " + std::to_string(input.activeChannels);
-    if (!detail.empty())
+    return anyInput;
+}
+
+// Whether the submitted list holds an output of this name.
+inline bool BrowserOutputListed(const std::vector<BrowserAudioDevice>& devices, const std::string& name)
+{
+    for (const BrowserAudioDevice& device : devices)
     {
-        text += " - " + detail;
+        if (device.kind == BrowserAudioDeviceKind::Output && device.label == name)
+        {
+            return true;
+        }
     }
-    return text;
+    return false;
+}
+
+// Whether the browser is listing outputs by name and `name` is not one of
+// them. Without permission it lists them unnamed, and then an absence says
+// nothing.
+inline bool BrowserOutputMissing(const std::vector<BrowserAudioDevice>& devices, const std::string& name)
+{
+    if (name.empty() || BrowserOutputListed(devices, name))
+    {
+        return false;
+    }
+    for (const BrowserAudioDevice& device : devices)
+    {
+        if (device.kind == BrowserAudioDeviceKind::Output && !device.label.empty())
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Both option lists derive from the devices JS most recently submitted
@@ -240,15 +285,10 @@ inline synth::runtime_ui::AudioPageSnapshot BuildBrowserAudioSnapshot(
 
     std::vector<std::string> outputNames;
     std::vector<std::string> inputNames;
-    std::size_t unnamedInputCount = 0;
     for (const BrowserAudioDevice& device : devices)
     {
         if (device.label.empty())
         {
-            if (device.kind == BrowserAudioDeviceKind::Input)
-            {
-                ++unnamedInputCount;
-            }
             continue;
         }
         if (device.kind == BrowserAudioDeviceKind::Output)
@@ -288,8 +328,9 @@ inline synth::runtime_ui::AudioPageSnapshot BuildBrowserAudioSnapshot(
     // No Input, so asking for access is the only move that changes anything.
     // Named devices, or no input devices at all, both leave this false: the
     // first has nothing to ask for and the second has nothing to ask about.
-    snapshot.showInputPermissionRequest = unnamedInputCount > 0 && inputNames.empty();
-    snapshot.statusLineText = ComposeBrowserAudioStatusLine(input, BrowserAudioInputDetail(input));
+    snapshot.showInputPermissionRequest = BrowserInputsUnnamed(devices);
+    snapshot.statusLineText = synth::runtime_ui::Layout::BuildAudioStatusLine(
+        input.requestedChannels, input.activeChannels, input.mixesToMono, BrowserAudioInputDetail(input));
     return snapshot;
 }
 

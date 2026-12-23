@@ -51,11 +51,13 @@ public:
         // context/state, the same call Braid4.hpp makes
         // (`ui_.Attach(context, this)`).
         ui_.Attach(context, this);
-        ui_.SetInputModeSelectedCallback([this](std::string_view optionId) {
-            for (const InputModeOption& option : kInputModeOptions) {
+        context->SetInputWanted(false);  // None, until the player says otherwise
+        ui_.SetInputModeSelectedCallback([this, context](std::string_view optionId) {
+            for (const ExternalInputModeOption& option : kExternalInputModeOptions) {
                 if (optionId == option.id) {
                     audioPageInputMode_ = option.mode;
                     SetExternalInputMode(option.mode);
+                    context->SetInputWanted(option.mode != ExternalInputMode::None);
                 }
             }
         });
@@ -64,15 +66,15 @@ public:
     synth::ui::Surface& PortableSurface() { return ui_; }
 
     // The Audio page's "Use input as" row (R14; Sheaf sru-70): None, Mod or
-    // Pass for the input chosen above it. Standalone, browser and phone only;
-    // the plugin shows IN: instead and has no Audio page. Not saved between
-    // launches (Sheaf offers these hosts no app-state store): every launch
-    // starts in Mod, the behaviour before this mode existed, so Pass is never
-    // on by itself.
+    // Pass for the input chosen beneath it. The host offers and opens an input
+    // only in Mod or Pass. Standalone, browser and phone only; the plugin
+    // shows IN: instead and has no Audio page. Not saved between launches
+    // (Sheaf offers these hosts no app-state store): every launch starts in
+    // None, so no microphone is asked for until the player has a use for it.
     synth::ui::Subtree AudioPageSection(synth::ui::Bounds) {
         std::vector<synth::ui::ControlOption> options;
         std::string selected;
-        for (const InputModeOption& option : kInputModeOptions) {
+        for (const ExternalInputModeOption& option : kExternalInputModeOptions) {
             options.push_back({option.id, option.label});
             if (option.mode == audioPageInputMode_) selected = option.id;
         }
@@ -87,20 +89,9 @@ public:
     synth::MidiAppCatalog MidiCatalog() const { return FroggersMidiCatalog(); }
 
 private:
-    struct InputModeOption {
-        const char* id;
-        const char* label;
-        ExternalInputMode mode;
-    };
-    static constexpr std::array<InputModeOption, 3> kInputModeOptions{{
-        {"none", "None", ExternalInputMode::None},
-        {"mod", "Mod", ExternalInputMode::Mod},
-        {"pass", "Pass", ExternalInputMode::Pass},
-    }};
-
     FroggersUiSurface ui_;
     // Message thread: what the Audio page's selector shows.
-    ExternalInputMode audioPageInputMode_ = ExternalInputMode::Mod;
+    ExternalInputMode audioPageInputMode_ = ExternalInputMode::None;
 };
 
 static_assert(synth::SynthApplication<FroggersApp>,

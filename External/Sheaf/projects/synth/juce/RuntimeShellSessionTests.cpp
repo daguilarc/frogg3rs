@@ -213,7 +213,7 @@ struct ObservedInput {
     float outputChannel1Frame0 = 0.0f;
 };
 
-template <int RequestedInputs>
+template <int RequestedInputs, bool WantsInputFromTheStart = true>
 struct InputProbeApp final {
     static synth::RuntimeConfig Config() {
         synth::RuntimeConfig config;
@@ -228,7 +228,11 @@ struct InputProbeApp final {
         return config;
     }
 
-    void Init(synth::AppContext*) {}
+    void Init(synth::AppContext* context) {
+        if (!WantsInputFromTheStart) {
+            context->SetInputWanted(false);
+        }
+    }
 
     void PrepareToPlay(double, int) { ++observed.prepareCount; }
 
@@ -594,6 +598,54 @@ void CheckMissingPersistedInputDevice(const std::filesystem::path& parent) {
             "output keeps running after a missing input device");
 }
 
+// A saved input device is opened at startup for an app that wants input. An
+// app that does not yet want it opens nothing and claims nothing, and saying
+// so opens and closes the device without losing the choice.
+void CheckInputOpensOnlyWhileWanted(const std::filesystem::path& parent) {
+    const auto savedRoot = [&parent](const char* name) {
+        const std::filesystem::path root = FreshRoot(parent, name);
+        std::filesystem::create_directories(root);
+        synth::AudioDeviceState persisted;
+        persisted.outputDeviceName = "Fake Out B";
+        persisted.inputDeviceName = "Fake In A";
+        Require(synth::SaveRuntimeConfigFile(root / "config", synth::MidiInstrumentConfig{}, persisted,
+                                             synth::SyncConfig{}) == synth::RuntimeConfigFileStatus::Ok,
+                "persisted runtime configuration is written for the saved-input scenario");
+        return root;
+    };
+
+    {
+        FakeDeviceRuntime<InputProbeApp<2>> wanting(savedRoot("saved-input-wanted"), 2, 2);
+        wanting.Start();
+        Require(wanting.Get().DeviceManager().getAudioDeviceSetup().inputDeviceName == "Fake In A",
+                "an app that wants input has its saved device opened at startup");
+    }
+
+    FakeDeviceRuntime<InputProbeApp<2, false>> host(savedRoot("saved-input-not-wanted"), 2, 2);
+    host.Start();
+    synth::AppContext& context = host.Get().GetEngine().Context();
+    const auto openInput = [&host] { return host.Get().DeviceManager().getAudioDeviceSetup().inputDeviceName; };
+    const auto chosenInput = [&host] { return host.Get().GetEngine().AudioDeviceSnapshot().inputDeviceName; };
+
+    Require(openInput().isEmpty() && !context.InputRouted(), "startup opens no input nobody wants");
+    Require(host.Get().DeviceManager().getAudioDeviceSetup().outputDeviceName == "Fake Out B",
+            "the saved output is unaffected");
+    Require(chosenInput() == "Fake In A", "the saved choice is kept");
+    Require(!host.ShowsInputCombo() && host.Status().empty(),
+            "the page offers no input device and claims nothing about input");
+
+    context.SetInputWanted(true);
+    Require(openInput() == "Fake In A" && context.InputRouted(), "wanting input opens the saved device");
+    Require(host.ShowsInputCombo(), "and the page offers input devices");
+    Require(host.Status() == "Input requested 2 / active 2 - Audio In: Fake In A", "and names the one in use");
+
+    context.SetInputWanted(false);
+    Require(openInput().isEmpty() && !context.InputRouted(), "no longer wanting input closes the device");
+    Require(host.Get().DeviceManager().getCurrentAudioDevice() != nullptr, "output keeps running");
+    Require(chosenInput() == "Fake In A" && !host.ShowsInputCombo() && host.Status().empty(),
+            "the choice is kept and the page says nothing about input again");
+}
+
 // External-input-routed signal: with no input device open at startup, the
 // signal is not routed; a live user selection routes it with a
 // message-thread callback, and deselecting back to no input un-routes it
@@ -721,8 +773,8 @@ void CheckSystemDefaultInputSelection(const std::filesystem::path& parent) {
             "System Default input persists the empty host-neutral name");
     Require(host.Get().DeviceManager().getAudioDeviceSetup().inputDeviceName.isEmpty(),
             "System Default input opens no input device at all");
-    Require(host.Status() == "Input requested 2 / active 0 - Audio In: System Default",
-            "System Default input reports a zero active count");
+    Require(host.Status() == "Input requested 2 / active 0 - Audio In: No Input",
+            "No Input is named as the choice, with a zero active count");
     Require(!host.Get().GetEngine().Context().InputRouted(),
             "System Default input is not routed");
 }
@@ -835,7 +887,7 @@ void CheckDeselectingInputClosesDeviceAndUnroutes(const std::filesystem::path& p
 
     Require(host.Get().DeviceManager().getAudioDeviceSetup().inputDeviceName.isEmpty(),
             "deselecting input closes the input device");
-    Require(host.Status() == "Input requested 2 / active 0 - Audio In: System Default",
+    Require(host.Status() == "Input requested 2 / active 0 - Audio In: No Input",
             "deselecting input returns the active count to zero");
     Require(!host.Get().GetEngine().Context().InputRouted(),
             "deselecting input returns the routed signal to not-routed");
@@ -851,6 +903,7 @@ void CheckJuceAudioInputNegotiation() {
     CheckCallbackShapeNegotiation(parent);
     CheckCountedNullChannel(parent);
     CheckMissingPersistedInputDevice(parent);
+    CheckInputOpensOnlyWhileWanted(parent);
     CheckInputRoutedSignal(parent);
     CheckDeviceSwitchLifecycle(parent);
     CheckSystemDefaultInputSelection(parent);

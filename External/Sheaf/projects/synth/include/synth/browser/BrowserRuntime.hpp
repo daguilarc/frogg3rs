@@ -403,6 +403,10 @@ public:
     {
         RequireNotStarted();
         engine_.Initialize();
+        // After Init, which may say input is not wanted: nothing is open yet,
+        // so there is nothing to act on.
+        inputRoutingSignal_.SetWantedChangedCallback(
+            [this](bool wanted) { services_.NoteInputWanted(wanted); });
         midiBridge_.Start();
         started_.store(true, std::memory_order_release);
     }
@@ -609,9 +613,11 @@ public:
     BrowserAudioInputState AudioInputStateSnapshot() const
     {
         BrowserAudioInputState state;
-        state.requestedChannels = AudioInputChannels();
+        // An app with no use for input makes no claim about it.
+        state.requestedChannels = inputRoutingSignal_.Wanted() ? AudioInputChannels() : 0;
         state.activeChannels =
             std::min<std::size_t>(audioInput_.PhysicalChannels(), state.requestedChannels);
+        state.mixesToMono = App::Config().mixesInputsToMono;
         state.status = static_cast<BrowserAudioInputStatus>(audioInput_.StatusCode());
         return state;
     }
@@ -638,9 +644,10 @@ public:
         inputRoutingSignal_.Publish(routed);
     }
 
-    // The only sources of a pending request are the user pressing `Retry
-    // Input` and selecting an input or output device on the Audio page:
-    // capture loss alone never arms one, so a lost stream cannot
+    // The sources of a pending request are the user pressing `Retry Input` or
+    // `Allow Microphone`, the user selecting an input or output device on the
+    // Audio page, the app starting or ceasing to want input, and a saved
+    // device first appearing in a submitted list: capture loss alone never arms one, so a lost stream cannot
     // re-prompt off the back of an unrelated UI action. See
     // BrowserAudioDevices.hpp for the sentinel values this returns; outControl
     // reports which control (input or output) the returned index applies to.
@@ -772,6 +779,7 @@ public:
     {
         RequireStarted();
         submittedAudioDevices_ = std::move(devices);
+        services_.NoteAudioDeviceListChanged();
     }
 
     std::optional<typename BrowserMidiBridge<synth::Engine<App>>::Action> DequeueMidiAction()

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { makeCommandBuffer, NodeKind } from "./fixtures/command-buffer.js";
 
 const launcherApp = {
@@ -409,6 +409,106 @@ test("launcher reports an explicit non-retryable browser input limit diagnostic 
     "context:close",
     "package:dispose",
   ]);
+});
+
+// The saved output has no click of its own: the runtime reports it as pending
+// after a device list names it, so the page has to ask after each submission.
+// The same page then asks for the microphone, whose permission step submits a
+// list from inside the bridge's queued input work and must still finish. That
+// list can name a saved input and a saved output at once, and in a browser that
+// cannot route output the step also reports so from inside the same work.
+async function expectEveryListedRequestToRun(page: Page, routesOutput: boolean) {
+  await page.goto("http://127.0.0.1:4174/dist/src/main.js");
+  await page.setContent('<main id="synth-root"></main>');
+  const frame = makeCommandBuffer([
+    { id: "root", kind: NodeKind.Root, bounds: [0, 0, 200, 60], children: ["allow"] },
+    { id: "allow", kind: NodeKind.Button, bounds: [0, 0, 200, 60], label: "Allow Microphone", action: { name: "allow", value: "" } },
+  ]);
+  const result = await page.evaluate(async ({ bytes, routesOutput }) => {
+    const main = await (new Function("return import('/dist/src/main.js')")() as Promise<any>);
+    const { ActivationLease } = await (new Function("return import('/dist/src/activation.js')")() as Promise<any>);
+    const events: string[] = [];
+    const pending: Array<{ index: number; control: number }> = [];
+    const context = {
+      sampleRate: 48_000,
+      destination: {},
+      audioWorklet: { addModule: async () => {} },
+      resume: async () => {},
+      close: async () => {},
+      ...(routesOutput ? { setSinkId: async (id: string) => { events.push(`setSinkId:${id}`); } } : {}),
+    };
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        async enumerateDevices() {
+          return [
+            { deviceId: "mic-1", label: "USB Mic", kind: "audioinput" },
+            { deviceId: "out-1", label: "USB Out", kind: "audiooutput" },
+          ];
+        },
+        async getUserMedia() {
+          events.push("getUserMedia");
+          return { getTracks: () => [{ stop() { events.push("track:stop"); } }] };
+        },
+      },
+    });
+    const runtime = {
+      async request(command: any) {
+        if (command.type === "create") return { type: "created", handle: 1 };
+        if (command.type === "audio-config") return { type: "audio-config", channels: 2, inputChannels: 1 };
+        if (command.type === "audio-devices") {
+          events.push("submit");
+          // The second list comes from inside the permission step; an input
+          // request found then waits for that step to finish.
+          if (events.includes("getUserMedia") && routesOutput) pending.push({ index: -2, control: 0 });
+          pending.push({ index: 1, control: 1 });
+        }
+        if (command.type === "dispatch-action" && command.name !== "allow" && events.includes("getUserMedia"))
+          pending.push({ index: -2, control: 0 });
+        if (command.type === "dispatch-action" && command.name === "allow") pending.push({ index: -3, control: 0 });
+        if (command.type === "build-ui-frame" || command.type === "dispatch-action") return { type: "ui-frame", frame: bytes };
+        if (command.type === "midi-endpoints") return { type: "midi-actions", actions: [] };
+        if (command.type === "drain-midi-output") return { type: "midi-output" };
+        return { type: "ok" };
+      },
+      async startAudioWorklet() { return { started: true }; },
+      async clearAudioInputSource() { events.push("input released"); },
+      clearAudioInputSourceNow() {},
+      async consumePendingAudioRequest() { return pending.shift() ?? { index: -1, control: 0 }; },
+      terminate() {},
+    };
+    const app = await main.installSynthBrowserApp(document.querySelector("#synth-root"), {
+      module: { entryUrl: "blob:entry", locateFile: {}, mainScriptUrlOrBlob: "blob:main" },
+      activationLease: ActivationLease.acquire({
+        audioContextFactory: () => context,
+        requestMIDIAccess: async () => ({ inputs: new Map(), outputs: new Map(), onstatechange: null }),
+      }),
+      runtimeClient: runtime,
+      frameIntervalMs: 60_000,
+    });
+    const settle = async () => { for (let turn = 0; turn < 12; turn++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+    await settle();
+    const afterStart = [...events];
+    document.querySelector<HTMLElement>('[data-node-id="allow"]')!.click();
+    await settle();
+    const afterAllow = [...events];
+    void app.stop();
+    return { afterStart, afterAllow };
+  }, { bytes: Array.from(new Uint8Array(frame)), routesOutput });
+
+  const routed = routesOutput ? ["setSinkId:out-1"] : [];
+  expect(result.afterStart).toEqual(["submit", ...routed]);
+  expect(result.afterAllow).toEqual([
+    "submit", ...routed, "getUserMedia", "track:stop", "submit", "input released", ...routed,
+  ]);
+}
+
+test("routes a saved output once its device is listed", async ({ page }) => {
+  await expectEveryListedRequestToRun(page, true);
+});
+
+test("a page that cannot route output still finishes the microphone permission step", async ({ page }) => {
+  await expectEveryListedRequestToRun(page, false);
 });
 
 test("an input-capable leased app discovers its request after module load, retries on user demand, and releases capture before the runtime", async ({ page }) => {

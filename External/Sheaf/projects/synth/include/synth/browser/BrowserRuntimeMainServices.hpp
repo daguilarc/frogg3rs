@@ -70,8 +70,12 @@ public:
         snapshot = BuildBrowserAudioSnapshot(engine_.AudioDeviceSnapshot(), input, audioDevices_);
         if (negotiatedSampleRate_.has_value() && negotiatedBlockSize_.has_value())
         {
+            // An output's option id is its name, so the selection names the
+            // device in use.
             snapshot.deviceLineText = synth::runtime_ui::Layout::BuildNegotiatedDeviceLine(
-                synth::runtime_ui::kSystemDefaultOptionLabel,
+                snapshot.selectedOutputId == synth::runtime_ui::kSystemDefaultOptionId
+                    ? std::string(synth::runtime_ui::kSystemDefaultOptionLabel)
+                    : snapshot.selectedOutputId,
                 *negotiatedSampleRate_,
                 *negotiatedBlockSize_);
         }
@@ -84,19 +88,34 @@ public:
         // the host can currently deliver. Neither displaces the requested/active
         // counts -- both compose after them.
         std::string detail = BrowserAudioInputDetail(input);
-        if (detail.empty() && audioStatus_.has_value())
+        const std::string outputName = engine_.AudioDeviceSnapshot().outputDeviceName;
+        const bool outputMissing = !outputRoutingUnsupported_ && BrowserOutputMissing(audioDevices_, outputName);
+        // An output that has since gone is only named as missing.
+        const bool acknowledgesMissingOutput =
+            outputMissing && audioStatus_ == synth::runtime_ui::Layout::AudioChoiceDetail(
+                                                 synth::runtime_ui::Layout::AudioDeviceRole::Output, outputName);
+        if (detail.empty() && audioStatus_.has_value() && !acknowledgesMissingOutput)
         {
             detail = *audioStatus_;
         }
-        // An unroutable output control is a standing fact about this browser,
-        // not a one-shot acknowledgement, so it appends to whatever detail is
-        // already showing rather than competing with it for the one slot.
+        // An unroutable output control and a missing chosen output are standing
+        // facts, not one-shot acknowledgements, so each appends to whatever
+        // detail is already showing rather than competing with it for the one
+        // slot.
+        const auto append = [&detail](const std::string& fact) {
+            detail = detail.empty() ? fact : detail + ", " + fact;
+        };
         if (outputRoutingUnsupported_)
         {
-            detail = detail.empty() ? kOutputRoutingUnsupportedText
-                                     : detail + ", " + kOutputRoutingUnsupportedText;
+            append(kOutputRoutingUnsupportedText);
         }
-        snapshot.statusLineText = ComposeBrowserAudioStatusLine(input, detail);
+        else if (outputMissing)
+        {
+            append(synth::runtime_ui::Layout::AudioDeviceMissingDetail(
+                synth::runtime_ui::Layout::AudioDeviceRole::Output, outputName));
+        }
+        snapshot.statusLineText = synth::runtime_ui::Layout::BuildAudioStatusLine(
+            input.requestedChannels, input.activeChannels, input.mixesToMono, detail);
     }
 
     void DispatchAudio(const synth::ui::Action& action)
@@ -116,8 +135,8 @@ public:
         }
 
         // Retry re-requests the current selection, so on a page holding no
-        // permission -- where the selection is No Input and the list offers
-        // nothing else -- it arms the release sentinel and prompts for
+        // permission -- where no input can be named, so the list offers only
+        // No Input -- it arms the release sentinel and prompts for
         // nothing. This action is the way out of that state: it names no
         // device, so it does not go through ArmPendingAudioRequest's
         // name-to-index resolution at all.
@@ -143,6 +162,8 @@ public:
             {
                 state.outputDeviceName.clear();
                 engine_.SetAudioDeviceFromHost(state);
+                audioStatus_ = synth::runtime_ui::Layout::AudioChoiceDetail(
+                    synth::runtime_ui::Layout::AudioDeviceRole::Output, state.outputDeviceName);
             }
             return;
         }
@@ -189,25 +210,82 @@ public:
             // just selected" is one mechanism with different arguments (only
             // JS can call setSinkId, so the actual routing happens there).
             ArmPendingAudioRequest(BrowserAudioDeviceKind::Output, state.outputDeviceName);
+            audioStatus_ = synth::runtime_ui::Layout::AudioChoiceDetail(
+                synth::runtime_ui::Layout::AudioDeviceRole::Output, state.outputDeviceName);
+            // The player's choice replaces the saved one still to be routed.
+            outputNeedsRouting_ = false;
+            outputWasListed_ = BrowserOutputListed(audioDevices_, state.outputDeviceName);
         }
         else
         {
             state.inputDeviceName = BrowserInputDeviceName(action.value, audioDevices_);
+            inputNeedsOpening_ = false;
             // Selecting arms the same pending request retry does: "acquire
             // what was just selected" and "reacquire what is selected" are one
             // operation with different arguments (only JS can call
             // getUserMedia, so the actual acquisition/release happens there).
             ArmPendingAudioRequest(BrowserAudioDeviceKind::Input, state.inputDeviceName);
+            audioStatus_ = synth::runtime_ui::Layout::AudioChoiceDetail(
+                synth::runtime_ui::Layout::AudioDeviceRole::Input, state.inputDeviceName);
         }
         engine_.SetAudioDeviceFromHost(state);
-        audioStatus_ = "Using System Default";
+    }
+
+    // Call after each device list the page submits. The saved output is routed
+    // the first time it is listed by name, which is at launch when the browser
+    // already names its devices, and again whenever it comes back after being
+    // unplugged. The saved input is opened here only when the player has just
+    // said what input is for and the browser had not named its devices yet.
+    void NoteAudioDeviceListChanged()
+    {
+        const std::string savedInput = engine_.AudioDeviceSnapshot().inputDeviceName;
+        if (inputNeedsOpening_ && BrowserInputListed(audioDevices_, savedInput))
+        {
+            inputNeedsOpening_ = false;
+            ArmPendingAudioRequest(BrowserAudioDeviceKind::Input, savedInput);
+        }
+        const std::string saved = engine_.AudioDeviceSnapshot().outputDeviceName;
+        const bool listed = !saved.empty() && BrowserOutputListed(audioDevices_, saved);
+        outputNeedsRouting_ = listed && (outputNeedsRouting_ || !outputWasListed_);
+        outputWasListed_ = listed;
+    }
+
+    // The app started or ceased to want input. Starting opens the device chosen
+    // last, first asking for access if the browser will not name its inputs;
+    // ceasing closes it and keeps the choice.
+    void NoteInputWanted(bool wanted)
+    {
+        inputNeedsOpening_ = false;
+        if (!wanted)
+        {
+            audioStatus_.reset();
+            ArmPendingAudioRequest(BrowserAudioDeviceKind::Input, {});
+            return;
+        }
+        const std::string saved = engine_.AudioDeviceSnapshot().inputDeviceName;
+        if (BrowserInputListed(audioDevices_, saved))
+        {
+            ArmPendingAudioRequest(BrowserAudioDeviceKind::Input, saved);
+        }
+        else if (BrowserInputsUnnamed(audioDevices_))
+        {
+            inputNeedsOpening_ = !saved.empty();
+            pendingAudioRequestControl_ = BrowserAudioDeviceKind::Input;
+            pendingAudioRequestIndex_ = kRequestPermissionAudioRequest;
+        }
     }
 
     // Reports the pending index together with which control (input or
     // output) it was armed for -- see BrowserAudioDevices.hpp for the
-    // sentinel values this index may hold.
+    // sentinel values this index may hold. A saved output still to be routed
+    // is reported only when the player has asked for nothing.
     std::int32_t ConsumePendingAudioRequest(BrowserAudioDeviceKind& outControl)
     {
+        if (pendingAudioRequestIndex_ == kNoPendingAudioRequest && outputNeedsRouting_)
+        {
+            outputNeedsRouting_ = false;
+            ArmPendingAudioRequest(BrowserAudioDeviceKind::Output, engine_.AudioDeviceSnapshot().outputDeviceName);
+        }
         outControl = pendingAudioRequestControl_;
         const std::int32_t pending = pendingAudioRequestIndex_;
         pendingAudioRequestIndex_ = kNoPendingAudioRequest;
@@ -329,6 +407,11 @@ private:
     // kNoPendingAudioRequest.
     std::int32_t pendingAudioRequestIndex_ = kNoPendingAudioRequest;
     BrowserAudioDeviceKind pendingAudioRequestControl_ = BrowserAudioDeviceKind::Input;
+    // See NoteAudioDeviceListChanged.
+    bool outputWasListed_ = false;
+    bool outputNeedsRouting_ = false;
+    // See NoteInputWanted.
+    bool inputNeedsOpening_ = false;
     std::uint64_t cachedDeviceListRevision_ = 0;
 };
 

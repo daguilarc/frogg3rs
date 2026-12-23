@@ -147,7 +147,6 @@ public:
         , defaultInstrumentConfig_()
         , audioDeviceState_()
         , defaultAudioDeviceState_()
-        , lastNotifiedAudioDeviceState_()
         , serializationArena_(initialArenaCapacity)
         , serializationContext_()
         , config_()
@@ -283,14 +282,9 @@ public:
             // Pre-audio, single-threaded (no audio/message-thread
             // concurrency exists yet): the lock here is uncontended, but
             // held anyway for uniformity with every other touch point of
-            // audioDeviceState_/lastNotifiedAudioDeviceState_ (see
-            // audioDeviceStateMutex_'s doc comment).
+            // audioDeviceState_ (see audioDeviceStateMutex_'s doc comment).
             const std::lock_guard<std::mutex> lock(audioDeviceStateMutex_);
             defaultAudioDeviceState_ = audioDeviceState_;
-            // Seed the host-visible audio-device shadow from the same post-Init
-            // snapshot. Runtime configuration loading may update this later;
-            // patch files are parameter-only.
-            lastNotifiedAudioDeviceState_ = audioDeviceState_;
         }
 
         LoadRuntimeConfiguration();
@@ -814,7 +808,6 @@ public:
                 const std::lock_guard<std::mutex> lock(audioDeviceStateMutex_);
                 instrumentConfig_ = std::move(loadedInstrument);
                 audioDeviceState_ = loadedAudioDevice;
-                lastNotifiedAudioDeviceState_ = loadedAudioDevice;
             }
         }
         const std::string path = dataPaths_.configFile.string();
@@ -1039,12 +1032,6 @@ public:
     void SetFileExportHandler(std::function<void(FileExport)> handler) {
         fileExportHandler_ = std::move(handler);
     }
-    // Reserved for host notification when engine-owned runtime configuration
-    // changes audioDeviceState_ without being initiated by the host. Patch
-    // files are parameter-only and never fire this callback.
-    void SetAudioDeviceChangedCallback(std::function<void()> callback) {
-        audioDeviceChangedCallback_ = std::move(callback);
-    }
     // Host lifecycle hook: gives the host a chance to detach any external
     // pointers into the current MIDI processor chain (e.g. device-callback
     // forwarding targets) before the chain is destroyed. Called on the
@@ -1070,16 +1057,11 @@ public:
         }
     }
     // Host API, message-thread only: records a host-initiated audio device
-    // change (e.g. a UI combo selection) into BOTH the live state and the
-    // last-notified shadow under audioDeviceStateMutex_. Host-initiated changes
-    // are by definition already known to the host that just made them, so this
-    // deliberately does NOT invoke audioDeviceChangedCallback_. Replaces the old
-    // mutable AudioDevice() accessor, which let a host write audioDeviceState_
-    // directly without advancing the shadow or taking the lock.
+    // change (e.g. a UI combo selection) under audioDeviceStateMutex_. After
+    // the runtime configuration loads, only the host changes the audio device.
     void SetAudioDeviceFromHost(const AudioDeviceState& state) {
         const std::lock_guard<std::mutex> lock(audioDeviceStateMutex_);
         audioDeviceState_ = state;
-        lastNotifiedAudioDeviceState_ = state;
     }
 
     // Host API: returns a locked copy of the current audio device state.
@@ -1706,8 +1688,7 @@ private:
     // DefaultInstrument()'s doc comment).
     MidiInstrumentConfig defaultInstrumentConfig_;
 
-    // Guards audioDeviceState_ + lastNotifiedAudioDeviceState_ (the two members
-    // below) AND instrumentConfig_ for coherent host reads/writes. AppContext no
+    // Guards audioDeviceState_ (below) AND instrumentConfig_ for coherent host reads/writes. AppContext no
     // longer exposes a mutable pointer into audioDeviceState_; the writers are
     // SetAudioDeviceFromHost, EditInstrument and LoadRuntimeConfiguration, all
     // of which hold this lock.
@@ -1750,12 +1731,6 @@ private:
     // in Initialize(); no revert or New path restores from it today (see
     // defaultInstrumentConfig_'s doc comment).
     AudioDeviceState defaultAudioDeviceState_;
-    // Shadow of the last audioDeviceState_ value the host was told about.
-    // Host-driven changes advance this immediately because the host already
-    // knows about its own selection. Runtime configuration loading advances
-    // the same shadow before the device is opened. Patch files are
-    // parameter-only and never update audioDeviceState_.
-    AudioDeviceState lastNotifiedAudioDeviceState_;
     JsonArena serializationArena_;
     PatchSerializationContext serializationContext_;
     RuntimeConfig config_;
@@ -1802,8 +1777,6 @@ private:
     // destroyed/replaced, from RebuildMidiProcessors() (the sole assignment
     // site). See SetMidiProcessorsWillRebuildCallback's doc comment.
     std::function<void()> midiProcessorsWillRebuildCallback_;
-    // See SetAudioDeviceChangedCallback's doc comment.
-    std::function<void()> audioDeviceChangedCallback_;
     // See SetFileExportHandler's doc comment.
     std::function<void(FileExport)> fileExportHandler_;
 

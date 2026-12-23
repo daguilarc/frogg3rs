@@ -438,7 +438,7 @@ void TestZeroInputServicesPublishNoInputStatus()
         synth::runtime_ui::Actions::kAudioOutputSelect,
         "system_default"));
     services.RefreshAudio(snapshot);
-    Require(snapshot.statusLineText == "Using System Default",
+    Require(snapshot.statusLineText == "Audio: System Default",
             "a zero-input application still shows its output selection acknowledgement");
 }
 
@@ -488,7 +488,7 @@ void TestBrowserServicesPublishCaptureStatusAndUserRetry()
     Require(services.ConsumePendingAudioRequest(control) == synth_browser::kReleaseAudioRequest,
             "selecting No Input arms a release rather than an index");
     services.RefreshAudio(snapshot);
-    Require(snapshot.statusLineText == "Input requested 4 / active 4 - Using System Default",
+    Require(snapshot.statusLineText == "Input requested 4 / active 4 - Audio In: No Input",
             "a selection acknowledgement follows the requested and active counts");
 
     // An id no longer present in the submitted list is not thrown on -- it
@@ -630,10 +630,230 @@ void TestBrowserServicesStopsClaimingAnInputDeviceThatLeavesTheSubmittedList()
             "rather than repinning a device this host can no longer name");
 }
 
+using synth_browser::BrowserAudioDevice;
+using synth_browser::BrowserAudioDeviceKind;
+
+synth::AudioDeviceState SavedDevices(const char* output, const char* input)
+{
+    synth::AudioDeviceState saved;
+    saved.outputDeviceName = output;
+    saved.inputDeviceName = input;
+    return saved;
+}
+
+// With the microphone live there is no microphone state to show, so the status
+// shows the last choice, and must not go on naming an output that is not in use.
+void TestStatusStopsNamingAnOutputThatIsNotInUse()
+{
+    synth::Engine<ServiceApp> engine([] { return std::uint64_t{0}; });
+    synth_browser::BrowserMidiBridge<synth::Engine<ServiceApp>> midiBridge(engine);
+    const BrowserAudioDevice usb{.deviceId = "out-1", .label = "USB Out", .kind = BrowserAudioDeviceKind::Output};
+    const BrowserAudioDevice speakers{.deviceId = "out-2", .label = "Speakers", .kind = BrowserAudioDeviceKind::Output};
+    std::vector<BrowserAudioDevice> devices{usb, speakers};
+    synth_browser::BrowserRuntimeMainServices<ServiceApp> services(
+        engine, midiBridge, devices, {}, [] { return InputState(1, 1, BrowserAudioInputStatus::Online); });
+    synth::runtime_ui::AudioPageSnapshot snapshot;
+    const auto status = [&] { services.RefreshAudio(snapshot); return snapshot.statusLineText; };
+    const auto pickUsb = [&] {
+        services.DispatchAudio(synth::ui::Action::WithValue(synth::runtime_ui::Actions::kAudioOutputSelect, "USB Out"));
+    };
+
+    pickUsb();
+    Require(status() == "Input requested 1 / active 1 - Audio: USB Out", "the chosen output is named");
+    services.DispatchAudio(synth::ui::Action::WithValue(
+        synth::runtime_ui::Actions::kAudioOutputRouteFailed, "USB Out"));
+    Require(status() == "Input requested 1 / active 1 - Audio: System Default",
+            "after the browser refuses it, the output in use is named");
+
+    pickUsb();
+    devices = {speakers};
+    Require(status() == "Input requested 1 / active 1 - audio device not found: USB Out",
+            "an unplugged output is only named as missing");
+}
+
+// An app that mixes its inputs has all it needs from a one-channel microphone.
+void TestAMixingAppHasNoShortfallFromOneChannel()
+{
+    BrowserAudioInputState input = InputState(2, 1, BrowserAudioInputStatus::Online);
+    Require(synth_browser::BrowserAudioInputDetail(input) == "input channel shortfall",
+            "an app that uses its inputs separately falls short");
+    input.mixesToMono = true;
+    Require(synth_browser::BrowserAudioInputDetail(input).empty(), "an app that mixes them does not");
+    input.activeChannels = 0;
+    Require(synth_browser::BrowserAudioInputDetail(input) == "input channel shortfall",
+            "no channel at all is still a shortfall");
+}
+
+// A launch with a saved output: the list that first names it asks the page to
+// route to it, once, and a saved input beside it asks for nothing.
+void TestSavedOutputIsRequestedWhenItsDeviceIsListed()
+{
+    synth::Engine<ServiceApp> engine([] { return std::uint64_t{0}; });
+    synth_browser::BrowserMidiBridge<synth::Engine<ServiceApp>> midiBridge(engine);
+    std::vector<BrowserAudioDevice> devices;
+    synth_browser::BrowserRuntimeMainServices<ServiceApp> services(engine, midiBridge, devices);
+    engine.SetAudioDeviceFromHost(SavedDevices("USB Out", "USB Mic"));
+    BrowserAudioDeviceKind control = BrowserAudioDeviceKind::Input;
+
+    // Before permission the browser lists devices unnamed.
+    devices = {{.deviceId = "", .label = "", .kind = BrowserAudioDeviceKind::Output}};
+    services.NoteAudioDeviceListChanged();
+    Require(services.ConsumePendingAudioRequest(control) == synth_browser::kNoPendingAudioRequest,
+            "an unnamed list routes nothing");
+
+    const std::vector<BrowserAudioDevice> named{
+        {.deviceId = "in-1", .label = "USB Mic", .kind = BrowserAudioDeviceKind::Input},
+        {.deviceId = "out-1", .label = "USB Out", .kind = BrowserAudioDeviceKind::Output},
+    };
+    devices = named;
+    services.NoteAudioDeviceListChanged();
+    Require(services.ConsumePendingAudioRequest(control) == 1 && control == BrowserAudioDeviceKind::Output,
+            "the saved output is requested when its device is first named");
+    Require(services.ConsumePendingAudioRequest(control) == synth_browser::kNoPendingAudioRequest,
+            "it is requested once, and the saved input is not requested");
+    services.NoteAudioDeviceListChanged();
+    Require(services.ConsumePendingAudioRequest(control) == synth_browser::kNoPendingAudioRequest,
+            "an unchanged list requests nothing");
+
+    // Unplugged and back.
+    devices.pop_back();
+    services.NoteAudioDeviceListChanged();
+    Require(services.ConsumePendingAudioRequest(control) == synth_browser::kNoPendingAudioRequest,
+            "an absent output is not requested");
+    devices = named;
+    services.NoteAudioDeviceListChanged();
+    Require(services.ConsumePendingAudioRequest(control) == 1 && control == BrowserAudioDeviceKind::Output,
+            "the saved output is requested again when it returns");
+}
+
+// Saying input is wanted opens the saved device, asking for access first where
+// the browser will not name its inputs; saying it is not closes it.
+void TestInputIsAskedForOnlyWhileWanted()
+{
+    synth::Engine<ServiceApp> engine([] { return std::uint64_t{0}; });
+    synth_browser::BrowserMidiBridge<synth::Engine<ServiceApp>> midiBridge(engine);
+    std::vector<BrowserAudioDevice> devices{
+        {.deviceId = "", .label = "", .kind = BrowserAudioDeviceKind::Input},
+    };
+    const std::vector<BrowserAudioDevice> named{
+        {.deviceId = "in-1", .label = "Built-in", .kind = BrowserAudioDeviceKind::Input},
+        {.deviceId = "in-2", .label = "USB Mic", .kind = BrowserAudioDeviceKind::Input},
+        {.deviceId = "out-1", .label = "USB Out", .kind = BrowserAudioDeviceKind::Output},
+    };
+    synth_browser::BrowserRuntimeMainServices<ServiceApp> services(engine, midiBridge, devices);
+    engine.SetAudioDeviceFromHost(SavedDevices("USB Out", "USB Mic"));
+    BrowserAudioDeviceKind control = BrowserAudioDeviceKind::Output;
+    const auto next = [&] { return services.ConsumePendingAudioRequest(control); };
+
+    services.NoteAudioDeviceListChanged();
+    Require(next() == synth_browser::kNoPendingAudioRequest, "a launch asks for nothing");
+
+    services.NoteInputWanted(true);
+    Require(next() == synth_browser::kRequestPermissionAudioRequest && control == BrowserAudioDeviceKind::Input,
+            "wanting input asks for access while no input has a name");
+    devices = named;
+    services.NoteAudioDeviceListChanged();
+    Require(next() == 1 && control == BrowserAudioDeviceKind::Input, "the saved input opens once it is named");
+    Require(next() == 2 && control == BrowserAudioDeviceKind::Output, "the saved output named with it still follows");
+    Require(next() == synth_browser::kNoPendingAudioRequest, "each is requested once");
+
+    services.NoteInputWanted(false);
+    Require(next() == synth_browser::kReleaseAudioRequest && control == BrowserAudioDeviceKind::Input,
+            "no longer wanting input closes it");
+    Require(engine.AudioDeviceSnapshot().inputDeviceName == "USB Mic", "and keeps the choice");
+    services.NoteInputWanted(true);
+    Require(next() == 1 && control == BrowserAudioDeviceKind::Input, "wanting it again opens the same device");
+
+    // Changing back to None before access is granted: the grant opens nothing.
+    devices = {{.deviceId = "", .label = "", .kind = BrowserAudioDeviceKind::Input}};
+    services.NoteInputWanted(true);
+    services.NoteInputWanted(false);
+    (void)next();
+    devices = named;
+    services.NoteAudioDeviceListChanged();
+    Require(next() != 1, "an input no longer wanted is not opened by a late grant");
+
+    // Named devices and no choice: nothing to open and nothing to ask.
+    engine.SetAudioDeviceFromHost(SavedDevices("", ""));
+    (void)next();
+    services.NoteInputWanted(true);
+    Require(next() == synth_browser::kNoPendingAudioRequest, "with no device chosen, nothing is opened");
+}
+
+void TestSavedOutputWaitsBehindThePlayersRequest()
+{
+    synth::Engine<ServiceApp> engine([] { return std::uint64_t{0}; });
+    synth_browser::BrowserMidiBridge<synth::Engine<ServiceApp>> midiBridge(engine);
+    std::vector<BrowserAudioDevice> devices{
+        {.deviceId = "in-1", .label = "USB Mic", .kind = BrowserAudioDeviceKind::Input},
+        {.deviceId = "out-1", .label = "USB Out", .kind = BrowserAudioDeviceKind::Output},
+        {.deviceId = "out-2", .label = "Speakers", .kind = BrowserAudioDeviceKind::Output},
+    };
+    synth_browser::BrowserRuntimeMainServices<ServiceApp> services(engine, midiBridge, devices);
+    engine.SetAudioDeviceFromHost(SavedDevices("USB Out", ""));
+    BrowserAudioDeviceKind control = BrowserAudioDeviceKind::Output;
+
+    services.NoteAudioDeviceListChanged();
+    services.DispatchAudio(synth::ui::Action::WithValue(
+        synth::runtime_ui::Actions::kAudioInputSelect, "USB Mic"));
+    Require(services.ConsumePendingAudioRequest(control) == 0 && control == BrowserAudioDeviceKind::Input,
+            "the player's own request comes first");
+    Require(services.ConsumePendingAudioRequest(control) == 1 && control == BrowserAudioDeviceKind::Output,
+            "the saved output follows it");
+
+    // Choosing another output before the saved one was routed replaces it.
+    engine.SetAudioDeviceFromHost(SavedDevices("", ""));
+    services.NoteAudioDeviceListChanged();
+    engine.SetAudioDeviceFromHost(SavedDevices("USB Out", ""));
+    services.NoteAudioDeviceListChanged();
+    services.DispatchAudio(synth::ui::Action::WithValue(
+        synth::runtime_ui::Actions::kAudioOutputSelect, "Speakers"));
+    Require(services.ConsumePendingAudioRequest(control) == 2 && control == BrowserAudioDeviceKind::Output,
+            "the chosen output is requested");
+    Require(services.ConsumePendingAudioRequest(control) == synth_browser::kNoPendingAudioRequest,
+            "the saved output it replaced is not");
+}
+
+void TestMissingSavedOutputIsNamed()
+{
+    synth::Engine<ServiceApp> engine([] { return std::uint64_t{0}; });
+    synth_browser::BrowserMidiBridge<synth::Engine<ServiceApp>> midiBridge(engine);
+    std::vector<BrowserAudioDevice> devices;
+    synth_browser::BrowserRuntimeMainServices<ServiceApp> services(
+        engine, midiBridge, devices, {},
+        [] { return InputState(1, 0, BrowserAudioInputStatus::NotRequested); });
+    engine.SetAudioDeviceFromHost(SavedDevices("USB Out", ""));
+    services.RecordAudioNegotiation(48000.0, 128);
+    synth::runtime_ui::AudioPageSnapshot snapshot;
+    const std::string micState = "Input requested 1 / active 0 - microphone capture not started";
+
+    devices = {{.deviceId = "", .label = "", .kind = BrowserAudioDeviceKind::Output}};
+    services.RefreshAudio(snapshot);
+    Require(snapshot.statusLineText == micState, "unnamed outputs claim nothing is missing");
+
+    devices = {{.deviceId = "out-2", .label = "Speakers", .kind = BrowserAudioDeviceKind::Output}};
+    services.RefreshAudio(snapshot);
+    Require(snapshot.statusLineText == micState + ", audio device not found: USB Out",
+            "a named list without the saved output says it is missing");
+    Require(snapshot.deviceLineText == "System Default: 48000 Hz, 128 frames",
+            "and the device line names what plays instead");
+
+    devices.push_back({.deviceId = "out-1", .label = "USB Out", .kind = BrowserAudioDeviceKind::Output});
+    services.RefreshAudio(snapshot);
+    Require(snapshot.statusLineText == micState, "a listed output is not missing");
+    Require(snapshot.deviceLineText == "USB Out: 48000 Hz, 128 frames", "the device line names the output in use");
+}
+
 }  // namespace
 
 int main()
 {
+    TestSavedOutputIsRequestedWhenItsDeviceIsListed();
+    TestSavedOutputWaitsBehindThePlayersRequest();
+    TestInputIsAskedForOnlyWhileWanted();
+    TestMissingSavedOutputIsNamed();
+    TestAMixingAppHasNoShortfallFromOneChannel();
+    TestStatusStopsNamingAnOutputThatIsNotInUse();
     TestZeroInputBrowserExposesOnlySystemDefaultOutputWithNoSubmittedDevices();
     TestBrowserDefaultSelectionPersistsAsEmptyName();
     TestBrowserOutputResolvesAgainstSubmittedListAndFallsBackWhenAbsent();

@@ -161,7 +161,7 @@ TEST_CASE(scope_draws_the_external_input_in_pass_only) {
     for (std::size_t i = 0; i < blockFrames; ++i) {
         input[i] = 0.25f * std::sin(2.0f * 3.14159265f * 750.0f * static_cast<float>(i) / 48000.0f);
     }
-    REQUIRE_TRUE(rig.SetInputChannel(0, input));
+    REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
     app.TestQueueExternalAudioRouted(true);
     auto& visualizer = app.VcoScopeVisualizer();
     visualizer.SetBounds(synth::ui::Bounds{0.0f, 0.0f, 300.0f, 120.0f});

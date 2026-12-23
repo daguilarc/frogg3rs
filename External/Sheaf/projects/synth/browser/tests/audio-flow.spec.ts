@@ -360,34 +360,25 @@ test("reports a channel shortfall through the published active count", async ({ 
   });
 });
 
-test("falls back to the source node count and a distinct status when the track omits its channel count", async ({ page }) => {
-  const result = await runCapture(page, { requestedChannels: 4, trackChannelCount: null, sourceChannelCount: 2 }, ["select"]);
-
-  expect(result.registrations).toEqual([{
-    physicalChannels: 2,
-    statusCode: INPUT_STATUS.channelCountUnreported,
-    sourceIx: 0,
-    nativeHandle: 91,
-  }]);
-  expect(result.inputState).toEqual({
-    requestedChannels: 4,
-    activeChannels: 2,
-    statusCode: INPUT_STATUS.channelCountUnreported,
-    diagnostic: "channel-count-unreported",
-    nativeHandle: 91,
-  });
-});
-
-test("falls back to one channel when neither the track nor the source node reports a count", async ({ page }) => {
-  const result = await runCapture(page, { requestedChannels: 4, omitTrackSettings: true, sourceChannelCount: 0 }, ["select"]);
-
-  expect(result.registrations).toEqual([{
-    physicalChannels: 1,
-    statusCode: INPUT_STATUS.channelCountUnreported,
-    sourceIx: 0,
-    nativeHandle: 91,
-  }]);
-  expect(result.inputState.activeChannels).toBe(1);
+// A source node's own `channelCount` is 2 whatever the device supplies, so it
+// is no evidence of a second channel.
+test("counts one channel, with a distinct status, when the track omits its channel count", async ({ page }) => {
+  for (const track of [{ trackChannelCount: null, sourceChannelCount: 2 }, { omitTrackSettings: true, sourceChannelCount: 0 }]) {
+    const result = await runCapture(page, { requestedChannels: 4, ...track }, ["select"]);
+    expect(result.registrations).toEqual([{
+      physicalChannels: 1,
+      statusCode: INPUT_STATUS.channelCountUnreported,
+      sourceIx: 0,
+      nativeHandle: 91,
+    }]);
+    expect(result.inputState).toEqual({
+      requestedChannels: 4,
+      activeChannels: 1,
+      statusCode: INPUT_STATUS.channelCountUnreported,
+      diagnostic: "channel-count-unreported",
+      nativeHandle: 91,
+    });
+  }
 });
 
 test("keeps output live and distinguishes each offline capture state", async ({ page }) => {
@@ -1210,4 +1201,73 @@ test("passes the selected input device's id to getUserMedia", async ({ page }) =
       deviceId: { exact: "in-2" },
     },
   }]);
+});
+
+// A prompt can sit unanswered while the player changes their mind, and every
+// request made meanwhile queues behind it. Only the latest may still ask for a
+// microphone, or keep one.
+test("a request the player has since replaced neither prompts nor keeps a microphone", async ({ page }) => {
+  await page.goto("http://127.0.0.1:4174/public/index.html");
+  const result = await page.evaluate(async () => {
+    const { AudioBridge } = await (new Function("return import('/dist/src/audio.js')")() as Promise<any>);
+    const events: string[] = [];
+    let answer!: { allow(): void; refuse(): void };
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      enumerateDevices: async () => [{ deviceId: "in-1", label: "USB Microphone", kind: "audioinput" }],
+      getUserMedia() {
+        events.push("prompt");
+        return new Promise((resolve, reject) => {
+          const track = { onended: null, readyState: "live", stop() { events.push("stop"); }, getSettings: () => ({ channelCount: 1 }) };
+          answer = {
+            allow: () => resolve({ getAudioTracks: () => [track], getTracks: () => [track] }),
+            refuse: () => reject(Object.assign(new Error("refused"), { name: "NotAllowedError" })),
+          };
+        });
+      },
+    } });
+    const bridge = new AudioBridge({
+      async audioInputChannels() { return 1; },
+      async startAudioWorklet() { return { started: true }; },
+      async setAudioInputSource() { events.push("register"); return 91; },
+      async clearAudioInputSource() {},
+      async submitAudioDevices() {},
+    }, {
+      audioContext: {
+        sampleRate: 48_000,
+        createMediaStreamSource() { return { channelCount: 1, connect() {}, disconnect() {} }; },
+      },
+    });
+    const settle = async () => { for (let turn = 0; turn < 8; turn++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+    await bridge.startFromUserActivation();
+    await settle();
+
+    // Mod, None, Mod, None before the first prompt is answered.
+    void bridge.requestInputPermission();
+    await settle();
+    void bridge.releaseSelectedInput();
+    void bridge.requestInputPermission();
+    void bridge.releaseSelectedInput();
+    answer.refuse();
+    await settle();
+    const refused = { events: events.splice(0), diagnostic: bridge.inputState().diagnostic };
+
+    // Pass, then None before the microphone is allowed.
+    void bridge.acquireInputDeviceAtIndex(0);
+    await settle();
+    void bridge.releaseSelectedInput();
+    answer.allow();
+    await settle();
+    const allowed = events.splice(0);
+
+    // Unreplaced, the same request registers and keeps it.
+    void bridge.acquireInputDeviceAtIndex(0);
+    await settle();
+    answer.allow();
+    await settle();
+    return { refused, allowed, kept: events.splice(0) };
+  });
+
+  expect(result.refused).toEqual({ events: ["prompt"], diagnostic: "" });
+  expect(result.allowed).toEqual(["prompt", "stop"]);
+  expect(result.kept).toEqual(["prompt", "register"]);
 });

@@ -1668,7 +1668,7 @@ static void TestAudioPageAppendsSuppliedSectionBeneathDeviceRowsWithinRemainingA
     snapshot.inputOptions = {{"Built-in Microphone", "Built-in Microphone"}};
     snapshot.selectedOutputId = "system_default";
     snapshot.selectedInputId = "Built-in Microphone";
-    snapshot.showInputCombo = true;
+    snapshot.showInputCombo = false;
     snapshot.deviceLineText = "Built-in Output: 48000 Hz, 512 frames";
     snapshot.statusLineText = "Audio running";
     const synth::ui::Bounds area{0.0f, 0.0f, 900.0f, 560.0f};
@@ -1737,6 +1737,47 @@ static void TestAudioPageAppendsSuppliedSectionBeneathDeviceRowsWithinRemainingA
                 FindNode(defaultTree, synth::runtime_ui::NodeIds::kAudioForm).bounds.height,
                 0.0001f,
                 "the form's layout is unchanged by an appended section");
+}
+
+// The section is where an app asks what input is for, so the input rows come
+// after it; without a section they stay in the form with the output row.
+static void TestAudioInputRowsFollowTheAppSection()
+{
+    synth::runtime_ui::AudioPageSnapshot snapshot;
+    snapshot.outputOptions = {{"system_default", "System Default"}};
+    snapshot.selectedOutputId = "system_default";
+    snapshot.inputOptions = {{"no_input", "No Input"}};
+    snapshot.selectedInputId = "no_input";
+    snapshot.showInputCombo = true;
+    snapshot.showInputPermissionRequest = true;
+    snapshot.statusLineText = "Audio running";
+    const synth::ui::Bounds area{0.0f, 0.0f, 900.0f, 560.0f};
+    const auto childrenOf = [](const synth::ui::NodeTree& tree, const char* id) {
+        return FindNode(tree, id).children;
+    };
+
+    const synth::ui::NodeTree plain = synth::runtime_ui::BuildAudioPageTree(snapshot, area);
+    Require(childrenOf(plain, synth::runtime_ui::NodeIds::kAudioForm).size() == 3,
+            "without a section the input rows share the output row's form");
+
+    snapshot.appSection = [](synth::ui::Bounds) {
+        synth::ui::Builder appBuilder;
+        appBuilder.Rootless();
+        appBuilder.Label("app.audio.section.label", "App section", {});
+        return appBuilder.BuildSubtree();
+    };
+    const synth::ui::NodeTree sectioned = synth::runtime_ui::BuildAudioPageTree(snapshot, area);
+    const std::vector<synth::ui::NodeId> rows =
+        childrenOf(sectioned, synth::runtime_ui::NodeIds::kAudioAppSection);
+    Require(childrenOf(sectioned, synth::runtime_ui::NodeIds::kAudioForm).size() == 1 && rows.size() == 3 &&
+                rows[0].value == "app.audio.section.label" &&
+                rows[1].value == std::string(synth::runtime_ui::NodeIds::kAudioInput) + ".row" &&
+                rows[2].value == std::string(synth::runtime_ui::NodeIds::kAudioInputPermission) + ".row",
+            "with a section both input rows leave the output row's form and follow the app's own rows");
+    Require(FindNode(sectioned, std::string(synth::runtime_ui::NodeIds::kAudioInput) + ".row").bounds.y >=
+                FindNode(sectioned, "app.audio.section.label").bounds.y +
+                    FindNode(sectioned, "app.audio.section.label").bounds.height,
+            "the input rows are beneath the app's own");
 }
 
 // This test closes a gap: Splice(NodeTree) carries no layout map (see Splice(NodeTree) in PortableUIBuilders.hpp --
@@ -3802,6 +3843,7 @@ int main()
     TestAudioPageWithNoAppSectionIsByteIdenticalToBeforeTheChange();
     TestAudioPageAppendsSuppliedSectionBeneathDeviceRowsWithinRemainingArea();
     TestAudioPageAppSectionNestedLayoutSurvivesTheSplice();
+    TestAudioInputRowsFollowTheAppSection();
     TestPatchBrowserSplicesAsARootlessSubtree();
     TestPatchVersionsSplicesAsARootlessSubtree();
     TestSplicedListsKeepEveryEntryAtEveryExtent();

@@ -9,8 +9,8 @@
 // permission-less page otherwise gets. See that project's own comment for
 // the measured numbers this suite is designed against.
 //
-// Capture (`getUserMedia`) is armed only by the operator selecting a device
-// from the Input combo (audio.ts's `AudioBridge.acquireInputDeviceAtIndex`,
+// Capture (`getUserMedia`) is armed only while "Use input as" is Mod or Pass,
+// by choosing that or by selecting a device from the Input combo (audio.ts's `AudioBridge.acquireInputDeviceAtIndex`,
 // reached only through `consumePendingAudioRequest` in main.ts);
 // enumerating devices and opening the Audio page never calls it. Nothing
 // here ever selects a device, so nothing here proves a real microphone's
@@ -20,6 +20,7 @@ import {
   AUDIO_INPUT_PERMISSION_SELECTOR,
   AUDIO_INPUT_SELECT_SELECTOR,
   AUDIO_STATUS_LINE_SELECTOR,
+  INPUT_MODE_SELECT_SELECTOR,
   PLAY_SELECTOR,
   SIDEBAR_BUTTON_SELECTORS,
   waitForAudioOnline,
@@ -42,12 +43,19 @@ const CAPTURE_NOT_STARTED_TEXT = "microphone capture not started";
 // first-in-app action has run (`startFromUserActivation`, which is what
 // discovers the app's requested input-channel count) -- the same path
 // audio-activation.spec.mjs and midi-activation.spec.mjs both open with.
-async function openAudioPage(page) {
+async function openAudioPageInNone(page) {
   await page.goto("/");
   await waitForSurfaceReady(page);
   await page.locator(PLAY_SELECTOR).click();
   await waitForAudioOnline(page);
   await page.locator(SIDEBAR_BUTTON_SELECTORS[0]).click();
+  await expect(page.locator(INPUT_MODE_SELECT_SELECTOR)).toHaveValue("none");
+}
+
+// The input rows exist only once input has a use.
+async function openAudioPage(page) {
+  await openAudioPageInNone(page);
+  await page.locator(INPUT_MODE_SELECT_SELECTOR).selectOption("pass");
 }
 
 test.describe("audio device lists", () => {
@@ -195,31 +203,39 @@ function installUnpermittedMediaDevices(page, options = {}) {
 }
 
 test.describe("reaching a microphone from an unpermitted page", () => {
-  test("an unpermitted page offers an action that results in a getUserMedia call", async ({ page }) => {
+  const calls = (page) => page.evaluate(() => window.__microphoneProbe.getUserMediaCalls);
+
+  test("choosing Mod or Pass is what asks for the microphone", async ({ page }) => {
+    for (const mode of ["mod", "pass"]) {
+      await installUnpermittedMediaDevices(page);
+      await openAudioPageInNone(page);
+      // POSITIVE CONTROL: nothing so far may have prompted.
+      expect(await calls(page)).toBe(0);
+      await page.locator(INPUT_MODE_SELECT_SELECTOR).selectOption(mode);
+      await expect.poll(() => calls(page)).toBe(1);
+    }
+  });
+
+  test("in None nothing on the page can ask for the microphone", async ({ page }) => {
     await installUnpermittedMediaDevices(page);
+    await openAudioPageInNone(page);
+    await page.waitForTimeout(1500);  // several runtime refreshes
+    await expect(page.locator(AUDIO_INPUT_SELECT_SELECTOR)).toHaveCount(0);
+    await expect(page.locator(AUDIO_INPUT_PERMISSION_SELECTOR)).toHaveCount(0);
+    expect(await calls(page)).toBe(0);
+  });
+
+  test("a refused request can be made again with Allow Microphone", async ({ page }) => {
+    await installUnpermittedMediaDevices(page, { denyPermission: true });
     await openAudioPage(page);
-
-    // The list still presents no unnamed entry as a device -- that filter is
-    // correct and stays. What changes is that there is now a way out.
-    const inputSelect = page.locator(AUDIO_INPUT_SELECT_SELECTOR);
-    await expect(inputSelect).toBeVisible();
-    await expect(inputSelect.locator("option")).toHaveCount(1);
-
-    // POSITIVE CONTROL for the whole test: nothing so far may have prompted.
-    expect(await page.evaluate(() => window.__microphoneProbe.getUserMediaCalls)).toBe(0);
-
-    const allow = page.locator(AUDIO_INPUT_PERMISSION_SELECTOR);
-    await expect(allow).toBeVisible();
-    await allow.click();
-
-    await expect.poll(() => page.evaluate(() => window.__microphoneProbe.getUserMediaCalls))
-      .toBeGreaterThan(0);
+    await expect.poll(() => calls(page)).toBe(1);
+    await page.locator(AUDIO_INPUT_PERMISSION_SELECTOR).click();
+    await expect.poll(() => calls(page)).toBe(2);
   });
 
   test("granting fills the list, leaves the selection at No Input, and closes the stream", async ({ page }) => {
     await installUnpermittedMediaDevices(page);
     await openAudioPage(page);
-    await page.locator(AUDIO_INPUT_PERMISSION_SELECTOR).click();
 
     // Labels populate only once permission is held, so the list growing IS
     // the grant taking effect.
@@ -239,18 +255,10 @@ test.describe("reaching a microphone from an unpermitted page", () => {
   test("a denied request is reported rather than swallowed", async ({ page }) => {
     await installUnpermittedMediaDevices(page, { denyPermission: true });
     await openAudioPage(page);
-    await page.locator(AUDIO_INPUT_PERMISSION_SELECTOR).click();
 
     await expect(page.locator(AUDIO_STATUS_LINE_SELECTOR)).not.toContainText(CAPTURE_NOT_STARTED_TEXT);
     // The list stays as it was: a refusal earns no labels.
     await expect(page.locator(AUDIO_INPUT_SELECT_SELECTOR).locator("option")).toHaveCount(1);
-  });
-
-  test("the page raises no permission request on its own", async ({ page }) => {
-    await installUnpermittedMediaDevices(page);
-    await openAudioPage(page);
-    await expect(page.locator(AUDIO_INPUT_SELECT_SELECTOR)).toBeVisible();
-    expect(await page.evaluate(() => window.__microphoneProbe.getUserMediaCalls)).toBe(0);
   });
 
   test("a machine with no input device is not invited to ask", async ({ page }) => {

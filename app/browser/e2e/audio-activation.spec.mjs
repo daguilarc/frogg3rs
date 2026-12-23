@@ -22,6 +22,7 @@
 import { expect, test } from "@playwright/test";
 import {
   AUDIO_STATUS_LINE_SELECTOR,
+  INPUT_MODE_SELECT_SELECTOR,
   PLAY_SELECTOR,
   SIDEBAR_BUTTON_SELECTORS,
   waitForAudioOnline,
@@ -44,6 +45,8 @@ test.describe("audio activation", () => {
     await page.locator(PLAY_SELECTOR).click();
     await waitForAudioOnline(page);
     await page.locator(SIDEBAR_BUTTON_SELECTORS[0]).click();
+    // The line speaks of input only once input has a use.
+    await page.locator(INPUT_MODE_SELECT_SELECTOR).selectOption("pass");
     await expect(page.locator(AUDIO_STATUS_LINE_SELECTOR)).not.toContainText(AUDIO_CONTEXT_UNAVAILABLE_TEXT);
   });
 });

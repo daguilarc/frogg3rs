@@ -154,6 +154,10 @@ export class AudioBridge {
   // or a teardown is already in flight, and two overlapping acquisitions would
   // register two sources against one worklet input bus.
   private inputWork: Promise<void> = Promise.resolve();
+  // Counts the player's input requests. Work queued behind a prompt may run
+  // after the player has changed their mind, so each request asks for a
+  // microphone, or keeps one, only while it is still the latest.
+  private inputRequest = 0;
   // The browser deviceId of the operator's current input selection, or
   // undefined for the system default. Read by `captureConstraints` on every
   // (re)acquisition, including `retryInput`.
@@ -193,8 +197,9 @@ export class AudioBridge {
       this.inputDiagnostic = browserAudioInputLimitDiagnostic(this.requestedInputChannels);
       return { started: false, diagnostic: this.inputDiagnostic };
     }
-    // Capture is armed only by the operator selecting a device -- the
-    // pending-request poll in main.ts -- never automatically here, so
+    // Capture is armed only by the operator saying what input is for or
+    // selecting a device -- the pending-request poll in main.ts -- never
+    // automatically here, so
     // opening the page raises no permission prompt.
     const result = await this.worker.startAudioWorklet(this.options.audioContext);
     if (this.stopped)
@@ -226,7 +231,8 @@ export class AudioBridge {
   // is never called from the realtime callback or on a timer.
   async retryInput(): Promise<void> {
     if (this.requestedInputChannels > MAX_BROWSER_AUDIO_INPUT_CHANNELS) return;
-    await this.serializeInputWork(() => (this.stopped ? Promise.resolve() : this.acquireInput()));
+    const isLatest = this.beginInputRequest();
+    await this.serializeInputWork(() => this.acquireInput(isLatest));
   }
 
   // The device-selection path back from offline, or the operator's first
@@ -244,15 +250,17 @@ export class AudioBridge {
     if (!device) return;
     if (this.requestedInputChannels > MAX_BROWSER_AUDIO_INPUT_CHANNELS) return;
     this.selectedDeviceId = device.deviceId;
-    await this.serializeInputWork(() => (this.stopped ? Promise.resolve() : this.acquireInput()));
+    const isLatest = this.beginInputRequest();
+    await this.serializeInputWork(() => this.acquireInput(isLatest));
   }
 
-  // The operator selected No Input at the reported pending request: releases
+  // The operator selected No Input, or set input to None: releases
   // whatever capture is held and clears the pinned selection, so a later
   // Retry falls back to the system default rather than repinning a device
   // the operator just turned off.
   async releaseSelectedInput(): Promise<void> {
     this.selectedDeviceId = undefined;
+    this.beginInputRequest();
     await this.serializeInputWork(() =>
       this.stopped ? Promise.resolve() : this.releaseInput(AudioInputStatusCode.notRequested, ""));
   }
@@ -471,6 +479,11 @@ export class AudioBridge {
     return this.inputWork;
   }
 
+  private beginInputRequest(): () => boolean {
+    const request = ++this.inputRequest;
+    return () => !this.stopped && request === this.inputRequest;
+  }
+
   // Asks the browser for capture permission without selecting anything. A page
   // holding no permission enumerates its inputs with empty labels, so it can
   // offer no device to acquire and retry re-requests the empty selection; this
@@ -483,12 +496,12 @@ export class AudioBridge {
   // `deviceId` is requested, so nothing is being selected -- which is what
   // keeps this distinct from a capture nobody chose.
   async requestInputPermission(): Promise<void> {
-    await this.serializeInputWork(() =>
-      (this.stopped ? Promise.resolve() : this.requestInputPermissionNow()));
+    const isLatest = this.beginInputRequest();
+    await this.serializeInputWork(() => this.requestInputPermissionNow(isLatest));
   }
 
-  private async requestInputPermissionNow(): Promise<void> {
-    if (this.stopped) return;
+  private async requestInputPermissionNow(isLatest: () => boolean): Promise<void> {
+    if (!isLatest()) return;
     if (this.requestedInputChannels <= 0) return;
     const mediaDevices = navigator.mediaDevices;
     if (typeof mediaDevices?.getUserMedia !== "function") {
@@ -499,7 +512,7 @@ export class AudioBridge {
     try {
       stream = await mediaDevices.getUserMedia({ audio: true });
     } catch (error) {
-      if (this.stopped) return;
+      if (!isLatest()) return;
       const failure = classifyCaptureFailure(error);
       await this.releaseInput(failure.statusCode, failure.diagnostic);
       return;
@@ -510,12 +523,13 @@ export class AudioBridge {
     if (this.stopped) return;
     // Labels populate only once permission is held, so the list is rebuilt
     // from a fresh enumeration. The selection is not touched: earning a label
-    // is not choosing a device, and `inputDeviceName` stays empty.
+    // is not choosing a device. One chosen earlier is opened by the request the
+    // native side arms once this list names it.
     await this.submitAudioDevices();
   }
 
-  private async acquireInput(): Promise<void> {
-    if (this.stopped) return;
+  private async acquireInput(isLatest: () => boolean): Promise<void> {
+    if (!isLatest()) return;
     if (this.requestedInputChannels <= 0) return;
     if (this.requestedInputChannels > MAX_BROWSER_AUDIO_INPUT_CHANNELS) {
       // Native startup rejects this configuration outright; prompting for a
@@ -551,7 +565,7 @@ export class AudioBridge {
     try {
       stream = await mediaDevices.getUserMedia(captureConstraints(this.requestedInputChannels, this.selectedDeviceId));
     } catch (error) {
-      if (this.stopped) return;
+      if (!isLatest()) return;
       const failure = classifyCaptureFailure(error);
       await this.releaseInput(failure.statusCode, failure.diagnostic);
       return;
@@ -566,8 +580,8 @@ export class AudioBridge {
     let source: MediaStreamAudioSourceNode | undefined;
     let acquired: RegisteredAudioInput | undefined;
     try {
-      // A stop or a second retry can win the race against the permission prompt.
-      if (this.stopped) return;
+      // A stop or a later request can win the race against the permission prompt.
+      if (!isLatest()) return;
       if (!track) {
         await this.releaseInput(AudioInputStatusCode.streamEnded, "no-audio-track");
         return;
@@ -577,11 +591,12 @@ export class AudioBridge {
       const statusCode = reported === undefined
         ? AudioInputStatusCode.channelCountUnreported
         : AudioInputStatusCode.online;
-      // The fallback chain: the track's own setting, else the source node's count,
-      // else one channel. The result is clamped to the request so a device with
-      // more channels than the application addresses never inflates the active count.
-      const derived = reported ?? positiveChannelCount(source.channelCount) ?? 1;
-      const physicalChannels = Math.min(derived, this.requestedInputChannels);
+      // The track's own setting, else one channel: a source node's
+      // `channelCount` is 2 whatever the device supplies, and counting a
+      // channel that is not there halves the level of an app that averages
+      // them. Clamped to the request so a device with more channels than the
+      // application addresses never inflates the active count.
+      const physicalChannels = Math.min(reported ?? 1, this.requestedInputChannels);
       const nativeHandle = await registerSource(source, physicalChannels, statusCode);
       // A stop -- including an unload -- can land while this registration is in
       // flight. `releaseNow()` cleared whatever was published when it ran, not

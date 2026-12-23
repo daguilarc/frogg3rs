@@ -335,7 +335,8 @@ struct AudioPageSnapshot
     bool engineRateReduced = false;
     std::string deviceLineText;
     std::string statusLineText;
-    // an app may append a section beneath the device rows, confined
+    // an app may append a section beneath the device rows and above the
+    // input rows, confined
     // to the page's remaining area (BuildAudioPageTree hands it that area's
     // resolved Bounds). Default empty -> the audio page renders exactly as
     // before. An app populates it by defining AudioPageSection()
@@ -523,6 +524,60 @@ inline std::string BuildNegotiatedDeviceLine(const std::string& deviceName,
     }
     return deviceName + ": " + std::to_string(static_cast<int>(sampleRate)) + " Hz, " +
            std::to_string(bufferSizeSamples) + " frames";
+}
+
+// The Audio page's status line, built here for every host that has the page so
+// the same facts always read the same. An app that asks for input leads with
+// its requested and active counts, and `detail` -- a choice, a missing device
+// or a diagnostic -- follows them and never displaces them. An app that asks
+// for none makes no input claim: its line is `detail` alone. An app that mixes
+// its inputs (RuntimeConfig::mixesInputsToMono) hears one signal, so it counts
+// one: a one-channel microphone reads "1 / active 1", with nothing missing.
+inline std::string BuildAudioStatusLine(std::size_t requestedInputs,
+                                        std::size_t activeInputs,
+                                        bool mixesToMono,
+                                        const std::string& detail)
+{
+    if (mixesToMono)
+    {
+        requestedInputs = std::min<std::size_t>(requestedInputs, 1);
+        activeInputs = std::min<std::size_t>(activeInputs, 1);
+    }
+    if (requestedInputs == 0)
+    {
+        return detail;
+    }
+    std::string text = "Input requested " + std::to_string(requestedInputs) + " / active " +
+                       std::to_string(activeInputs);
+    if (!detail.empty())
+    {
+        text += " - " + detail;
+    }
+    return text;
+}
+
+enum class AudioDeviceRole
+{
+    Output,
+    Input
+};
+
+// The status detail for the device the player chose. An empty name is what the
+// combo's first entry persists: the platform's output, or no input at all.
+inline std::string AudioChoiceDetail(AudioDeviceRole role, const std::string& deviceName)
+{
+    if (role == AudioDeviceRole::Output)
+    {
+        return "Audio: " + (deviceName.empty() ? std::string(kSystemDefaultOptionLabel) : deviceName);
+    }
+    return "Audio In: " + (deviceName.empty() ? std::string(kNoInputOptionLabel) : deviceName);
+}
+
+// The status detail for a chosen or saved device the host cannot find.
+inline std::string AudioDeviceMissingDetail(AudioDeviceRole role, const std::string& deviceName)
+{
+    return (role == AudioDeviceRole::Output ? "audio device not found: " : "audio input device not found: ") +
+           deviceName;
 }
 
 }  // namespace Layout
@@ -1014,19 +1069,15 @@ inline ui::Bounds RequireNodeBounds(const ui::NodeTree& tree, const char* nodeId
 // device/status lines, under Sheaf's own `NodeIds::kAudioAppSection` mount id
 // (matching the file's `runtime.audio.*` id convention) so it is beneath the
 // device rows and confined to exactly the area it was handed.
+//
+// The input rows end the section when there is one, in one form grid with it:
+// the section is where an app asks what input is for, and that comes before
+// which device supplies it.
 inline ui::NodeTree BuildAudioPageTreeOnce(const AudioPageSnapshot& snapshot,
                                            ui::Bounds area,
                                            const ui::Bounds* remainingArea)
 {
-    ui::Builder builder;
-    builder.Root(NodeIds::kAudioRoot, area);
-    builder.Button(NodeIds::kAudioBack, "Back", ui::Action::Named(Actions::kAudioBack), PageControls::BackButton());
-    builder.Column(NodeIds::kAudioForm, PageControls::FormGridLayout(), [&](ui::Builder& form) {
-        form.ComboBox(NodeIds::kAudioOutput,
-                      PageControls::ControlOptionsFor(snapshot.outputOptions),
-                      snapshot.selectedOutputId,
-                      ui::Action::Named(Actions::kAudioOutputSelect),
-                      PageControls::Field("Output device"));
+    const auto inputRows = [&snapshot](ui::Builder& form) {
         if (snapshot.showInputCombo)
         {
             form.ComboBox(NodeIds::kAudioInput,
@@ -1051,6 +1102,20 @@ inline ui::NodeTree BuildAudioPageTreeOnce(const AudioPageSnapshot& snapshot,
                         "Allow Microphone",
                         ui::Action::Named(Actions::kAudioInputPermission),
                         PageControls::FormButton("Input access"));
+        }
+    };
+    ui::Builder builder;
+    builder.Root(NodeIds::kAudioRoot, area);
+    builder.Button(NodeIds::kAudioBack, "Back", ui::Action::Named(Actions::kAudioBack), PageControls::BackButton());
+    builder.Column(NodeIds::kAudioForm, PageControls::FormGridLayout(), [&](ui::Builder& form) {
+        form.ComboBox(NodeIds::kAudioOutput,
+                      PageControls::ControlOptionsFor(snapshot.outputOptions),
+                      snapshot.selectedOutputId,
+                      ui::Action::Named(Actions::kAudioOutputSelect),
+                      PageControls::Field("Output device"));
+        if (!snapshot.appSection)
+        {
+            inputRows(form);
         }
         // The runtime owns this row because it owns device setup, so it sits
         // with the device rows, above any section the app appends.
@@ -1089,8 +1154,9 @@ inline ui::NodeTree BuildAudioPageTreeOnce(const AudioPageSnapshot& snapshot,
             }
             if (remainingArea != nullptr)
             {
-                status.Section(NodeIds::kAudioAppSection, ui::LayoutOptions{}, [&](ui::Builder& section) {
+                status.Section(NodeIds::kAudioAppSection, PageControls::FormGridLayout(), [&](ui::Builder& section) {
                     section.Splice(snapshot.appSection(*remainingArea));
+                    inputRows(section);
                 });
             }
         });

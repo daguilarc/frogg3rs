@@ -338,9 +338,10 @@ recorded loop audio.
 
 ### What the input does: None, Mod and Pass
 
-Once an audio input is connected, you choose what Frogg3rs does with it:
+You choose what Frogg3rs does with an audio input:
 
-- **None** — the input is ignored.
+- **None** — no input is used. The standalone, browser and Android apps start here each time they open,
+  and don't ask for a microphone or open one until you choose Mod or Pass.
 - **Mod** — the input steers the instrument without being heard: it drives the External Audio and
   External Audio EF modulation sources (Global controls, above), and nothing else.
 - **Pass** — the input is heard, played through the instrument the way Froggers Guitar does it: mostly
@@ -361,10 +362,12 @@ note can trip it too.
 
 ### Standalone
 
-An **Audio I/O** page (reached from the app's sidebar) offers **Output device** and **Input device**
-selectors listing the machine's own audio devices, plus a **Retry Input** button if capture fails, and a
-**Use input as** selector for None, Mod or Pass (above), which starts at Mod each time the app opens; it
-is separate from the Audio parameter page. An **Engine rate** selector on the same page matters only when the
+An **Audio I/O** page (reached from the app's sidebar) offers an **Output device** selector and a
+**Use input as** selector for None, Mod or Pass (above), which starts at None each time the app opens; it
+is separate from the Audio parameter page. Choosing Mod or Pass opens the input device you used last and
+shows an **Input device** selector beneath, plus a **Retry Input** button if capture fails; going back to
+None closes the device and remembers it. The input is the device's first two channels mixed down to mono, so an
+instrument plugged into either one is heard. An **Engine rate** selector on the same page matters only when the
 audio device runs faster than 48 kHz: **Match device** (the default) runs the sound engine at the device's own
 rate, which costs more processing the faster the device runs, and **Up to 48 kHz** keeps the engine at or below
 48 kHz, for a device faster than 48 kHz that can't keep up; the change applies at once, and the choice is remembered. A
@@ -439,9 +442,10 @@ state changed, so Live offers to save it; the AU never asks.
 ### Browser build
 
 The transport runs on its own internal clock, the same as the standalone (Play, Stop, Record, and an
-editable BPM slider). Audio input requires the browser's own microphone permission, granted through a
-**Retry Input** action; nothing is captured, and External Audio stays silent, until that permission is
-granted. A stopped recording downloads as `YYYY-MM-DD.wav`.
+editable BPM slider). Audio input needs the browser's own microphone permission. The browser asks for it
+when you set **Use input as** to Mod or Pass on the Audio I/O page; if you refuse, **Allow Microphone**
+asks again. Nothing is captured, and External Audio stays silent, until it is granted and an **Input
+device** is chosen. A stopped recording downloads as `YYYY-MM-DD.wav`.
 
 On a phone, the screen stays on while the sound is running, so it does not fall asleep on you mid-patch;
 the power button still locks it.
@@ -449,7 +453,7 @@ the power button still locks it.
 ### Android app
 
 The Android app is the browser build (Browser build, above), installed from Chrome, so everything there
-applies: Chrome asks for the microphone when you choose an input, a stopped recording downloads as
+applies: Chrome asks for the microphone when you choose Mod or Pass, a stopped recording downloads as
 `YYYY-MM-DD.wav` (a recording stops itself after 60 minutes, as in the browser, and sooner above 48 kHz), and the screen stays on while the sound is running. Installed, it opens full screen
 with no browser bar. It keeps playing if you lock the phone. If you choose Pass with the phone's own
 microphone and speaker, expect feedback (Feedback in Pass, above).

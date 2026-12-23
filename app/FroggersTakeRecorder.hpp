@@ -17,8 +17,9 @@
 // No JUCE and no host code lives here (check-no-juce): the host saves or
 // deletes the file a finished Disk take names, through the FileExport the
 // recorder returns. The recorder owns the file until TakeExport() hands it
-// over; destroying the recorder first deletes it, so quitting mid-take leaves
-// nothing behind, while a crash leaves the file in the take folder.
+// over. Destroying the recorder first finishes the take and keeps its file in
+// the take folder with its true length, so quitting mid-take keeps the take, as
+// a crash does; a take that captured no frame is deleted.
 //
 // Threads. The audio thread calls PushFrame() once per frame and
 // PublishBlock() once per block; everything else is the message thread's,

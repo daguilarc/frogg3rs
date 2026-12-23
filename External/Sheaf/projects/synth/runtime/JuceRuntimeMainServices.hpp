@@ -56,7 +56,8 @@ public:
     void RefreshAudio(synth::runtime_ui::AudioPageSnapshot& snapshot)
     {
         juce::AudioDeviceManager& deviceManager = runtime_.DeviceManager();
-        snapshot.showInputCombo = App::Config().numAudioInputs > 0;
+        snapshot.showInputCombo =
+            App::Config().numAudioInputs > 0 && runtime_.InputWanted();
         if (audioSyncPending_)
         {
             std::vector<std::string> outputNames;

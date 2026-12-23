@@ -1544,6 +1544,33 @@ void Run(const char* name, Test test)
     }
 }
 
+// The one status sentence the desktop and the browser both show. The words are
+// written out here because a player reads them.
+void TestAudioStatusSentenceNamesTheChoice()
+{
+    using namespace synth::runtime_ui::Layout;
+    Require(BuildAudioStatusLine(1, 1, false, AudioChoiceDetail(AudioDeviceRole::Input, "USB Mic")) ==
+                "Input requested 1 / active 1 - Audio In: USB Mic",
+            "the counts lead and the chosen input is named");
+    Require(BuildAudioStatusLine(1, 0, false, AudioChoiceDetail(AudioDeviceRole::Input, "")) ==
+                "Input requested 1 / active 0 - Audio In: No Input",
+            "choosing no input says No Input");
+    Require(AudioChoiceDetail(AudioDeviceRole::Output, "USB Out") == "Audio: USB Out", "a chosen output is named");
+    Require(AudioChoiceDetail(AudioDeviceRole::Output, "") == "Audio: System Default",
+            "the platform's output says System Default");
+    Require(AudioDeviceMissingDetail(AudioDeviceRole::Output, "USB Out") == "audio device not found: USB Out",
+            "a missing output is named");
+    Require(AudioDeviceMissingDetail(AudioDeviceRole::Input, "USB Mic") == "audio input device not found: USB Mic",
+            "a missing input is named");
+    Require(BuildAudioStatusLine(2, 1, false, "") == "Input requested 2 / active 1", "no detail leaves the counts alone");
+    Require(BuildAudioStatusLine(2, 1, true, "") == "Input requested 1 / active 1",
+            "an app that mixes its inputs counts one signal, which a one-channel device supplies");
+    Require(BuildAudioStatusLine(2, 2, true, "") == "Input requested 1 / active 1", "and so does a stereo one");
+    Require(BuildAudioStatusLine(2, 0, true, "") == "Input requested 1 / active 0", "and no input is still none");
+    Require(BuildAudioStatusLine(0, 0, false, "Audio: USB Out") == "Audio: USB Out",
+            "an app that asks for no input makes no input claim");
+}
+
 }  // namespace
 
 int main()
@@ -1556,6 +1583,7 @@ int main()
     static_assert(synth::HasRegisteredPage<RegisteredPageApp>);
     static_assert(synth::runtime_ui::RuntimeMainServices<FakeServices>);
 
+    Run("TestAudioStatusSentenceNamesTheChoice", TestAudioStatusSentenceNamesTheChoice);
     Run("TestPlacingASubtreeRootPlacesEveryDescendant",
         TestPlacingASubtreeRootPlacesEveryDescendant);
     Run("TestSubtreesArriveFullyResolved", TestSubtreesArriveFullyResolved);

@@ -428,16 +428,6 @@ public:
     // given live bus shape.
     std::vector<std::string> InputOptionLabelsForTest() const { return ComputeInputOptionLabels(); }
 
-    // Resolves one block's input into exactly ONE logical channel --
-    // FroggersAppCore::Config()'s own numAudioInputs==1. `selection` <= 0 or
-    // `numChannels` <= 0 is None (returns false, `out` untouched); any other
-    // selection is On, the mono downmix (the per-sample mean) of every
-    // channel the bus provides. `out` must hold at least `numSamples` floats.
-    // processBlock() is the one production caller; public and static so
-    // FroggersVstHostTests.cpp can drive it with synthetic arrays.
-    static bool ResolveSelectedInputChannel(const float* const* channels, int numChannels, int selection,
-                                             int numSamples, float* out);
-
     // The host-parameter surface tests need no new test-only accessors beyond what's already
     // public: every exposed host parameter is a plain
     // juce::AudioProcessorParameter reachable via the standard
@@ -794,14 +784,10 @@ private:
     // down, i.e. destroyed AFTER it, i.e. declared BEFORE it here.
     synth::InputRoutingSignal inputRoutingSignal_;
 
-    // Derives this plugin's input-channel option list from the
-    // LIVE JUCE bus (isEnabled()/getNumberOfChannels()/getCurrentLayout(),
-    // never a cached copy) -- index 0 is always "NONE"; indices 1..N are
-    // one entry per channel the bus currently provides (name via
-    // juce::AudioChannelSet); index N+1 is "SUM", present only when N > 1.
-    // Called fresh every time the option set might have changed -- never
-    // cached across a layout change, the exact discipline required ("never
-    // read a channel because a stored value names it").
+    // The IN: options the LIVE JUCE bus allows, never a cached copy: None
+    // alone, or every mode in synth_froggers::kExternalInputModeOptions when
+    // the bus is enabled with at least one channel. Called fresh every time
+    // the option set might have changed.
     std::vector<std::string> ComputeInputOptionLabels() const;
 
     // The single write path for the operator's input-channel
@@ -830,15 +816,6 @@ private:
     // written ONLY by ApplyInputSelection() above, so no path can set it to
     // an unvalidated value.
     int inputSelection_ = 0;
-
-    // Scratch storage for ResolveSelectedInputChannel()'s output -- this
-    // block's single resolved input channel, built fresh every processBlock()
-    // call before `block` is constructed. Sized in prepareToPlay() (to the
-    // host's negotiated block size) and defensively re-sized in
-    // processBlock() itself if a host ever delivers more samples than that
-    // (JUCE's own contract does not guarantee processBlock() never exceeds
-    // the size prepareToPlay() announced, only that it usually does not).
-    std::vector<float> resolvedInputScratch_;
 
     std::chrono::steady_clock::time_point startTime_;
     synth::Engine<synth_froggers::FroggersApp> engine_;

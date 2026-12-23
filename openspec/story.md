@@ -60,8 +60,8 @@ Release artifacts: a macOS disk image, a Windows zip, VST3 for macOS and Windows
   macOS 15.
 - **INS-03** `[UX]` (A:INS-03; B:A-MAC-03) **Start:** INS-02 done once. **Action:** quit and
   double-click again. **Result:** the app opens with no dialog.
-- **INS-04** `[SWEEP]` (A:IO-04; B:A-MAC-04) **Start:** app open. **Action:** select an input device
-  (IO-04). **Result:** macOS asks for microphone permission, because the bundle declares a
+- **INS-04** `[SWEEP]` (A:IO-04; B:A-MAC-04) **Start:** app open. **Action:** choose Mod or Pass and an
+  input device (IO-04). **Result:** macOS asks for microphone permission, because the bundle declares a
   microphone usage string.
 
 ### Branch BR-02: Windows standalone
@@ -504,7 +504,7 @@ the tests `fourth_level_drill_in_is_refused` and
   page's Crispy, then into Crunchy, set a depth, go Back, switch to Reverb, and drill into Crunchy.
   **Result:** it is the same Crunchy with the same depth. While any view is open, Crunchy's knob
   cannot be reached, because slot 15 is Back.
-- **MOD-12** `[SWEEP]` (A:MOD-24; B:M-11) **Start:** an input connected (IO-04, WEB-09 or PLG-07).
+- **MOD-12** `[SWEEP]` (A:MOD-24; B:M-11) **Start:** Mod, with an input connected (IO-04, WEB-09 or PLG-07).
   **Action:** turn External Audio and External Audio EF from −1 to +1. **Result:** the cells are
   coloured. External Audio modulates at audio rate, and the EF follows the input level.
 
@@ -573,11 +573,13 @@ the tests `fourth_level_drill_in_is_refused` and
 - **IO-02** `[SWEEP]` (A:IO-02; B:IO-01) **Action:** pick each output, including System Default.
   **Result:** audio moves to that device, and the page shows it with its status. B adds, from
   sar-15, that the transport restarts and the Play plate follows. **CHECK** that restart.
-- **IO-03** `[SWEEP]` (A:IO-03; B:IO-02) **Start:** fresh install. **Action:** read Input device.
-  **Result:** No Input is selected, no device is open, the External sources are disconnected, and
-  named devices are listed. There is no "system provides" choice.
-- **IO-04** `[SWEEP]` (A:IO-04; B:IO-03) **Action:** pick a named input. **Result:** it opens one
-  channel, and the External sources connect (MOD-12).
+- **IO-03** `[SWEEP]` (A:IO-03; B:IO-02) **Start:** any launch, with or without a saved input.
+  **Action:** read the page, then set Use input as to Mod or Pass. **Result:** it reads None, with no
+  Input device row, no device open, no microphone prompt and the External sources disconnected. Mod or
+  Pass shows Input device beneath it and opens the saved input; with none saved it reads No Input and
+  lists the named devices. There is no "system provides" choice. None again closes the device.
+- **IO-04** `[SWEEP]` (A:IO-04; B:IO-03) **Start:** Mod or Pass. **Action:** pick a named input. **Result:** its first two
+  channels open, or its one, mixed to mono, and the External sources connect (MOD-12).
 - **IO-05** `[SWEEP]` (A:IO-05; B:IO-04) **Action:** pick No Input. **Result:** the device closes and
   the sources go inert and grey.
 - **IO-06** `[UX]` (A:IO-06; B:IO-05) **Start:** capture failing. **Action:** press Retry Input.
@@ -1082,13 +1084,13 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
   Default only; `BuildBrowserAudioSnapshot` adds named outputs
   (`Sheaf:include/synth/browser/BrowserAudioDevices.hpp`). **CHECK** that a named output is actually
   used.
-- **WEB-08** `[SWEEP]` (A:WEB-08; B:B-09, B-10) **Start:** no microphone permission. **Action:** press
-  **Allow Microphone**, then grant, and in another run deny. **Result:** granted, Input lists devices
-  by name, the selection stays on No Input, and no stream is left open. Denied, the page reports it.
-  The button shows only while inputs are unnamed (`showInputPermissionRequest`). **CODE** (A's OTR-10
-  and B's OTR-9): the label is at `RuntimePages.hpp` 991. The manual calls it Retry Input.
-- **WEB-09** `[SWEEP]` (A:WEB-09; B:B-11) **Action:** select an input. **Result:** the External sources
-  connect (MOD-12). **Caps:** up to 32 input channels (`kMaxBrowserInputChannels`); one is requested.
+- **WEB-08** `[SWEEP]` (A:WEB-08; B:B-09, B-10) **Start:** no microphone permission. **Action:** set Use
+  input as to Mod or Pass, then grant, and in another run deny. **Result:** granted, Input lists devices
+  by name, the selection stays on No Input, and no stream is left open. Denied, the page reports it,
+  and **Allow Microphone** asks again. The button shows only in Mod or Pass while inputs are unnamed
+  (`showInputPermissionRequest`).
+- **WEB-09** `[SWEEP]` (A:WEB-09; B:B-11) **Start:** Mod. **Action:** select an input. **Result:** the External sources
+  connect (MOD-12). **Caps:** up to 32 input channels (`kMaxBrowserInputChannels`); two are requested and mixed to mono.
 - **WEB-10** `[SWEEP]` (A:WEB-10) **Start:** capture denied or ended. **Action:** press **Retry Input**.
   **Result:** capture is retried without a restart.
 - **WEB-11** `[SWEEP]` (A:WEB-11; B:REC-09) **Action:** Play, Record, Record. **Result:** the browser
@@ -1160,7 +1162,7 @@ and OP's 60-minute cap (REC-07).
 | 3 | A:OTR-3 | Freeze drones while stopped | `setGate(gateOpen \|\| FreezeLatched())` | spec froggers-vco-topology "silent regardless" |
 | 4 | A:OTR-4, B:OTR-2 | Randomize All uses floor 1 at every view level and descends one level | `RandomizeAll` | spec froggers-modulation-slate (level 2 = Randomize Page) |
 | 5 | A:OTR-9, B:OTR-8 | the Sync page has Send clock and Send transport | `RuntimePages.hpp:858,868` | MANUAL (lists the receive toggles only) |
-| 6 | A:OTR-10, B:OTR-9 | browser input: No Input plus named devices, via **Allow Microphone** | `BuildBrowserAudioSnapshot`; `RuntimePages.hpp:991` | MANUAL ("Retry Input"); Sheaf sar-30 |
+| 6 | A:OTR-10, B:OTR-9 | browser input: No Input plus named devices, via **Allow Microphone** | `BuildBrowserAudioSnapshot`; `RuntimePages.hpp:991` | Sheaf sar-30 |
 | 7 | A:OTR-11, B:OTR-10 | Scene 1/2 set the blend to 0/1 | `HandleAction` `kSceneSelect` | MANUAL (never says) |
 | 8 | A:OTR-12 | a single click drills in | `cellStyle.action = kEncoderPress` | none (sru-20 describes miniapp) |
 | 9 | A:OTR-13 | six ±0.01 cross-VCO depths at launch | `kAudioPitchDetents` | MANUAL (silent) |

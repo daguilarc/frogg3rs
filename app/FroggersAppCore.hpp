@@ -171,6 +171,28 @@ inline constexpr float kFroggersSwingPerDetent = 1.0f;
 // sets a mode keeps today's behaviour: a routed input is a modulation source.
 enum class ExternalInputMode : int { None = 0, Mod = 1, Pass = 2 };
 
+// The modes as every host offers them: the Audio I/O page's "Use input as" row
+// and the plugin's IN: button. Listed in the enum's own order, because a saved
+// plugin project names its mode by that number.
+struct ExternalInputModeOption {
+    const char* id;
+    const char* label;
+    ExternalInputMode mode;
+};
+inline constexpr std::array<ExternalInputModeOption, 3> kExternalInputModeOptions{{
+    {"none", "None", ExternalInputMode::None},
+    {"mod", "Mod", ExternalInputMode::Mod},
+    {"pass", "Pass", ExternalInputMode::Pass},
+}};
+static_assert([] {
+    for (std::size_t ix = 0; ix < kExternalInputModeOptions.size(); ++ix) {
+        if (static_cast<std::size_t>(kExternalInputModeOptions[ix].mode) != ix) {
+            return false;
+        }
+    }
+    return true;
+}());
+
 class FroggersAppCore {
 public:
     // The ONLY hand-written constructor work this class needs -- everything
@@ -253,20 +275,20 @@ public:
         // rate; the default is "Match device" (R24 to R26, R48, R49 in
         // openspec/changes/loop-page/proposal.md).
         config.offerEngineRateReduction = true;
-        // One input channel is requested. That alone never means an input is
-        // actually available to the operator: requesting any nonzero count
-        // also opens a platform-default input device at launch, before any
-        // device selection is made -- on this machine, the built-in
-        // microphone, unasked (Runtime.hpp's `initialiseWithDefaultDevices`
-        // call). The external-audio modulation sources
-        // (`kModSlotExternalAudio`/`kModSlotExternalAudioEf`,
-        // FroggersModulation.hpp) never treat channel presence as consent:
-        // `Init()` below subscribes their `connected` state to the host's
-        // routed-input signal instead (`synth::AppContext::InputRouted()`/
-        // `SetInputRoutedChangedCallback()`), which reads true only while an
-        // operator-selected input device is open and current, and stays
-        // false for a platform-default device nobody chose.
-        config.numAudioInputs = 1;
+        // Requesting input channels opens no device: a host opens one only
+        // while the player has said what input is for
+        // (AppContext::SetInputWanted, FroggersApp) and has chosen it. The
+        // external-audio modulation sources (`kModSlotExternalAudio`/
+        // `kModSlotExternalAudioEf`, FroggersModulation.hpp) never treat
+        // channel presence as consent either: `Init()` below subscribes their
+        // `connected` state to the host's routed-input signal
+        // (`synth::AppContext::InputRouted()`/
+        // `SetInputRoutedChangedCallback()`), which reads true only while the
+        // chosen input device is open and current.
+        // Two, so a stereo interface's second input is heard; every reader
+        // takes the mix of whatever arrives (AudioInputView::MonoSampleOrSilence).
+        config.numAudioInputs = 2;
+        config.mixesInputsToMono = true;
         config.numAudioOutputs = 2;
         config.preferredSampleRate = 48000.0;
         config.preferredBlockSize = 256;
@@ -986,8 +1008,8 @@ public:
         // routed-input signal (see Init()'s and ProcessFrame()'s own
         // comments, above). `block.inputs` IS read below, once per sample,
         // purely as the SIGNAL those sources step from while connected --
-        // reached only through `AudioInputView` (channel 0, this app's own
-        // `numAudioInputs == 1`), never as a second connectedness check.
+        // reached only through `AudioInputView`'s mono mix, never as a second
+        // connectedness check.
         // `InputView()` is cheap (a plain struct built from already-clamped
         // fields, no per-call work) but still hoisted out of the per-sample
         // loop below, same as `hasOutputs` just under it, since both are
@@ -1329,9 +1351,11 @@ public:
                 passLevelLimit_.Reset();
                 wasPassActive_ = passActive;
             }
+            // Read before this frame's output is written: a plugin host may
+            // hand over the same buffers for both.
+            const float rawInput = externalAudioInputView.MonoSampleOrSilence(frame);
             float conditionedInput = 0.0f;
             if (passActive) {
-                const float rawInput = externalAudioInputView.SampleOrSilence(0, frame);
                 conditionedInput = feedbackGuard_.Process(rawInput) * inputConditioner_.Process(rawInput);
             }
             if constexpr (kEngineFactor == kOversampledEngineFactor) {
@@ -1356,7 +1380,7 @@ public:
                     if (position && quarterNotesPerSample) *position += phase * *quarterNotesPerSample * bendRatio;
                     if (position) position = swingClock_.Position(*position, swing);
                     modulation_.Step(vcoDrive(0), vcoDrive(1), vcoDrive(2), position,
-                        externalAudioInputView.SampleOrSilence(0, frame));
+                        rawInput);
                 }
                 if constexpr (kEngineFactor == kOversampledEngineFactor) {
                     parameters_.ProcessEngineSample(absoluteOutputSample, phase, transportRunningNow);
@@ -2702,7 +2726,7 @@ private:
     std::atomic<int> pendingExternalInputMode_{-1};
     // Audio-thread copies ProcessFrame() applies the two atomics into.
     bool externalAudioRouted_ = false;
-    ExternalInputMode externalInputMode_ = ExternalInputMode::Mod;
+    ExternalInputMode externalInputMode_ = ExternalInputMode::None;
     // Pass mode's input path (dsp/ExternalInput.hpp), audio thread only.
     dsp::ExternalInputConditioner inputConditioner_;
     dsp::FeedbackGuard feedbackGuard_;

@@ -187,6 +187,26 @@ void TestMissingRequestedChannelIsSilence()
     Require(view.SampleOrSilence(3, 1) == 0.0f, "missing requested channel silence is stable across frames");
 }
 
+// One signal from whatever arrives: a lone channel at its own level, unequal
+// sides as their mean, and a channel asked for but not supplied not counted.
+void TestMonoSampleMixesEveryActiveChannel()
+{
+    const float left[] = {0.6f, 0.5f};
+    const float right[] = {-0.2f, 0.5f};
+    const float* const both[] = {left, right};
+    const auto near = [](float a, float b) { return a - b < 1.0e-6f && b - a < 1.0e-6f; };
+    const synth::AudioInputView stereo(both, 2, 2, 2);
+    Require(near(stereo.MonoSampleOrSilence(0), 0.2f), "unequal sides give their mean");
+    Require(near(stereo.MonoSampleOrSilence(1), 0.5f), "the same signal on both sides keeps its level");
+    const synth::AudioInputView mono(both, 2, 1, 2);
+    Require(near(mono.MonoSampleOrSilence(0), 0.6f), "one supplied channel keeps its level");
+    const float* const secondOnly[] = {nullptr, right};
+    Require(near(synth::AudioInputView(secondOnly, 2, 2, 2).MonoSampleOrSilence(1), 0.25f),
+            "a source on the second input alone is heard");
+    Require(synth::AudioInputView().MonoSampleOrSilence(0) == 0.0f, "no input is silence");
+    Require(stereo.MonoSampleOrSilence(2) == 0.0f, "a frame past the block is silence");
+}
+
 void TestInvalidFrameIsSilence()
 {
     float channel0[2] = {1.0f, 2.0f};
@@ -619,6 +639,7 @@ int main()
         TestNegativeInputCountThrows();
         TestSeventeenChannelConfigValidates();
         TestZeroInputViewIsEmpty();
+        TestMonoSampleMixesEveryActiveChannel();
         TestViewsAreTriviallyCopyableAndBounded();
         TestPlanarChannelAndFrameEquivalence();
         TestMissingRequestedChannelIsSilence();

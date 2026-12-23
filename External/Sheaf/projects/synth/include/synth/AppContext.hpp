@@ -35,6 +35,10 @@ class ClockDiagnosticsPublication;
 struct RuntimeConfig {
     std::string appName;
     int numAudioInputs = 0;
+    // The app mixes its inputs to one signal, so any device that supplies at
+    // least one of them supplies all it needs: a one-channel microphone under
+    // a two-channel request is not reported as falling short.
+    bool mixesInputsToMono = false;
     int numAudioOutputs = 2;
     double preferredSampleRate = 48000.0;
     int preferredBlockSize = 256;
@@ -187,6 +191,17 @@ public:
         return inputs_[channel][frame];
     }
 
+    // The mean of every active channel, for an app that hears one input signal
+    // whatever the device supplies: a one-channel device passes through at its
+    // own level, and the same signal on both sides of a stereo one does too.
+    float MonoSampleOrSilence(std::size_t frame) const noexcept {
+        float sum = 0.0f;
+        for (std::size_t channel = 0; channel < activeChannelCount_; ++channel) {
+            sum += SampleOrSilence(channel, frame);
+        }
+        return activeChannelCount_ == 0 ? 0.0f : sum / static_cast<float>(activeChannelCount_);
+    }
+
 private:
     const float* const* inputs_ = nullptr;
     std::size_t requestedChannelCount_ = 0;
@@ -230,7 +245,7 @@ struct AudioBlock {
 // platform-default device auto-opened at startup before any selection) is
 // non-empty and IS the input device currently open (see
 // runtime/Runtime.hpp's RefreshInputRoutedState, next to
-// ApplyAudioDeviceInputSelection/OnEngineAudioDeviceChanged). Browser:
+// ApplyAudioDeviceInputSelection/OnInputWantedChanged). Browser:
 // user-gesture-granted input capture is currently live (see
 // synth/browser/BrowserRuntime.hpp's RefreshInputRoutedState, hung off
 // SetAudioInputSource/ClearAudioInputSource).
@@ -253,7 +268,7 @@ public:
 
     // Message-thread only: registers (or, with an empty std::function,
     // clears) the callback invoked on the message thread whenever Routed()
-    // actually changes value. Mirrors Engine::SetAudioDeviceChangedCallback /
+    // actually changes value. Mirrors Engine::
     // SetMidiProcessorsRebuiltCallback's Set<X>Callback(std::function<...>)
     // idiom (Engine.hpp) for host -> app change notification.
     void SetChangedCallback(std::function<void(bool)> callback) {
@@ -273,9 +288,28 @@ public:
         }
     }
 
+    // The other direction, message thread only: whether the app has a use for
+    // input at the moment. A host asks for, opens and offers an input device
+    // only while it does. An app that never says wants it.
+    bool Wanted() const { return wanted_; }
+    void SetWanted(bool wanted) {
+        if (wanted_ == wanted) {
+            return;
+        }
+        wanted_ = wanted;
+        if (wantedChangedCallback_) {
+            wantedChangedCallback_(wanted);
+        }
+    }
+    void SetWantedChangedCallback(std::function<void(bool)> callback) {
+        wantedChangedCallback_ = std::move(callback);
+    }
+
 private:
     std::atomic<bool> routed_{false};
     std::function<void(bool)> changedCallback_;
+    bool wanted_ = true;
+    std::function<void(bool)> wantedChangedCallback_;
 };
 
 // Non-owning pointers to every framework object an application may touch
@@ -355,6 +389,15 @@ struct AppContext {
     void SetInputRoutedChangedCallback(std::function<void(bool)> callback) {
         if (inputRoutingSignal != nullptr) {
             inputRoutingSignal->SetChangedCallback(std::move(callback));
+        }
+    }
+
+    // Message-thread only: says whether the app has a use for input; see
+    // InputRoutingSignal::SetWanted. Call it from Init to start without. A
+    // no-op when inputRoutingSignal is unset.
+    void SetInputWanted(bool wanted) {
+        if (inputRoutingSignal != nullptr) {
+            inputRoutingSignal->SetWanted(wanted);
         }
     }
 };

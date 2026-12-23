@@ -3193,47 +3193,6 @@ TEST_CASE(input_bus_selected_channel_signal_reaches_the_external_audio_source) {
               << " -> external-audio source=" << sourceValue << " (expected 0.8).\n";
 }
 
-// ResolveSelectedInputChannel() driven directly with synthetic arrays,
-// isolated from bus/processBlock plumbing: On is the per-sample mean of every
-// channel, a one-channel bus passes through unchanged, and None resolves
-// nothing.
-TEST_CASE(resolve_selected_input_channel_on_averages_two_channels) {
-    constexpr int kNumSamples = 8;
-    std::array<float, kNumSamples> channel0{};
-    std::array<float, kNumSamples> channel1{};
-    for (int s = 0; s < kNumSamples; ++s) {
-        channel0[static_cast<std::size_t>(s)] = 0.1f;
-        channel1[static_cast<std::size_t>(s)] = 0.2f;
-    }
-    const std::array<const float*, 2> channels{channel0.data(), channel1.data()};
-    std::array<float, kNumSamples> out{};
-
-    REQUIRE_TRUE(frogg3rs_vst::FroggersPluginProcessor::ResolveSelectedInputChannel(
-        channels.data(), 2, /*selection=*/1, kNumSamples, out.data()));
-    for (int s = 0; s < kNumSamples; ++s) {
-        REQUIRE_TRUE(std::fabs(out[static_cast<std::size_t>(s)] - 0.15f) < 1.0e-6f);  // (0.1 + 0.2) / 2.
-    }
-    std::cout << "  [resolve] On over a synthetic 2-channel array: (0.1 + 0.2) / 2 = " << out[0] << ".\n";
-}
-
-TEST_CASE(resolve_selected_input_channel_passes_one_channel_through_and_none_resolves_nothing) {
-    constexpr int kNumSamples = 4;
-    std::array<float, kNumSamples> channel0{0.11f, 0.12f, 0.13f, 0.14f};
-    const std::array<const float*, 1> channels{channel0.data()};
-    std::array<float, kNumSamples> out{9.0f, 9.0f, 9.0f, 9.0f};
-
-    REQUIRE_TRUE(!frogg3rs_vst::FroggersPluginProcessor::ResolveSelectedInputChannel(
-        channels.data(), 1, /*selection=*/0, kNumSamples, out.data()));
-    REQUIRE_TRUE(out[0] == 9.0f);  // None leaves `out` untouched.
-
-    REQUIRE_TRUE(frogg3rs_vst::FroggersPluginProcessor::ResolveSelectedInputChannel(
-        channels.data(), 1, /*selection=*/1, kNumSamples, out.data()));
-    for (int s = 0; s < kNumSamples; ++s) {
-        REQUIRE_TRUE(out[static_cast<std::size_t>(s)] == channel0[static_cast<std::size_t>(s)]);
-    }
-    std::cout << "  [resolve] one channel passes through verbatim; None resolves nothing.\n";
-}
-
 // The bus was widened from mono-only to mono-or-stereo (isBusesLayoutSupported()'s
 // own comment, FroggersPluginProcessor.cpp) precisely so the selection
 // machinery above stops being unreachable code past index 1. The four

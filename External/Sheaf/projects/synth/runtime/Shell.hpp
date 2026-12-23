@@ -73,7 +73,7 @@ public:
         // drag-to-scroll then moves it sideways by that much. On touch
         // platforms no scrollbar is drawn, so the pane fills the width
         // exactly; dragging and the wheel still scroll vertically.
-#if JUCE_ANDROID || JUCE_IOS
+#if JUCE_IOS
         viewport_.setScrollBarsShown(false, false, true, false);
 #else
         viewport_.setScrollBarsShown(true, false);

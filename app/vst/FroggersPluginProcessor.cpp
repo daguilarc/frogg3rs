@@ -172,11 +172,7 @@ synth::JSON ParametersOnlyRestoreDocument(synth::JsonArena& arena, synth::JSON p
 // saved from this plugin land in, and load from, the same
 // ~/Library/Sheaf/synth/sheaf-patch/patches/frogg3rs/ directory. Reads the
 // id from FroggersRegistration.hpp's own FroggersManifest().appId -- the
-// app's existing single-sourced identity, already how FroggersApp registers
-// with the launcher -- rather than restating "frogg3rs" as a second,
-// independent literal here. app/FroggersMain.cpp's own pairing still
-// carries its own separate literal (pre-existing, out of scope for this
-// app/vst file to touch).
+// app's single-sourced identity, which app/FroggersMain.cpp reads too.
 //
 // Clears the resulting `configFile`: a plugin instance keeps no runtime
 // configuration of its own (the standalone's audio device, sync settings and
@@ -210,7 +206,7 @@ FroggersPluginProcessor::FroggersPluginProcessor(synth::RuntimeDataPaths dataPat
     // instrument still instantiates and still makes sound with left
     // disconnected. isBusesLayoutSupported() (below) accepts disabled(),
     // mono(), or stereo() for this bus, so a host may enable it at either
-    // width; ComputeInputOptionLabels()/ResolveSelectedInputChannel() read
+    // width; ComputeInputOptionLabels() and processBlock() read
     // whatever the negotiated layout actually provides.
     : juce::AudioProcessor(BusesProperties()
                                .withInput("Input", juce::AudioChannelSet::stereo(), false)
@@ -492,12 +488,6 @@ void FroggersPluginProcessor::prepareToPlay(double sampleRate, int samplesPerBlo
     setLatencySamples(static_cast<int>(
         synth_froggers::FroggersAppCore::OutputLatencyHostSamples() * engineRate_.Divider() +
         engineRate_.OutputLatencyHostSamples()));
-
-    // resolvedInputScratch_'s own comment (header): sized to the host's
-    // negotiated block size here; processBlock() still re-checks its own
-    // size defensively, since JUCE does not guarantee processBlock() never
-    // exceeds it.
-    resolvedInputScratch_.assign(static_cast<std::size_t>(std::max(0, samplesPerBlock)), 0.0f);
 }
 
 void FroggersPluginProcessor::releaseResources() {
@@ -546,17 +536,17 @@ bool FroggersPluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts)
 }
 
 std::vector<std::string> FroggersPluginProcessor::ComputeInputOptionLabels() const {
-    // None, then On whenever the host's input bus is enabled and carries at
-    // least one channel. External Audio is one mono signal, so there is no
-    // per-channel choice to make: On mixes every channel the bus provides
-    // down to mono (ResolveSelectedInputChannel()).
-    std::vector<std::string> labels{"None"};
+    // None alone, and every mode whenever the host's input bus is enabled and
+    // carries at least one channel. There is no per-channel choice to make:
+    // the core mixes whatever channels arrive down to mono.
     const juce::AudioProcessor::Bus* inputBus = getBus(true, 0);
-    if (inputBus == nullptr || !inputBus->isEnabled() || inputBus->getNumberOfChannels() <= 0) {
-        return labels;
+    const bool hasInput = inputBus != nullptr && inputBus->isEnabled() && inputBus->getNumberOfChannels() > 0;
+    std::vector<std::string> labels;
+    for (const synth_froggers::ExternalInputModeOption& option : synth_froggers::kExternalInputModeOptions) {
+        if (hasInput || option.mode == synth_froggers::ExternalInputMode::None) {
+            labels.push_back(option.label);
+        }
     }
-    labels.push_back("Mod");
-    labels.push_back("Pass");
     return labels;
 }
 
@@ -594,30 +584,8 @@ void FroggersPluginProcessor::ApplyInputSelection(int selectionIndex) {
     // call).
     inputRoutingSignal_.Publish(inputSelection_ != 0);
     // Mod or Pass for a routed input; None also unroutes it above.
-    engine_.Application().SetExternalInputMode(inputSelection_ == 2   ? synth_froggers::ExternalInputMode::Pass
-                                               : inputSelection_ == 1 ? synth_froggers::ExternalInputMode::Mod
-                                                                      : synth_froggers::ExternalInputMode::None);
-}
-
-bool FroggersPluginProcessor::ResolveSelectedInputChannel(const float* const* channels, int numChannels,
-                                                            int selection, int numSamples, float* out) {
-    if (selection <= 0 || numChannels <= 0 || numSamples <= 0) {
-        return false;  // "None," or nothing to read from.
-    }
-    // On: the mono downmix of every channel the bus provides, (L+R)/2 for a
-    // stereo bus, so a track carrying the same signal on both sides arrives
-    // at its own level.
-    const float scale = 1.0f / static_cast<float>(numChannels);
-    for (int s = 0; s < numSamples; ++s) {
-        float sum = 0.0f;
-        for (int ch = 0; ch < numChannels; ++ch) {
-            if (channels[ch] != nullptr) {
-                sum += channels[ch][s];
-            }
-        }
-        out[s] = sum * scale;
-    }
-    return true;
+    engine_.Application().SetExternalInputMode(
+        synth_froggers::kExternalInputModeOptions[static_cast<std::size_t>(inputSelection_)].mode);
 }
 
 void FroggersPluginProcessor::processorLayoutsChanged() {
@@ -727,46 +695,22 @@ void FroggersPluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     // left the bus disabled, a one- or two-channel view when the host has
     // enabled it at mono() or stereo() -- rather than re-deriving it from
     // BusesProperties, since a host is free to (dis)connect the bus at any
-    // point between construction and this call. Obtained BEFORE the
-    // output write pointers below: this
+    // point between construction and this call. This
     // bus and the output bus may share the same underlying buffer channels
     // (JUCE's standard in-place convention for buses of equal-or-narrower
-    // input width), so the read pointers captured here must be taken while
-    // they still point at genuine input samples, not samples this same
-    // call has already overwritten with synth output.
+    // input width). The core reads both input channels of a frame before it
+    // writes that frame's output (FroggersAppCore::ProcessBlock), so it never
+    // reads back its own sound.
     juce::AudioBuffer<float> inputBusBuffer = getBusBuffer(buffer, true, 0);
-    const int numInputChannelsThisBlock = inputBusBuffer.getNumChannels();
-    const float* const* inputPointers =
-        numInputChannelsThisBlock > 0 ? inputBusBuffer.getArrayOfReadPointers() : nullptr;
-
-    // Resolves the operator's own channel/Sum selection (inputSelection_,
-    // ApplyInputSelection()'s own comment) down to exactly ONE logical
-    // channel BEFORE `block` is built -- FroggersAppCore's own
-    // numAudioInputs==1 config, so the core reads only channel 0 and must
-    // never see, let alone choose among, the raw bus's own channels itself
-    // (ResolveSelectedInputChannel()'s own header comment has the full
-    // index-scheme trace). resolvedInputScratch_ is re-sized here rather
-    // than trusted at its prepareToPlay()-time size, in case this callback
-    // ever delivers more samples than that (that member's own comment).
-    if (static_cast<std::size_t>(numSamples) > resolvedInputScratch_.size()) {
-        resolvedInputScratch_.assign(static_cast<std::size_t>(numSamples), 0.0f);
-    }
-    const bool haveResolvedInput = ResolveSelectedInputChannel(
-        inputPointers, numInputChannelsThisBlock, inputSelection_, numSamples, resolvedInputScratch_.data());
-    const std::array<const float*, 1> resolvedInputChannelPointers{
-        haveResolvedInput ? resolvedInputScratch_.data() : nullptr};
+    // An input the operator has not opted into is never handed over.
+    const int numInputChannels = inputSelection_ != 0 ? inputBusBuffer.getNumChannels() : 0;
 
     std::array<float*, 2> outputPointers{buffer.getWritePointer(0), buffer.getWritePointer(1)};
 
     // Same AudioBlock shape the standalone host's real audio-device
     // callback builds (Runtime.hpp's audioDeviceIOCallbackWithContext):
     // `inputs` null-gated on an all-or-nothing zero-channel check rather
-    // than an array of per-channel nulls. Unlike the raw bus above,
-    // `inputs`/`numInputChannels` here describe the ALREADY-RESOLVED single
-    // logical channel, not the bus's own channel count -- FroggersAppCore::
-    // ProcessBlock() (see that method's own comment) reads this block's
-    // input purely as the external-audio modulation sources' signal, at
-    // channel 0, never to re-derive which host channel it came from.
+    // than an array of per-channel nulls.
     // numRequestedInputChannels is a different field: AppContext.hpp
     // documents it as "hosts set this explicitly from immutable
     // RuntimeConfig" -- the requested CEILING, independent of how many
@@ -780,9 +724,9 @@ void FroggersPluginProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     // (External/Sheaf/projects/synth/include/synth/Engine.hpp) -- left default-constructed
     // here, exactly as SynthRig does.
     synth::AudioBlock block;
-    block.inputs = haveResolvedInput ? resolvedInputChannelPointers.data() : nullptr;
+    block.inputs = numInputChannels > 0 ? inputBusBuffer.getArrayOfReadPointers() : nullptr;
     block.outputs = outputPointers.data();
-    block.numInputChannels = haveResolvedInput ? 1 : 0;
+    block.numInputChannels = numInputChannels;
     block.numOutputChannels = static_cast<int>(outputPointers.size());
     block.numFrames = static_cast<std::size_t>(numSamples);
     block.numRequestedInputChannels = engine_.Config().numAudioInputs;

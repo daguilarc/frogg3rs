@@ -197,15 +197,22 @@ export class SynthBrowserApp {
     audioWorker.submitAudioDevices = async (devices) => {
       const response = await this.runtime.request({ type: "audio-devices", devices });
       if (response.type !== "ok") throw new Error("runtime rejected audio device snapshot");
+      // A list that first names the saved output leaves it to be routed. Not
+      // awaited: the bridge also submits from inside its own queued input
+      // work, which a request for an input would then wait behind forever.
+      void this.consumePendingAudioRequest().catch(() => {});
     };
     // Both ride the same dispatch-action channel a real UI action does, so a
     // route failure or routing-unsupported report also repaints the Audio
     // page immediately and drains any pending request the same way every
     // other dispatch already does.
-    audioWorker.reportOutputRouteFailed = (label) =>
-      this.dispatchAction({ name: AudioOutputRouteAction.routeFailed, value: label });
-    audioWorker.reportOutputRoutingUnsupported = () =>
-      this.dispatchAction({ name: AudioOutputRouteAction.routingUnsupported, value: "" });
+    // Not awaited past the repaint, for the same reason as above.
+    const report = async (name: string, value: string) => {
+      await this.dispatchToRuntime({ name, value });
+      void this.consumePendingAudioRequest().catch(() => {});
+    };
+    audioWorker.reportOutputRouteFailed = (label) => report(AudioOutputRouteAction.routeFailed, label);
+    audioWorker.reportOutputRoutingUnsupported = () => report(AudioOutputRouteAction.routingUnsupported, "");
     this.audio = new AudioBridge(audioWorker, this.options.audioOptions);
     // Scoped to the app's own root rather than a global target: the gesture
     // only needs to reach this instrument, and a root-scoped listener needs
@@ -324,22 +331,35 @@ export class SynthBrowserApp {
   }
 
   private async dispatchAction(action: { name: string; value: string }): Promise<void> {
-    const response = await this.runtime.request({ type: "dispatch-action", ...action });
-    if (response.type === "ui-frame") this.ui.renderFrame(Uint8Array.from(response.frame).buffer);
-    else if (response.type === "error") this.renderStatus({ type: "status", status: response.error });
+    await this.dispatchToRuntime(action);
     await this.consumePendingAudioRequest();
   }
 
-  // The runtime arms a pending request only from a device selection, the
-  // portable `Retry Input` action, or `Allow Microphone` (all resolve through
-  // the same index/control path on the C++ side), so a device is requested or
-  // routed exactly when the operator asked for it. Losing a stream never arms one,
-  // which is what keeps a denied or ended capture from re-prompting off the
-  // back of an unrelated UI action.
+  private async dispatchToRuntime(action: { name: string; value: string }): Promise<void> {
+    const response = await this.runtime.request({ type: "dispatch-action", ...action });
+    if (response.type === "ui-frame") this.ui.renderFrame(Uint8Array.from(response.frame).buffer);
+    else if (response.type === "error") this.renderStatus({ type: "status", status: response.error });
+  }
+
+  // The runtime arms a pending request from a device selection, the portable
+  // `Retry Input` action, `Allow Microphone`, the app starting or ceasing to
+  // want input, or a saved device first being listed by name (all resolve
+  // through the same index/control path on the C++ side), so a capture device
+  // is requested exactly when the operator asked for it. Losing a stream never
+  // arms one, which is what keeps a denied or ended capture from re-prompting
+  // off the back of an unrelated UI action.
   private async consumePendingAudioRequest(): Promise<void> {
     if (this.stopped || !this.audio || !this.runtime.consumePendingAudioRequest) return;
     const { index, control } = await this.runtime.consumePendingAudioRequest();
     if (index === PendingAudioRequest.none) return;
+    await this.performAudioRequest(index, control);
+    // Granting access can name a saved input and a saved output in one list,
+    // and each is a request of its own.
+    await this.consumePendingAudioRequest();
+  }
+
+  private async performAudioRequest(index: number, control: number): Promise<void> {
+    if (!this.audio) return;
     if (control === AudioRequestControl.output) {
       if (index === PendingAudioRequest.release) {
         await this.audio.releaseSelectedOutput();

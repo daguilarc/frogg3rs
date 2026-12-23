@@ -2657,9 +2657,6 @@ TEST_CASE(engine_tick_preserves_audio_device_when_patch_load_has_legacy_audio_se
 
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());  // sanity: starts empty
 
-    int callbackCalls = 0;
-    engine.SetAudioDeviceChangedCallback([&]() { ++callbackCalls; });
-
     const std::filesystem::path patchDir =
         std::filesystem::temp_directory_path() / "engine-tick-audio-device-changed-patch-dir";
     std::filesystem::remove_all(patchDir);
@@ -2680,21 +2677,18 @@ TEST_CASE(engine_tick_preserves_audio_device_when_patch_load_has_legacy_audio_se
     engine.MessageThreadTick();
     engine.MessageThreadTick();
 
-    REQUIRE_TRUE(callbackCalls == 0);
+    REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());
 
     std::filesystem::remove_all(patchDir);
 }
 
-TEST_CASE(engine_tick_does_not_fire_audio_device_changed_callback_when_load_has_no_section) {
+TEST_CASE(engine_tick_preserves_audio_device_when_patch_load_has_no_audio_section) {
     // A runtime patch load whose document has no audioDevice section leaves
-    // audioDeviceState_ untouched, so the callback must not fire.
+    // audioDeviceState_ untouched.
     EngineTestApp::processLiteAlpha = 1.0f;
     synth::Engine<EngineTestApp> engine([] { return std::uint64_t{0}; });
     engine.Initialize();
     engine.Prepare(48000.0, 256);
-
-    int callbackCalls = 0;
-    engine.SetAudioDeviceChangedCallback([&]() { ++callbackCalls; });
 
     const std::filesystem::path patchDir =
         std::filesystem::temp_directory_path() / "engine-tick-audio-device-unchanged-patch-dir";
@@ -2711,7 +2705,6 @@ TEST_CASE(engine_tick_does_not_fire_audio_device_changed_callback_when_load_has_
     }
     engine.MessageThreadTick();
 
-    REQUIRE_TRUE(callbackCalls == 0);
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());
 
     std::filesystem::remove_all(patchDir);
@@ -2730,23 +2723,14 @@ TEST_CASE(engine_initialize_preserves_audio_device_for_startup_patch_load) {
     synth::Engine<EngineTestApp> engine([] { return std::uint64_t{0}; });
     engine.SetRuntimeDataPaths(paths);
 
-    int callbackCalls = 0;
-    std::string outputNameAtCallback;
-    engine.SetAudioDeviceChangedCallback([&]() {
-        ++callbackCalls;
-        outputNameAtCallback = engine.AudioDeviceSnapshot().outputDeviceName;
-    });
-
     engine.Initialize();
 
-    REQUIRE_TRUE(callbackCalls == 0);
-    REQUIRE_TRUE(outputNameAtCallback.empty());
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());
 
     std::filesystem::remove_all(dataRoot);
 }
 
-TEST_CASE(engine_startup_and_runtime_patch_loads_do_not_change_audio_device_shadow) {
+TEST_CASE(engine_startup_and_runtime_patch_loads_do_not_change_audio_device) {
     const std::filesystem::path dataRoot =
         std::filesystem::temp_directory_path() / "engine-audio-state-shadow-sync-data-root";
     std::filesystem::remove_all(dataRoot);
@@ -2760,20 +2744,13 @@ TEST_CASE(engine_startup_and_runtime_patch_loads_do_not_change_audio_device_shad
     synth::Engine<EngineTestApp> engine([] { return std::uint64_t{0}; });
     engine.SetRuntimeDataPaths(paths);
 
-    int callbackCalls = 0;
-    engine.SetAudioDeviceChangedCallback([&]() {
-        ++callbackCalls;
-    });
-
     engine.Initialize();
-    REQUIRE_TRUE(callbackCalls == 0);
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());
 
     engine.Prepare(48000.0, 256);
 
     // Now drive a runtime patch message WITHOUT an audioDevice section
-    // through ProcessBlock + MessageThreadTick twice. The callback should
-    // not fire again (shadow is already synced).
+    // through ProcessBlock + MessageThreadTick twice.
     const std::filesystem::path runtimePatchDir =
         std::filesystem::temp_directory_path() / "engine-audio-state-shadow-runtime-dir";
     std::filesystem::remove_all(runtimePatchDir);
@@ -2787,13 +2764,10 @@ TEST_CASE(engine_startup_and_runtime_patch_loads_do_not_change_audio_device_shad
         synth::AudioBlock block = buffers.Block(4);
         engine.ProcessBlock(block, /*timestamp=*/0);
     }
-    REQUIRE_TRUE(callbackCalls == 0);
 
     engine.MessageThreadTick();
-    REQUIRE_TRUE(callbackCalls == 0);
-
     engine.MessageThreadTick();
-    REQUIRE_TRUE(callbackCalls == 0);
+    REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());
 
     std::filesystem::remove_all(dataRoot);
     std::filesystem::remove_all(runtimePatchDir);
@@ -2809,19 +2783,11 @@ TEST_CASE(engine_new_patch_after_host_selection_preserves_audio_device) {
     // patch).
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName.empty());
 
-    int callbackCalls = 0;
-    std::string outputNameAtCallback;
-    engine.SetAudioDeviceChangedCallback([&]() {
-        ++callbackCalls;
-        outputNameAtCallback = engine.AudioDeviceSnapshot().outputDeviceName;
-    });
-
     // Simulate a host-initiated selection (Runtime::ApplyAudioDeviceSelection's
     // path): the host picks "DeviceX" in its combo.
     engine.SetAudioDeviceFromHost(synth::AudioDeviceState{.outputDeviceName = "DeviceX", .inputDeviceName = ""});
 
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName == "DeviceX");
-    REQUIRE_TRUE(callbackCalls == 0);  // host-initiated changes never fire the callback (see (b) below)
 
     // Drive a NEW PATCH through ProcessBlock + MessageThreadTick.
     const synth::PatchCommandResult newPatchResult = engine.Patches().NewPatch();
@@ -2834,41 +2800,7 @@ TEST_CASE(engine_new_patch_after_host_selection_preserves_audio_device) {
     }
     engine.MessageThreadTick();
 
-    REQUIRE_TRUE(callbackCalls == 0);
-    REQUIRE_TRUE(outputNameAtCallback.empty());
     REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName == "DeviceX");
-}
-
-TEST_CASE(engine_set_audio_device_from_host_fires_no_callback) {
-    // (b): SetAudioDeviceFromHost itself must never fire
-    // audioDeviceChangedCallback_ -- host-initiated changes are by
-    // definition already known to the host that just made them; the
-    // callback exists solely to notify the host of future engine-sourced
-    // runtime configuration changes IT did not originate.
-    EngineTestApp::processLiteAlpha = 1.0f;
-    synth::Engine<EngineTestApp> engine([] { return std::uint64_t{0}; });
-    engine.Initialize();
-    engine.Prepare(48000.0, 256);
-
-    int callbackCalls = 0;
-    engine.SetAudioDeviceChangedCallback([&]() { ++callbackCalls; });
-
-    engine.SetAudioDeviceFromHost(synth::AudioDeviceState{.outputDeviceName = "Interface B", .inputDeviceName = ""});
-    REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName == "Interface B");
-    REQUIRE_TRUE(callbackCalls == 0);
-
-    // Also confirm no *pending* notification was left for the tick to
-    // deliver later -- a tick with nothing else happening must stay at 0.
-    engine.MessageThreadTick();
-    REQUIRE_TRUE(callbackCalls == 0);
-
-    // A second host-initiated call to a different value likewise fires
-    // nothing.
-    engine.SetAudioDeviceFromHost(synth::AudioDeviceState{.outputDeviceName = "Interface C", .inputDeviceName = ""});
-    REQUIRE_TRUE(engine.AudioDeviceSnapshot().outputDeviceName == "Interface C");
-    REQUIRE_TRUE(callbackCalls == 0);
-    engine.MessageThreadTick();
-    REQUIRE_TRUE(callbackCalls == 0);
 }
 
 // ---------------------------------------------------------------------------

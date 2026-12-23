@@ -139,7 +139,7 @@ std::vector<float> RenderForEngineRate(const char* testName, double rate, bool v
         audio.numInputChannels = 1;
         audio.numOutputChannels = 2;
         audio.numFrames = kFrames;
-        audio.numRequestedInputChannels = 1;
+        audio.numRequestedInputChannels = synth_froggers::FroggersApp::Config().numAudioInputs;
         timestamp += static_cast<std::uint64_t>(1.0e6 * static_cast<double>(kFrames) / rate);
         if (viaConverter) {
             synth::ProcessAtEngineRate(converter, *engine, audio, timestamp);
@@ -184,9 +184,10 @@ TEST_CASE(froggers_engine_rate_converter_output_is_sound_above_48k) {
     }
 }
 
-TEST_CASE(froggers_config_requests_one_audio_input_channel) {
+TEST_CASE(froggers_config_requests_two_input_channels_and_mixes_them) {
     const synth::RuntimeConfig config = synth_froggers::FroggersApp::Config();
-    REQUIRE_TRUE(config.numAudioInputs == 1);
+    REQUIRE_TRUE(config.numAudioInputs == 2);
+    REQUIRE_TRUE(config.mixesInputsToMono);
 }
 
 // Proves the external-audio modulation sources' connected state does not
@@ -228,7 +229,7 @@ TEST_CASE(external_audio_sources_stay_registered_and_disconnected_with_a_channel
     // slate-level consequence rather than trusted from the sibling test
     // above.
     const synth::RuntimeConfig config = synth_froggers::FroggersApp::Config();
-    REQUIRE_TRUE(config.numAudioInputs == 1);
+    REQUIRE_TRUE(config.numAudioInputs == 2);
 
     // Transport RUNNING, real blocks pumped: this exercises the REAL
     // FroggersAppCore::PrepareToPlay()/ProcessBlock() wiring end-to-end, not
@@ -294,8 +295,8 @@ TEST_CASE(external_audio_sources_stay_registered_and_disconnected_with_a_channel
 // `context->masterClock`/`uiBus` behind guards neither test below trips
 // (both stay null here).
 
-// Positive control across four states in one run: connected at
-// Init() (already-routed-before-startup), still connected immediately after
+// Positive control across four states in one run: connected from
+// Init()'s own read (already-routed-before-startup), still connected immediately after
 // a transition is queued but before it is applied, disconnected once applied,
 // and connected again after a second transition -- the same two assertions
 // (immediately-after-Publish vs. after-ProcessFrame) flip each time.
@@ -310,6 +311,10 @@ TEST_CASE(external_audio_connected_follows_the_routed_signal_read_at_startup_and
 
     synth_froggers::FroggersAppCore app;
     app.Init(&context);
+    // Mod connects a routed input. Nothing is published after Init(), so what
+    // connects here is the value Init() read.
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Mod);
+    app.ProcessFrame();
 
     REQUIRE_TRUE(app.Modulation().Metadata(synth_froggers::kModSlotExternalAudio).connected);
     REQUIRE_TRUE(app.Modulation().Metadata(synth_froggers::kModSlotExternalAudioEf).connected);
@@ -359,7 +364,12 @@ TEST_CASE(external_input_mode_decides_connected_and_pass_while_routed) {
         return audio;
     };
 
-    // Default mode is Mod: routed means connected, as before this change.
+    // Starts at None: routed is not enough.
+    REQUIRE_TRUE(!connected());
+    REQUIRE_TRUE(!app.PassActive());
+
+    app.SetExternalInputMode(synth_froggers::ExternalInputMode::Mod);
+    app.ProcessFrame();
     REQUIRE_TRUE(connected());
     REQUIRE_TRUE(!app.PassActive());
 
@@ -388,7 +398,7 @@ TEST_CASE(external_input_mode_decides_connected_and_pass_while_routed) {
 }
 
 // The Audio page's
-// "Use input as" row starts at Mod, and choosing Pass in it puts the engine in
+// "Use input as" row starts at None, and choosing Pass in it puts the engine in
 // Pass for a routed input -- the same mode the plugin's IN: sets.
 TEST_CASE(audio_page_input_mode_row_selects_the_engine_mode) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
@@ -403,8 +413,9 @@ TEST_CASE(audio_page_input_mode_row_selects_the_engine_mode) {
         }
         throw std::runtime_error("the Audio page section has no input-mode selector");
     };
-    REQUIRE_TRUE(selectedOption() == "mod");
+    REQUIRE_TRUE(selectedOption() == "none");
     REQUIRE_TRUE(!app.PassActive());
+    REQUIRE_TRUE(!app.Modulation().ExternalAudioConnected());
 
     app.PortableSurface().DispatchAction(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kInputMode, "pass"));
     rig.RunBlocks(1);
@@ -415,6 +426,31 @@ TEST_CASE(audio_page_input_mode_row_selects_the_engine_mode) {
     rig.RunBlocks(1);
     REQUIRE_TRUE(!app.PassActive());
     REQUIRE_TRUE(!app.Modulation().ExternalAudioConnected());
+}
+
+// The host asks for and opens a microphone only while input is wanted, and this
+// row is what says so: not at launch, not in None.
+TEST_CASE(use_input_as_decides_whether_input_is_wanted) {
+    synth::InputRoutingSignal signal;
+    // Wired and started as a host does it.
+    synth::Engine<synth_froggers::FroggersApp> engine([] { return std::uint64_t{0}; });
+    engine.SetRuntimeDataPaths(UseScratchRuntimeDataPaths("use_input_as_wanted"));
+    engine.Context().inputRoutingSignal = &signal;
+    REQUIRE_TRUE(signal.Wanted());  // an app that has said nothing
+    engine.Initialize();
+    REQUIRE_TRUE(!signal.Wanted());
+    synth_froggers::FroggersApp& app = engine.Application();
+
+    const auto choose = [&app](const char* option) {
+        app.PortableSurface().DispatchAction(
+            synth::ui::Action::WithValue(synth_froggers::FroggersActions::kInputMode, option));
+    };
+    for (const char* option : {"pass", "mod"}) {
+        choose(option);
+        REQUIRE_TRUE(signal.Wanted());
+        choose("none");
+        REQUIRE_TRUE(!signal.Wanted());
+    }
 }
 
 // The privacy property itself: a signal that has never been told "routed"
