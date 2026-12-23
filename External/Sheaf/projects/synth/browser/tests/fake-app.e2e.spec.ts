@@ -102,8 +102,10 @@ test("real fake-app WASM stages, validates, saves, and reopens Sync", async ({ p
   await receiveTransport.check();
 
   await ppqn.fill("96x");
+  await ppqn.press("Enter");
   await expect(page.locator('[data-synth-node-id="runtime.sync.validation"]')).toContainText("1 to 960");
   await ppqn.fill("96");
+  await ppqn.press("Enter");
   // A cleared validation error removes the node rather than emptying it. The
   // page used to emit the band unconditionally and only swap its text style,
   // which left a full-width strip painting no glyphs -- sru-48's "no text

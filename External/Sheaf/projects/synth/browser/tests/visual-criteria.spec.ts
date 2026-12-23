@@ -1072,6 +1072,7 @@ test.describe("sru-48 named visual criteria", () => {
 
     // A rejected value: the validation band is present and says something.
     await ppqn.fill("96x");
+    await ppqn.press("Enter");
     const validation = page.locator(synthNode("runtime.sync.validation"));
     await expect(validation).toContainText("1 to 960");
     const invalid = await evaluateStructuralCriteria(page);
@@ -1086,6 +1087,7 @@ test.describe("sru-48 named visual criteria", () => {
     // would fail `silentText`, which is the point of asserting absence) and the
     // warning band is present instead.
     await ppqn.fill("96");
+    await ppqn.press("Enter");
     await expect(validation).toHaveCount(0);
     await expect(page.locator(synthNode("runtime.sync.warning"))).toContainText("nonstandard");
     const warned = await evaluateStructuralCriteria(page);

@@ -153,8 +153,9 @@ export class SynthBrowserApp {
       Readonly<{ claimRuntimeRoot: () => void; midiAccess?: Awaited<ReturnType<ActivationLease["consume"]>>["midiAccess"] }>,
   ) {
     this.ui = new BrowserUiBackend(root, (action) => {
-      void this.dispatchAction(action);
+      const answered = this.dispatchAction(action);
       void this.startUserActivation(action.name);
+      return answered;
     });
     this.midi = new BrowserMidiManager(new BrowserMidiWorkerRuntime((command) => this.runtime.request(command)));
     this.runtime.onStatus?.((status) => {

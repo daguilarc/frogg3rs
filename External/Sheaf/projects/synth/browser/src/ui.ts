@@ -34,7 +34,16 @@ type PointerHandlers = {
   cancel: (event: PointerEvent) => void;
   lostCapture: (event: PointerEvent) => void;
 };
-type NodeElement = HTMLElement & { synthNode?: Node; scrollContent?: HTMLElement; pointerHandlers?: PointerHandlers; draggedSincePointerDown?: boolean };
+type NodeElement = HTMLElement & {
+  synthNode?: Node;
+  scrollContent?: HTMLElement;
+  pointerHandlers?: PointerHandlers;
+  draggedSincePointerDown?: boolean;
+  // A slider the player is holding.
+  held?: boolean;
+  // Actions this control has sent that the app has not answered yet.
+  unanswered?: number;
+};
 type CapturedPointer = { element: NodeElement; action: Action; anchorClientX: number; anchorClientY: number };
 type PendingDrag = { action: Action; delta: number };
 // The surface the frame resolves to: which node is the parentless root, and the
@@ -42,7 +51,9 @@ type PendingDrag = { action: Action; delta: number };
 // bounds are already in its parent's space, so the DOM's own
 // absolute-positioning-within-a-positioned-parent does the fold.
 type ResolvedSurface = { rootId?: string; width: number; height: number };
-export type ActionDispatcher = (action: Action) => void;
+// Settles once the app has acted on the action and the frame it answered with
+// has been rendered; a dispatcher that acts at once may return nothing.
+export type ActionDispatcher = (action: Action) => void | Promise<void>;
 
 export class BrowserUiBackend {
   private readonly elements = new Map<string, NodeElement>();
@@ -50,6 +61,8 @@ export class BrowserUiBackend {
   private readonly pendingDrags = new Map<string, PendingDrag>();
   private readonly resizeObserver: ResizeObserver;
   private dragFrame = 0;
+  // The text field holding typed text that has not been sent.
+  private draft?: NodeElement;
   private surfaceRootId?: string;
   private surfaceWidth = 0;
   private surfaceHeight = 0;
@@ -70,6 +83,9 @@ export class BrowserUiBackend {
     for (const [id, element] of this.elements) {
       if (nodes.has(id)) continue;
       this.removePointerGesture(element);
+      // Removing a focused field can fire `change`; its action names a node
+      // the app no longer has.
+      if (this.draft === element) this.draft = undefined;
       element.remove();
       this.elements.delete(id);
     }
@@ -94,6 +110,7 @@ export class BrowserUiBackend {
     if (this.dragFrame !== 0) cancelAnimationFrame(this.dragFrame);
     this.dragFrame = 0;
     this.pendingDrags.clear();
+    this.draft = undefined;
     this.resizeObserver.disconnect();
     for (const pointerId of [...this.capturedPointers.keys()]) this.clearPointer(pointerId, true);
     for (const element of this.elements.values()) this.removePointerGesture(element);
@@ -202,9 +219,28 @@ export class BrowserUiBackend {
         output.textContent = sliderReadout(element.synthNode ?? node, Number(input.value));
         this.dispatchValue(element, input.value);
       });
+      input.addEventListener("pointerdown", () => { element.held = true; });
+      // `change` ends a hold whose release the page never sees as a pointer
+      // event of its own.
+      for (const release of ["pointerup", "pointercancel", "lostpointercapture", "change", "blur"])
+        input.addEventListener(release, () => { element.held = false; });
     }
     if (node.kind === NodeKind.ComboBox) { const select = document.createElement("select"); element.append(select); select.addEventListener("change", () => this.dispatchValue(element, select.value)); }
-    if (node.kind === NodeKind.TextField) { const input = document.createElement("input"); input.type = "text"; element.append(input); input.addEventListener("input", () => this.dispatchValue(element, input.value)); }
+    if (node.kind === NodeKind.TextField) {
+      const input = document.createElement("input"); input.type = "text"; element.append(input);
+      // Text takes effect when the player finishes it, as the JUCE backend's
+      // does: on Enter, which also leaves the field, or on leaving it. The
+      // browser fires `change` for the second.
+      input.addEventListener("input", () => { this.draft = element; });
+      input.addEventListener("change", () => this.sendDraft());
+      // No `change` means the text went back to what it was: nothing to send.
+      input.addEventListener("blur", () => { if (this.draft === element) this.draft = undefined; });
+      // An Enter that accepts an input method's suggestion does not finish the
+      // field; Safari marks it only by key code 229.
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) input.blur();
+      });
+    }
     if (node.kind === NodeKind.Draw) { const canvas = document.createElement("canvas"); element.append(canvas); }
     if (node.kind === NodeKind.ScrollArea) { const content = document.createElement("div"); content.style.position = "relative"; element.scrollContent = content; element.append(content); }
     // A `Draw` node carrying a plain click action
@@ -339,10 +375,13 @@ export class BrowserUiBackend {
     if (node.kind === NodeKind.Slider) {
       const input = element.querySelector("input")!;
       input.min = String(node.minValue); input.max = String(node.maxValue); input.step = String(authoredStep(node.step));
-      if (document.activeElement !== input) input.value = String(node.value);
-      // Deliberately NOT gated by the focused-input guard above:
-      // the readout has no focus semantics of its own, so gating it
-      // the same way would freeze it mid-drag whenever the input is focused.
+      // The app's value is shown unless the player is holding the slider, as
+      // the JUCE backend does, or has set it and not been answered: a frame
+      // built before the app heard of the change would undo it. Focus is not
+      // the test, because it stays on the slider long after the drag.
+      if (!element.held && !element.unanswered) input.value = String(node.value);
+      // Deliberately NOT gated the same way: that would freeze the readout
+      // mid-drag.
       const output = element.querySelector("output")!;
       output.textContent = sliderReadout(node, node.value);
       // The strip is carved out of the node's OWN height, so it must adapt to
@@ -365,12 +404,15 @@ export class BrowserUiBackend {
         node.options.some((option, index) => select.options[index]?.value !== option.id || select.options[index]?.textContent !== option.label);
       if (optionsChanged)
         select.replaceChildren(...node.options.map((option) => new Option(option.label, option.id)));
-      if (document.activeElement !== select) select.value = node.selectedOption;
+      // Written only when it differs, so an open list is left alone.
+      if (!element.unanswered && select.value !== node.selectedOption) select.value = node.selectedOption;
       select.disabled = !node.enabled;
     }
     if (node.kind === NodeKind.TextField) {
       const input = element.querySelector("input")!;
-      if (document.activeElement !== input) input.value = node.text;
+      // Focus is the test here, as in the JUCE backend: a focused field is
+      // being typed in.
+      if (document.activeElement !== input && !element.unanswered) input.value = node.text;
       input.disabled = !node.enabled;
     }
     if (node.kind === NodeKind.ScrollArea && element.scrollContent) { element.scrollContent.style.width = `${Math.max(node.bounds.width, node.scrollContentWidth)}px`; element.scrollContent.style.height = `${Math.max(node.bounds.height, node.scrollContentHeight)}px`; }
@@ -383,17 +425,41 @@ export class BrowserUiBackend {
   }
 
   private replaceChildrenIfChanged(parent: HTMLElement, children: HTMLElement[]) {
-    const current = Array.from(parent.children);
-    if (current.length === children.length && current.every((child, index) => child === children[index])) return;
-    parent.replaceChildren(...children);
+    // A child already in place is never detached: detaching a field takes its
+    // focus and ends the player's edit half-typed.
+    const wanted = new Set(children);
+    for (const child of Array.from(parent.children)) if (!wanted.has(child as HTMLElement)) child.remove();
+    children.forEach((child, index) => {
+      if (parent.children[index] !== child) parent.insertBefore(child, parent.children[index] ?? null);
+    });
   }
 
   private dispatchValue(element: NodeElement, value?: string) {
     const action = enabledNodeOf(element)?.action;
     if (!action) return;
-    this.dispatchBrowserAction({ name: action.name, value: value === undefined ? action.value : appendActionValue(action.value, value) });
+    const answer = this.send({ name: action.name, value: value === undefined ? action.value : appendActionValue(action.value, value) });
+    element.unanswered = (element.unanswered ?? 0) + 1;
+    // A failed answer is still an answer: the control follows the app again.
+    const answered = () => { element.unanswered! -= 1; };
+    Promise.resolve(answer).then(answered, answered);
   }
-  private dispatchDoubleClick(element: NodeElement) { const action = enabledNodeOf(element)?.doubleClickAction; if (action) this.dispatchBrowserAction(action); }
+  private dispatchDoubleClick(element: NodeElement) { const action = enabledNodeOf(element)?.doubleClickAction; if (action) this.send(action); }
+
+  // The one way out for every action. Typed text goes first: a control can be
+  // used without taking focus from the field, as a tap on a phone can, and
+  // Save has to find the name that was typed.
+  private send(action: Action) {
+    this.sendDraft();
+    return this.dispatchBrowserAction(action);
+  }
+
+  private sendDraft() {
+    const element = this.draft;
+    if (!element) return;
+    this.draft = undefined;
+    this.dispatchValue(element, element.querySelector("input")!.value);
+  }
+
   private dispatchDrag(action: Action, delta: number) {
     const separator = action.value.lastIndexOf(":");
     const prefix = separator < 0 ? "" : action.value.slice(0, separator + 1);
@@ -415,7 +481,7 @@ export class BrowserUiBackend {
     this.pendingDrags.clear();
     for (const drag of drags) {
       if (Math.abs(drag.delta) < 0.001) continue;
-      this.dispatchBrowserAction({ name: drag.action.name, value: `${drag.action.value}${drag.delta}` });
+      this.send({ name: drag.action.name, value: `${drag.action.value}${drag.delta}` });
     }
   }
 

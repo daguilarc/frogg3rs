@@ -344,27 +344,168 @@ test("appends control values to action prefixes without losing option ids", asyn
   ]);
 });
 
-test("dispatches each generic text input event with one separator-appended value", async ({ page }) => {
-  const draftFrame = makeCommandBuffer([
-    { id: "root", kind: NodeKind.Root, bounds: [0, 0, 200, 80], children: ["draft"] },
-    { id: "draft", kind: NodeKind.TextField, bounds: [0, 0, 160, 24], text: "",
-      action: { name: "generic.rename_draft", value: "0:6d616e75616c" } },
-  ]);
+// Records every action, and answers each only when the test says so, the way
+// the runtime answers a queued request some time after the control was used.
+async function openWithHeldAnswers(page: Page, bytes: ArrayBuffer) {
   await page.goto("http://127.0.0.1:4173/public/index.html");
-  await page.evaluate(async (bytes) => {
+  await page.evaluate(async (initial) => {
     const { BrowserUiBackend } = await import("../dist/src/" + "ui.js");
-    const browserWindow = window as unknown as { actions: unknown[] };
-    browserWindow.actions = [];
-    const backend = new BrowserUiBackend(document.querySelector("#synth-root")!, (action: unknown) => browserWindow.actions.push(action));
-    backend.renderFrame(new Uint8Array(bytes).buffer);
-  }, Array.from(new Uint8Array(draftFrame)));
-  await page.locator('[data-synth-node-id="draft"] input').pressSequentially("abc");
-  const dispatched = await page.evaluate(() => (window as unknown as { actions: unknown[] }).actions);
-  expect(dispatched).toEqual([
-    { name: "generic.rename_draft", value: "0:6d616e75616c:a" },
-    { name: "generic.rename_draft", value: "0:6d616e75616c:ab" },
-    { name: "generic.rename_draft", value: "0:6d616e75616c:abc" },
+    const held = window as unknown as HeldAnswers;
+    held.actions = [];
+    held.answers = [];
+    held.backend = new BrowserUiBackend(document.querySelector("#synth-root")!, (action: unknown) => {
+      held.actions.push(action);
+      return new Promise<void>((resolve) => { held.answers.push(resolve); });
+    });
+    held.backend.renderFrame(new Uint8Array(initial).buffer);
+  }, Array.from(new Uint8Array(bytes)));
+}
+type HeldAnswers = {
+  actions: unknown[];
+  answers: Array<() => void>;
+  backend: { renderFrame(buffer: ArrayBuffer): void };
+};
+const sentActions = (page: Page) => page.evaluate(() => (window as unknown as HeldAnswers).actions);
+const answerAll = (page: Page) => page.evaluate(async () => {
+  for (const answer of (window as unknown as HeldAnswers).answers.splice(0)) answer();
+  await Promise.resolve();
+});
+const renderBytes = (page: Page, bytes: ArrayBuffer) => page.evaluate((frameBytes) => {
+  (window as unknown as HeldAnswers).backend.renderFrame(new Uint8Array(frameBytes).buffer);
+}, Array.from(new Uint8Array(bytes)));
+
+const editingFrame = (bpm: number, output: string) => makeCommandBuffer([
+  { id: "root", kind: NodeKind.Root, bounds: [0, 0, 320, 160], children: ["cc", "bpm", "output"] },
+  { id: "cc", kind: NodeKind.TextField, bounds: [0, 0, 160, 24], text: "12",
+    action: { name: "mapping.value", value: "0:encoders:2:1" } },
+  { id: "bpm", kind: NodeKind.Slider, bounds: [0, 40, 300, 40], text: " BPM", value: bpm, minValue: 30, maxValue: 300, step: 1,
+    action: { name: "tempo", value: "" } },
+  { id: "output", kind: NodeKind.ComboBox, bounds: [0, 100, 160, 24], selectedOption: output,
+    options: [{ id: "default", label: "System Default" }, { id: "usb", label: "USB" }], action: { name: "output", value: "" } },
+]);
+
+test("sends a text field once, when it is finished", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const field = page.locator('[data-synth-node-id="cc"] input');
+  await field.selectText();
+  await field.pressSequentially("74");
+  expect(await sentActions(page)).toEqual([]);
+  await field.press("Enter");
+  await expect(field).not.toBeFocused();
+  expect(await sentActions(page)).toEqual([{ name: "mapping.value", value: "0:encoders:2:1:74" }]);
+
+  // Leaving the field finishes an edit too, and a visit that types nothing
+  // sends nothing.
+  await field.selectText();
+  await field.pressSequentially("80");
+  await field.blur();
+  await field.focus();
+  await field.blur();
+  expect(await sentActions(page)).toEqual([
+    { name: "mapping.value", value: "0:encoders:2:1:74" },
+    { name: "mapping.value", value: "0:encoders:2:1:80" },
   ]);
+});
+
+test("sends a waiting text field before another control acts", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const field = page.locator('[data-synth-node-id="cc"] input');
+  await field.selectText();
+  await field.pressSequentially("80");
+  // The selector is used without taking focus from the field, as a tap on a
+  // phone can.
+  await page.locator('[data-synth-node-id="output"] select').evaluate((select: HTMLSelectElement) => {
+    select.value = "usb";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(field).toBeFocused();
+  await field.blur();
+  expect(await sentActions(page)).toEqual([
+    { name: "mapping.value", value: "0:encoders:2:1:80" },
+    { name: "output", value: "usb" },
+  ]);
+});
+
+test("drops a waiting text field whose node is gone", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  await page.locator('[data-synth-node-id="cc"] input').pressSequentially("9");
+  await renderBytes(page, makeCommandBuffer([
+    { id: "root", kind: NodeKind.Root, bounds: [0, 0, 320, 160], children: ["next"] },
+    { id: "next", kind: NodeKind.Button, bounds: [0, 0, 80, 24], label: "Next", action: { name: "next", value: "" } },
+  ]));
+  await page.locator('[data-synth-node-id="next"]').click();
+  expect(await sentActions(page)).toEqual([{ name: "next", value: "" }]);
+});
+
+test("keeps a field being typed in when the page around it changes", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const field = page.locator('[data-synth-node-id="cc"] input');
+  await field.selectText();
+  await field.pressSequentially("7");
+  await renderBytes(page, makeCommandBuffer([
+    { id: "root", kind: NodeKind.Root, bounds: [0, 0, 320, 160], children: ["notice", "cc"] },
+    { id: "notice", kind: NodeKind.Label, bounds: [0, 0, 160, 24], text: "Connected" },
+    { id: "cc", kind: NodeKind.TextField, bounds: [0, 40, 160, 24], text: "12",
+      action: { name: "mapping.value", value: "0:encoders:2:1" } },
+  ]));
+  await expect(field).toBeFocused();
+  await page.keyboard.type("4");
+  await page.keyboard.press("Enter");
+  expect(await sentActions(page)).toEqual([{ name: "mapping.value", value: "0:encoders:2:1:74" }]);
+});
+
+test("sends nothing for typing that was undone", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const field = page.locator('[data-synth-node-id="cc"] input');
+  await field.press("End");
+  await field.pressSequentially("x");
+  await field.press("Backspace");
+  await field.blur();
+  await page.locator('[data-synth-node-id="output"] select').selectOption("usb");
+  expect(await sentActions(page)).toEqual([{ name: "output", value: "usb" }]);
+});
+
+test("a released slider follows the app", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const thumb = page.locator('[data-synth-node-id="bpm"] input');
+  const box = (await thumb.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const dragged = await thumb.inputValue();
+  expect(dragged).not.toBe("120");
+  await answerAll(page);
+  await renderBytes(page, editingFrame(90, "default"));
+  await expect(thumb).toHaveValue(dragged);
+  await page.mouse.up();
+  await answerAll(page);
+  await renderBytes(page, editingFrame(90, "default"));
+  await expect(thumb).toHaveValue("90");
+  await expect(page.locator('[data-synth-node-id="bpm"] output')).toHaveText("90 BPM");
+});
+
+test("an answered selector follows the app", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const output = page.locator('[data-synth-node-id="output"] select');
+  await output.focus();
+  await output.selectOption("usb");
+  await answerAll(page);
+  await expect(output).toBeFocused();
+  await renderBytes(page, editingFrame(120, "default"));
+  await expect(output).toHaveValue("default");
+});
+
+test("an unanswered control keeps the player's value", async ({ page }) => {
+  await openWithHeldAnswers(page, editingFrame(120, "default"));
+  const thumb = page.locator('[data-synth-node-id="bpm"] input');
+  const output = page.locator('[data-synth-node-id="output"] select');
+  await thumb.fill("140");
+  await output.selectOption("usb");
+  await thumb.blur();
+  await output.blur();
+  await renderBytes(page, editingFrame(120, "default"));
+  await expect(thumb).toHaveValue("140");
+  await expect(output).toHaveValue("usb");
 });
 
 const disabledFrame = makeCommandBuffer([
@@ -418,6 +559,7 @@ test("suppresses actions from disabled native controls", async ({ page }) => {
     const field = controlIn("field") as HTMLInputElement;
     field.value = "after";
     field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new Event("change", { bubbles: true }));
     return actions;
   }, Array.from(new Uint8Array(disabledFrame)));
 
@@ -507,30 +649,19 @@ test("keeps dispatching once a previously disabled node becomes enabled", async 
 });
 
 test("preserves focused combo boxes across stale frame refreshes", async ({ page }) => {
-  await page.goto("http://127.0.0.1:4173/public/index.html");
-  await page.evaluate(async (bytes) => {
-    const { BrowserUiBackend } = await import("../dist/src/" + "ui.js");
-    const browserWindow = window as unknown as { backend: InstanceType<typeof BrowserUiBackend> };
-    browserWindow.backend = new BrowserUiBackend(document.querySelector("#synth-root")!);
-    browserWindow.backend.renderFrame(new Uint8Array(bytes).buffer);
-  }, Array.from(new Uint8Array(frame)));
-
-  const snapshot = await page.evaluate((bytes) => {
-    const select = document.querySelector<HTMLSelectElement>('[data-synth-node-id="combo"] select')!;
-    select.focus();
-    select.value = "two";
-    const firstOption = select.options[0];
-    (window as unknown as { firstComboOption: HTMLOptionElement }).firstComboOption = firstOption;
-    const browserWindow = window as unknown as { backend: { renderFrame(buffer: ArrayBuffer): void } };
-    browserWindow.backend.renderFrame(new Uint8Array(bytes).buffer);
-    return {
-      value: select.value,
-      firstOptionPreserved: select.options[0] === (window as unknown as { firstComboOption: HTMLOptionElement }).firstComboOption,
-      optionLabels: Array.from(select.options).map((option) => option.textContent),
-    };
-  }, Array.from(new Uint8Array(frame)));
-
-  expect(snapshot).toEqual({
+  await openWithHeldAnswers(page, frame);
+  const select = page.locator('[data-synth-node-id="combo"] select');
+  await select.focus();
+  await select.evaluate((element: HTMLSelectElement) => {
+    (window as unknown as { firstComboOption: HTMLOptionElement }).firstComboOption = element.options[0];
+  });
+  await select.selectOption("two");
+  await renderBytes(page, frame);
+  expect(await select.evaluate((element: HTMLSelectElement) => ({
+    value: element.value,
+    firstOptionPreserved: element.options[0] === (window as unknown as { firstComboOption: HTMLOptionElement }).firstComboOption,
+    optionLabels: Array.from(element.options).map((option) => option.textContent),
+  }))).toEqual({
     value: "two",
     firstOptionPreserved: true,
     optionLabels: ["One", "Two"],
@@ -831,29 +962,26 @@ test("a slider's readout carries its name after the number, in a frame and mid-d
 });
 
 test("preserves focused edits while a stale frame is rendered", async ({ page }) => {
-  await page.goto("http://127.0.0.1:4173/public/index.html");
-  await page.evaluate(async (bytes) => {
-    const { BrowserUiBackend } = await import("../dist/src/" + "ui.js");
-    const browserWindow = window as unknown as { backend: InstanceType<typeof BrowserUiBackend> };
-    browserWindow.backend = new BrowserUiBackend(document.querySelector("#synth-root")!);
-    browserWindow.backend.renderFrame(new Uint8Array(bytes).buffer);
-  }, Array.from(new Uint8Array(frame)));
-
+  await openWithHeldAnswers(page, frame);
   const slider = page.locator('[data-synth-node-id="slider"] input');
   const field = page.locator('[data-synth-node-id="field"] input');
   await slider.focus();
   await slider.fill("7");
-  await page.evaluate(async (bytes) => {
-    (window as unknown as { backend: { renderFrame(buffer: ArrayBuffer): void } }).backend.renderFrame(new Uint8Array(bytes).buffer);
-  }, Array.from(new Uint8Array(frame)));
+  await renderBytes(page, frame);
   await expect(slider).toHaveValue("7");
 
   await field.focus();
   await field.fill("after");
-  await page.evaluate(async (bytes) => {
-    (window as unknown as { backend: { renderFrame(buffer: ArrayBuffer): void } }).backend.renderFrame(new Uint8Array(bytes).buffer);
-  }, Array.from(new Uint8Array(frame)));
+  await renderBytes(page, frame);
   await expect(field).toHaveValue("after");
+  // Finishing the edit does not expose it to a frame built before the app
+  // heard of it.
+  await field.blur();
+  await renderBytes(page, frame);
+  await expect(field).toHaveValue("after");
+  await answerAll(page);
+  await renderBytes(page, frame);
+  await expect(field).toHaveValue("before");
 });
 
 test("fills explicit draw bounds without changing whole-canvas fills", async ({ page }) => {
