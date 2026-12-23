@@ -16,25 +16,32 @@
 namespace synth_froggers_test {
 
 // A latch a test releases to let a held sink call go on.
-struct Gate {
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool released = false;
-    bool entered = false;
+class Gate {
+public:
     void Release() {
         {
-            const std::lock_guard<std::mutex> lock(mutex);
-            released = true;
+            const std::lock_guard<std::mutex> lock(mutex_);
+            released_ = true;
         }
-        cv.notify_all();
+        cv_.notify_all();
     }
     // Marks the caller as arrived, then holds it until Release().
     void EnterAndWait() {
-        std::unique_lock<std::mutex> lock(mutex);
-        entered = true;
-        cv.notify_all();
-        cv.wait(lock, [this] { return released; });
+        std::unique_lock<std::mutex> lock(mutex_);
+        entered_ = true;
+        cv_.wait(lock, [this] { return released_; });
     }
+    // Whether a caller has arrived, read under the lock that marks it.
+    bool Entered() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return entered_;
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool released_ = false;
+    bool entered_ = false;
 };
 
 // Wraps the real file sink and refuses once `limitBytes` have been accepted, as

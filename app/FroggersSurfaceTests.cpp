@@ -3980,10 +3980,10 @@ TEST_CASE(arming_while_a_take_drains_hands_over_both_in_order) {
     RunBlocksUntil(rig, [&] { return app.RecordEnding() == synth_froggers::FroggersTakeRecorder::Ending::DiskFull; });
     // The audio thread disarms on its next block, and the engine's tick after
     // that queues the ended take; its writer is then held in Close().
-    RunBlocksUntil(rig, [&] { return !app.RecordArmed() && closeGate->entered; });
+    RunBlocksUntil(rig, [&] { return !app.RecordArmed() && closeGate->Entered(); });
     rig.RunBlocks(2);
     REQUIRE_TRUE(!app.RecordArmed());
-    REQUIRE_TRUE(closeGate->entered);
+    REQUIRE_TRUE(closeGate->Entered());
     REQUIRE_TRUE(exportedFiles.empty());  // it is still draining
     REQUIRE_TRUE(app.TestLiveWriterThreads() == 1);
 
