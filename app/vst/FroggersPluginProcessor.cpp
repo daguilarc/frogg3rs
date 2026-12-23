@@ -257,8 +257,7 @@ FroggersPluginProcessor::FroggersPluginProcessor(synth::RuntimeDataPaths dataPat
     // (MidiConnectionManager.hpp's class comment): the will-rebuild callback
     // detaches every row's forwarding processor before the engine destroys
     // midiProcessors_, and the rebuilt callback resizes/reinstalls it
-    // afterward, then notifies the Controllers-page binding a host installs
-    // through SetMidiProcessorsRebuiltHook().
+    // afterward.
 
     // PatchManager is the only requester of a serialized snapshot (Save,
     // Save As and this class's own DAW session-state snapshot all flow

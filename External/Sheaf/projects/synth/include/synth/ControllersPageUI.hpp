@@ -1188,6 +1188,13 @@ public:
         return m_statusText;
     }
 
+    // The message reports the last thing done on this visit to the page, so
+    // whoever shows the page again starts it afresh.
+    void ResetStatus()
+    {
+        SetStatus(kReadyStatus);
+    }
+
     std::uint64_t TreeRevision() const
     {
         return m_treeRevision;
@@ -1240,6 +1247,9 @@ private:
     // and finds the row they started from no longer matches.
     static constexpr const char* kControllerRecordChangedStatus =
         "Refused: controller record changed; refresh and try again";
+    // Nothing done on the page yet.
+    static constexpr const char* kReadyStatus = "Ready";
+
     // Set by `Commit` when the host accepts an edit but the runtime
     // configuration save that follows it fails; the edit stays committed.
     static constexpr const char* kRuntimeConfigSaveFailedStatus =
@@ -2978,7 +2988,7 @@ private:
     MidiDeviceList m_devices;
     WizardDiscovery m_discovery;
     ui::Bounds m_contentBounds{0.0f, 0.0f, 640.0f, 480.0f};
-    std::string m_statusText = "Ready";
+    std::string m_statusText = kReadyStatus;
     std::string m_addPresetId;
     std::map<std::string, std::string> m_renameDrafts;
     bool m_dirty = true;

@@ -4093,6 +4093,64 @@ TEST_CASE(file_page_load_applies_sound_and_rows_and_writes_no_configuration) {
               << " to this instance, writing nothing outside patches/.\n";
 }
 
+// The open Controllers page draws the rows a restored project brings, and an
+// edit there starts from them. Both rows' ports are connected, so neither the
+// row count nor any port's status gives the change away.
+TEST_CASE(open_controllers_page_follows_a_restored_row) {
+    FakeMidiDeviceAccess sourceAccess;
+    const std::size_t sourcePair = sourceAccess.AddPair("APC40", "apc40.in", "apc40.out");
+    frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("page_follows_source"), sourceAccess.Access());
+    sourceAccess.sender = source.ContextForTest().midiSender;
+    AddControllerRow(source, sourceAccess, sourcePair, "froggers.apc40.generic", "Restored");
+    source.setRateAndBufferSizeDetails(48000.0, 256);
+    source.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    PumpAndSettle(source, buffer, midi);
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+    source.releaseResources();
+
+    FakeMidiDeviceAccess access;
+    const std::size_t twisterPair = access.AddPair("Midi Fighter Twister", "twister.in", "twister.out");
+    access.AddPair("APC40", "apc40.in", "apc40.out");
+    frogg3rs_vst::FroggersPluginProcessor processor(ScratchDataPaths("page_follows_target"), access.Access());
+    access.sender = processor.ContextForTest().midiSender;
+    AddControllerRow(processor, access, twisterPair, "froggers.twister", "Before");
+    processor.setRateAndBufferSizeDetails(48000.0, 256);
+    processor.prepareToPlay(48000.0, 256);
+
+    frogg3rs_vst::FroggersPluginServices services(processor);
+    synth::runtime_ui::RuntimeMainComponent<synth_froggers::FroggersApp, frogg3rs_vst::FroggersPluginServices>
+        mainComponent(processor.GetEngine().Application(), services, PluginPages());
+    mainComponent.DispatchAction(synth::ui::Action::Named(synth::runtime_ui::Actions::kSidebarControllers));
+    const auto firstRow = [&mainComponent] {
+        mainComponent.Refresh();
+        const synth::ui::NodeTree tree = mainComponent.BuildTree();
+        for (const synth::ui::Node& node : tree.nodes) {
+            if (node.id.value == synth::runtime_ui::NodeIds::ControllerName(0)) {
+                return node.text;
+            }
+        }
+        return std::string();
+    };
+    REQUIRE_TRUE(firstRow() == "Before");
+
+    processor.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    PumpAndSettle(processor, buffer, midi);
+    REQUIRE_TRUE(firstRow() == "Restored");
+
+    mainComponent.DispatchAction(
+        synth::ui::Action::WithValue(synth::runtime_ui::Actions::kEndpointSelect, "0:output:none"));
+    const synth::MidiInstrumentConfig after = processor.GetEngine().InstrumentSnapshot();
+    REQUIRE_TRUE(after.controllers.size() == 1);
+    REQUIRE_TRUE(after.controllers[0].name == "Restored");
+    REQUIRE_TRUE(!after.controllers[0].output.IsConfigured());
+
+    processor.releaseResources();
+    std::cout << "  [controllers page] the open page followed the restored row, and the edit kept it.\n";
+}
+
 TEST_CASE(file_page_new_returns_every_parameter_to_default) {
     // Baseline: a fresh processor's own default values, one per host
     // parameter, in construction order.

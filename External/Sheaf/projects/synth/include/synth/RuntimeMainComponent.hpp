@@ -756,6 +756,10 @@ private:
             {
                 return;
             }
+            if (currentPage_ != RuntimeMainPage::Controllers)
+            {
+                controllersSurface_.ResetStatus();
+            }
             ShowPage(RuntimeMainPage::Controllers);
         }
         else if (action.name == Actions::kSidebarSync)

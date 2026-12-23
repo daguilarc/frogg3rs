@@ -9,8 +9,7 @@
 //     manager_->OnMidiProcessorsWillRebuild() (detaching every controller's
 //     forwarding processor before the engine destroys the current MIDI
 //     processor chain) and the rebuilt callback to
-//     manager_->OnInstrumentRebuilt() then, if installed, the host's own
-//     rebuilt hook (SetMidiProcessorsRebuiltHook, below) -- both wired here,
+//     manager_->OnInstrumentRebuilt() -- both wired here,
 //     before the host ever calls engine.Initialize(), which is required by
 //     MidiConnectionManager's own forwarding-processor-swap contract
 //     (MidiConnectionManager.hpp's class doc comment).
@@ -38,7 +37,6 @@
 
 #include "MidiConnectionManager.hpp"
 
-#include <functional>
 #include <memory>
 #include <utility>
 
@@ -52,12 +50,7 @@ public:
         : engine_(engine)
         , manager_(std::make_unique<MidiConnectionManager<App>>(engine, midiEpoch, std::move(access))) {
         engine_.SetMidiProcessorsWillRebuildCallback([this] { manager_->OnMidiProcessorsWillRebuild(); });
-        engine_.SetMidiProcessorsRebuiltCallback([this] {
-            manager_->OnInstrumentRebuilt();
-            if (rebuiltHook_) {
-                rebuiltHook_();
-            }
-        });
+        engine_.SetMidiProcessorsRebuiltCallback([this] { manager_->OnInstrumentRebuilt(); });
     }
 
     ~EngineMidiConnections() {
@@ -81,17 +74,9 @@ public:
 
     MidiConnectionManager<App>& MidiConnections() { return *manager_; }
 
-    // Installs the host's rebuild-notification hook -- invoked at the end
-    // of every MIDI-processor rebuild, right after manager_->OnInstrumentRebuilt()
-    // has already reopened/reconciled every slot's connections. See
-    // Runtime<App>::SetMidiProcessorsRebuiltHook's own doc comment for the
-    // Controllers-page dirty-tracking rationale this hook exists for.
-    void SetMidiProcessorsRebuiltHook(std::function<void()> hook) { rebuiltHook_ = std::move(hook); }
-
 private:
     synth::Engine<App>& engine_;
     std::unique_ptr<MidiConnectionManager<App>> manager_;
-    std::function<void()> rebuiltHook_;
 };
 
 }  // namespace synth_runtime

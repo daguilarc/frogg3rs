@@ -22,10 +22,10 @@
 // calls into midiConnections_ to open/close a device itself: every device
 // combo change writes through
 // synth::MidiConfigViewModel::SetEndpointRef and commits via
-// engine.EditInstrument, exactly like every other edit on that page; the
-// rebuilt callback below (SetMidiProcessorsRebuiltHook) is what lets the
-// page notice ANY runtime-config/instrument change -- including a
-// reconcile-driven ref rewrite -- and re-derive its view model.
+// engine.EditInstrument, exactly like every other edit on that page; the page
+// notices ANY change to the live rows -- including a reconcile-driven ref
+// rewrite -- by comparing Engine::InstrumentRevision() at each refresh
+// (ControllersPageBinding::Refresh).
 //
 // Audio device selection: the actual switch
 // (AudioDeviceSetup mutation, setAudioDeviceSetup, logging) is implemented
@@ -65,7 +65,7 @@
 // WRITES (device selection,
 // mapping edits, adding a controller) go through
 // synth::MidiConfigViewModel + engine.EditInstrument instead (see the
-// paragraph above and SetMidiProcessorsRebuiltHook's doc comment below).
+// paragraph above).
 
 #include "synth/EngineRateHost.hpp"
 #include "synth/AppConcepts.hpp"
@@ -365,22 +365,6 @@ public:
     // mirrors AudioPanel::SyncSelection's old contract). Cleared the same
     // way as the status hook.
     void SetAudioSyncHook(std::function<void()> hook) { audioSyncHook_ = std::move(hook); }
-
-    // Installs the Controllers page's rebuild-notification hook: invoked at the end of
-    // engine_.SetMidiProcessorsRebuiltCallback's lambda (constructor, above),
-    // i.e. on EVERY MIDI-processor rebuild -- not just ones the Controllers page's
-    // own edits triggered. This is what closes the "missed instrument
-    // changes" gap: runtime-config or any other engine-driven edit path that
-    // changes controller mappings/names/kinds also rebuilds MIDI processors and
-    // fires this hook, so the Controllers page can mark itself dirty regardless of
-    // who caused the rebuild. Re-entrancy: when
-    // the Controllers page's OWN Commit() is what triggered this rebuild, the hook
-    // still fires and sets dirty_ again -- harmless, since dirty_ is a plain
-    // idempotent bool the page already sets itself in Commit() (see
-    // ControllersPageUI.hpp's Commit() doc comment). Cleared the same way as
-    // the audio hooks (an empty std::function on page teardown), via
-    // JuceRuntimeMainServices's destructor.
-    void SetMidiProcessorsRebuiltHook(std::function<void()> hook) { midiConnections_->SetMidiProcessorsRebuiltHook(std::move(hook)); }
 
     // The Audio page's output combo onChange target (semantics
     // unchanged from the deleted AudioPanel::onOutputSelected path): the

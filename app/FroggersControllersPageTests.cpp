@@ -11,18 +11,24 @@
 // every section/group the resulting slots offer accepts an Add or Block
 // through the same view-model calls the Controllers page itself dispatches.
 
+#include "Froggers.hpp"
 #include "FroggersMidiCatalog.hpp"
 
 #include "synth/ControllerWizard.hpp"
+#include "synth/ControllersPageBinding.hpp"
 #include "synth/ControllersPageUI.hpp"
+#include "synth/Engine.hpp"
 #include "synth/MidiConfigViewModel.hpp"
 #include "synth/MidiController.hpp"
+#include "synth/browser/BrowserRuntime.hpp"
 
 #ifdef JUCE_MAJOR_VERSION
 #error "Froggers Controllers page tests must not see JUCE headers"
 #endif
 
 #include <algorithm>
+#include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -802,6 +808,208 @@ TEST_CASE(a_second_unnamed_port_device_is_not_offered_the_twister_preset) {
         inputUnmatched = inputUnmatched || unmatched.name == bareIn;
     }
     REQUIRE_TRUE(inputUnmatched);
+}
+
+// The browser runtime over the real app and a scratch data root, driven the
+// way the page drives it: blocks, message ticks, dispatched actions and, when
+// `midiAccess` is set, the endpoint poll that only runs with Web MIDI access.
+class BrowserHost {
+public:
+    BrowserHost(const std::filesystem::path& root, const char* configFile, bool midiAccess)
+        : root_(root), midiAccess_(midiAccess) {
+        std::filesystem::create_directories(root_ / "patches");
+        runtime_->SetRuntimeDataPaths(synth::RuntimeDataPaths::FromRoots(root_, root_ / "patches", root_ / "logs",
+                                                                         root_ / configFile));
+        runtime_->Start();
+        runtime_->Prepare(48000.0, kFrames);
+    }
+    ~BrowserHost() { runtime_->Stop(); }
+
+    void Do(const char* action, std::string value = "") {
+        runtime_->DispatchAction(action, std::move(value));
+        float* outputs[2] = {left_.data(), right_.data()};
+        for (int block = 0; block < 40; ++block) {
+            nowMicros_ += 2667;
+            runtime_->Process(outputs, 2, kFrames, nowMicros_);
+            runtime_->MessageTick(nowMicros_);
+        }
+        if (midiAccess_) {
+            PollEndpoints();
+            runtime_->MessageTick(nowMicros_);
+        }
+    }
+
+    // Saves a patch named `patch` holding one Twister row named `row`, both of
+    // whose ports are `port`.
+    void SavePatchWithRow(const char* patch, const std::string& row, const std::string& port) {
+        const auto registry = synth::MakeControllerWizardRegistry(synth_froggers::FroggersMidiCatalog());
+        synth::MidiControllerSlot slot = GenerateCatalogSlots(registry).front();
+        slot.name = row;
+        slot.input = slot.output = {.identifier = port, .name = port};
+        runtime_->Engine().EditInstrument([&](synth::MidiInstrumentConfig& live) {
+            live.controllers.assign(1, slot);
+        });
+        Do(synth::runtime_ui::Actions::kFileConfirmedSaveAs, PatchPath(patch));
+    }
+
+    std::string PatchPath(const char* patch) const { return (root_ / "patches" / patch).string(); }
+
+    // The name the page draws for its first row, or "" when it draws no row.
+    std::string FirstRowOnPage() { return TextOnPage(synth::runtime_ui::NodeIds::ControllerName(0)); }
+
+    std::string TextOnPage(const std::string& id) {
+        const synth_browser::DecodedCommandBuffer frame =
+            synth_browser::DecodeCommandBuffer(runtime_->BuildUiFrame().bytes);
+        for (const synth_browser::DecodedNode& node : frame.nodes) {
+            if (node.id == id) {
+                return node.text.empty() ? node.label : node.text;
+            }
+        }
+        return "";
+    }
+
+    synth::MidiInstrumentConfig LiveRows() { return runtime_->Engine().InstrumentSnapshot(); }
+
+private:
+    static constexpr std::size_t kFrames = 128;
+    using Runtime = synth_browser::Runtime<synth_froggers::FroggersApp>;
+    using Bridge = synth_browser::BrowserMidiBridge<synth::Engine<synth_froggers::FroggersApp>>;
+
+    void PollEndpoints() {
+        std::vector<Bridge::Endpoint> endpoints;
+        for (const char* port : {"port-a", "port-b"}) {
+            endpoints.push_back({port, port, Bridge::EndpointKind::Input});
+            endpoints.push_back({port, port, Bridge::EndpointKind::Output});
+        }
+        runtime_->SubmitMidiEndpoints(endpoints);
+        while (runtime_->DequeueMidiAction().has_value()) {
+        }
+    }
+
+    std::filesystem::path root_;
+    bool midiAccess_ = false;
+    std::unique_ptr<Runtime> runtime_ = std::make_unique<Runtime>();
+    std::vector<float> left_ = std::vector<float>(kFrames);
+    std::vector<float> right_ = std::vector<float>(kFrames);
+    std::uint64_t nowMicros_ = 1000;
+};
+
+std::filesystem::path PatchesWithRowsAAndB(const char* name, bool midiAccess) {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "froggers-controllers-page-tests" / name;
+    std::filesystem::remove_all(root);
+    BrowserHost maker(root, "maker.json", midiAccess);
+    maker.SavePatchWithRow("a", "Row A", "port-a");
+    maker.SavePatchWithRow("b", "Row B", "port-b");
+    return root;
+}
+
+// ---------------------------------------------------------------------------
+// browser_controllers_page_follows_a_loaded_patch
+// ---------------------------------------------------------------------------
+// Both patches hold one row with both ports connected, so neither the row
+// count nor any port's status tells the page that the rows changed.
+TEST_CASE(browser_controllers_page_follows_a_loaded_patch) {
+    const std::filesystem::path root = PatchesWithRowsAAndB("follows", true);
+    BrowserHost host(root, "config.json", true);
+    host.Do(synth::runtime_ui::Actions::kFileConfirmedLoad, host.PatchPath("a"));
+    host.Do(synth::runtime_ui::Actions::kSidebarControllers);
+    REQUIRE_TRUE(host.FirstRowOnPage() == "Row A");
+
+    host.Do(synth::runtime_ui::Actions::kFileConfirmedLoad, host.PatchPath("b"));
+    REQUIRE_TRUE(host.LiveRows().controllers.at(0).name == "Row B");
+    const std::string shown = host.FirstRowOnPage();
+
+    // The edit runs whatever the page shows, so a stale page is seen
+    // overwriting the loaded rows and not only drawing the wrong name.
+    host.Do(synth::runtime_ui::Actions::kEndpointSelect, "0:output:none");
+    const synth::MidiInstrumentConfig after = host.LiveRows();
+    std::cout << "  page showed '" << shown << "' after loading b; the edit left '" << after.controllers.at(0).name
+              << "' live\n";
+    REQUIRE_TRUE(after.controllers.size() == 1);
+    REQUIRE_TRUE(after.controllers.at(0).name == "Row B");
+    REQUIRE_TRUE(after.controllers.at(0).input.name == "port-b");
+    REQUIRE_TRUE(!after.controllers.at(0).output.IsConfigured());
+    REQUIRE_TRUE(shown == "Row B");
+}
+
+// ---------------------------------------------------------------------------
+// browser_controllers_page_shows_patch_rows_without_midi_access
+// ---------------------------------------------------------------------------
+TEST_CASE(browser_controllers_page_shows_patch_rows_without_midi_access) {
+    const std::filesystem::path root = PatchesWithRowsAAndB("no_midi", false);
+    BrowserHost host(root, "config.json", false);
+    // With no patch recorded the launch opens the newest one, whose row is
+    // live before any load.
+    host.Do(synth::runtime_ui::Actions::kSidebarControllers);
+    REQUIRE_TRUE(host.FirstRowOnPage() == host.LiveRows().controllers.at(0).name);
+    for (const char* patch : {"a", "b"}) {
+        host.Do(synth::runtime_ui::Actions::kFileConfirmedLoad, host.PatchPath(patch));
+        const std::string expected = patch == std::string("a") ? "Row A" : "Row B";
+        REQUIRE_TRUE(host.LiveRows().controllers.at(0).name == expected);
+        REQUIRE_TRUE(host.FirstRowOnPage() == expected);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// controllers_page_message_does_not_outlast_the_visit
+// ---------------------------------------------------------------------------
+// "Deleted controller" under a patch loaded since would seem to be about it.
+TEST_CASE(controllers_page_message_does_not_outlast_the_visit) {
+    using namespace synth::runtime_ui;
+    const std::filesystem::path root = PatchesWithRowsAAndB("message", true);
+    BrowserHost host(root, "config.json", true);
+    host.Do(Actions::kFileConfirmedLoad, host.PatchPath("a"));
+    host.Do(Actions::kSidebarControllers);
+    REQUIRE_TRUE(host.TextOnPage(NodeIds::kStatus) == "Ready");
+    host.Do(Actions::kControllerDelete, NodeIds::ControllerActionToken(0, "Row A"));
+    REQUIRE_TRUE(host.TextOnPage(NodeIds::kStatus) == "Deleted controller");
+    host.Do(Actions::kSidebarControllers);  // already here: the message stays
+    REQUIRE_TRUE(host.TextOnPage(NodeIds::kStatus) == "Deleted controller");
+
+    host.Do(Actions::kSidebarFile);
+    host.Do(Actions::kFileConfirmedLoad, host.PatchPath("b"));
+    host.Do(Actions::kSidebarControllers);
+    REQUIRE_TRUE(host.FirstRowOnPage() == "Row B");
+    REQUIRE_TRUE(host.TextOnPage(NodeIds::kStatus) == "Ready");
+}
+
+// ---------------------------------------------------------------------------
+// a_row_change_passes_the_focus_hold
+// ---------------------------------------------------------------------------
+// The binding every host shares, over a live engine, with the page told that
+// one of its controls has keyboard focus.
+TEST_CASE(a_row_change_passes_the_focus_hold) {
+    auto engine = std::make_unique<synth::Engine<synth_froggers::FroggersApp>>([] { return std::uint64_t{0}; });
+    engine->Initialize();
+    synth::runtime_ui::ControllersPageBinding<synth::Engine<synth_froggers::FroggersApp>> binding(*engine);
+    synth::MidiConnectionState ports;
+    synth::runtime_ui::ControllersPageSurface page(
+        binding.MakeCallbacks([] {}, [&ports] { return ports; }, [] { return true; }));
+    const auto registry = synth::MakeControllerWizardRegistry(synth_froggers::FroggersMidiCatalog());
+    synth::MidiControllerSlot slot = GenerateCatalogSlots(registry).front();
+    const auto setRow = [&](const char* name) {
+        slot.name = name;
+        engine->EditInstrument([&](synth::MidiInstrumentConfig& live) { live.controllers.assign(1, slot); });
+    };
+
+    ports.controllers.resize(1);
+    setRow("Row A");
+    binding.Refresh(page);
+    REQUIRE_TRUE(page.ViewModel().Controllers().at(0).name == "Row A");
+
+    bool focused = true;
+    page.SetFocusGuard([&focused] { return focused; });
+    ports.controllers[0].input.status = synth::MidiEndpointStatus::Online;
+    binding.Refresh(page);
+    REQUIRE_TRUE(page.ViewModel().Controllers().at(0).inputStatus != synth::MidiEndpointStatus::Online);
+    focused = false;
+    binding.Refresh(page);
+    REQUIRE_TRUE(page.ViewModel().Controllers().at(0).inputStatus == synth::MidiEndpointStatus::Online);
+
+    focused = true;
+    setRow("Row B");
+    binding.Refresh(page);
+    REQUIRE_TRUE(page.ViewModel().Controllers().at(0).name == "Row B");
 }
 
 }  // namespace

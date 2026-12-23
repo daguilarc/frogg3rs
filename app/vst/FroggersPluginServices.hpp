@@ -52,15 +52,7 @@ public:
               processor_.GetEngine(),
               [this](const char* action, const synth::PatchCommandResult& result) {
                   NotifyAfterFileCommand(action, result);
-              })) {
-        // Mirrors JuceRuntimeMainServices::SetMidiProcessorsRebuiltHook's own
-        // wiring over Runtime<App>: every MIDI-processor rebuild, not just
-        // this page's own edits, leaves the Controllers page's device
-        // discovery and instrument snapshot stale until the next Refresh().
-        processor_.SetMidiProcessorsRebuiltHook([this] { controllersBinding_.MarkInstrumentRebuilt(); });
-    }
-
-    ~FroggersPluginServices() { processor_.SetMidiProcessorsRebuiltHook({}); }
+              })) {}
 
     FroggersPluginServices(const FroggersPluginServices&) = delete;
     FroggersPluginServices& operator=(const FroggersPluginServices&) = delete;

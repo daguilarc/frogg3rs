@@ -452,23 +452,15 @@ public:
     // setValueNotifyingHost() traffic rather than a bespoke counter here.
 
     // -- Plugin services seam -------------------------------------------------
-    // The three accessors a Controllers/File-page host binding needs, the
-    // same shape Runtime<App>'s own GetEngine()/MidiConnections()/
-    // SetMidiProcessorsRebuiltHook() give JuceRuntimeMainServices
-    // (Runtime.hpp).
+    // The two accessors a Controllers/File-page host binding needs, the same
+    // shape Runtime<App>'s own GetEngine()/MidiConnections() give
+    // JuceRuntimeMainServices (Runtime.hpp).
     synth::Engine<synth_froggers::FroggersApp>& GetEngine() { return engine_; }
 
     // The per-row MIDI connection owner: a Controllers-page binding reads
     // its State()/EnumerateNow() to render device combos and status dots,
     // the same way it reads Runtime<App>'s own MidiConnections().
     synth_runtime::MidiConnectionManager<synth_froggers::FroggersApp>& MidiConnections() { return midiConnections_->MidiConnections(); }
-
-    // Installs the Controllers-page binding's rebuild-notification hook,
-    // invoked at the end of the engine's rebuilt callback (EngineMidiConnections's
-    // own constructor wires this) right after OnInstrumentRebuilt() -- every
-    // MIDI-processor rebuild, not just the page's own edits, mirroring
-    // Runtime<App>::SetMidiProcessorsRebuiltHook's own doc comment.
-    void SetMidiProcessorsRebuiltHook(std::function<void()> hook) { midiConnections_->SetMidiProcessorsRebuiltHook(std::move(hook)); }
 
     // Tells the host this instance changed something other than a
     // juce::AudioProcessorParameter's own value -- a controller row commit,

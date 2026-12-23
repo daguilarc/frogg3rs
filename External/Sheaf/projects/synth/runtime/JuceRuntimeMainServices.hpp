@@ -30,16 +30,12 @@ public:
             audioStatus_ = text.toStdString();
         });
         runtime_.SetAudioSyncHook([this] { audioSyncPending_ = true; });
-        runtime_.SetMidiProcessorsRebuiltHook([this] {
-            controllersBinding_.MarkInstrumentRebuilt();
-        });
     }
 
     ~JuceRuntimeMainServices()
     {
         runtime_.SetAudioStatusHook({});
         runtime_.SetAudioSyncHook({});
-        runtime_.SetMidiProcessorsRebuiltHook({});
     }
 
     JuceRuntimeMainServices(const JuceRuntimeMainServices&) = delete;

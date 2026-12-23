@@ -1,7 +1,7 @@
 #pragma once
 
-// The Controllers page's engine-derived callbacks, discovery cache and dirty
-// flags, shared by JuceRuntimeMainServices, BrowserRuntimeMainServices and a
+// The Controllers page's engine-derived callbacks, discovery cache and check
+// for changed controller rows, shared by JuceRuntimeMainServices, BrowserRuntimeMainServices and a
 // plugin host. EngineType is a template parameter, never Engine<App> spelled
 // out, so this header stays free of the concrete engine's own dependencies.
 
@@ -11,7 +11,9 @@
 #include "synth/MidiConfigViewModel.hpp"
 #include "synth/MidiReconcile.hpp"
 
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -42,9 +44,6 @@ public:
             engine_.EditInstrument([&instrument](MidiInstrumentConfig& current) {
                 current = std::move(instrument);
             });
-            discoveryCache_.UpdateInstrumentSnapshot(engine_.InstrumentSnapshot());
-            controllersDirty_ = true;
-            instrumentSnapshotDirty_ = false;
             return true;
         };
         callbacks.saveRuntimeConfiguration = std::move(saveRuntimeConfiguration);
@@ -58,15 +57,6 @@ public:
         return callbacks;
     }
 
-    // The engine rebuilt its MIDI processors out from under this page: the
-    // device discovery it shows and the instrument snapshot it reads at the
-    // next Refresh() are both stale.
-    void MarkInstrumentRebuilt()
-    {
-        controllersDirty_ = true;
-        instrumentSnapshotDirty_ = true;
-    }
-
     bool HasDeviceList() const
     {
         return discoveryCache_.HasDeviceList();
@@ -77,28 +67,33 @@ public:
         discoveryCache_.UpdateDeviceList(std::move(devices));
     }
 
+    // Any change to the live rows since the last call -- this page's own
+    // commit, a loaded patch, a restored project, a port reference the
+    // reconcile rewrote -- is read here from the engine's revision, so no host
+    // has to report it. Keyboard focus does not hold such a change back: every
+    // edit on the page starts from the rows it last read, so editing rows the
+    // engine has replaced would put the old ones back. Focus still holds back
+    // a refresh that only a port's status asks for.
     void Refresh(ControllersPageSurface& surface)
     {
+        const std::uint64_t revision = engine_.InstrumentRevision();
+        const bool rowsChanged = seenRevision_ != revision;
         surface.SetEnumerateDevices(discoveryCache_.DeviceList());
-        if (instrumentSnapshotDirty_)
+        if (rowsChanged)
         {
+            seenRevision_ = revision;
             discoveryCache_.UpdateInstrumentSnapshot(engine_.InstrumentSnapshot());
-            instrumentSnapshotDirty_ = false;
-        }
-        if (controllersDirty_)
-        {
             surface.MarkDirty();
-            controllersDirty_ = false;
         }
         surface.SetDiscovery(discoveryCache_.Discovery());
-        surface.RefreshOnTick();
+        surface.RefreshOnTick(/*respectFocusGuard=*/!rowsChanged);
     }
 
 private:
     EngineType& engine_;
     ControllerWizardDiscoveryCache discoveryCache_;
-    bool controllersDirty_ = true;
-    bool instrumentSnapshotDirty_ = true;
+    // The Engine::InstrumentRevision() last read; empty until the first Refresh().
+    std::optional<std::uint64_t> seenRevision_;
 };
 
 }  // namespace synth::runtime_ui

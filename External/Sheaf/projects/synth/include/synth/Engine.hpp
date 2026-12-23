@@ -993,6 +993,13 @@ public:
         return instrumentConfig_;
     }
 
+    // Advances by one on every EditInstrument() call, the only route that
+    // changes the live instrument once the app runs. A page compares it with
+    // the value it last read to learn that its rows are out of date, rather
+    // than each host separately telling it. Message thread only, like
+    // EditInstrument().
+    std::uint64_t InstrumentRevision() const noexcept { return instrumentRevision_; }
+
     // Post-Init() snapshot (see Initialize()'s binding-order comment, step
     // 4a). Immutable after Initialize() returns. Nothing in this class reads
     // it back today: New's RevertAllToDefault message resets parameters only
@@ -1016,6 +1023,7 @@ public:
             const std::lock_guard<std::mutex> lock(audioDeviceStateMutex_);
             edit(instrumentConfig_);
         }
+        ++instrumentRevision_;
         RebuildMidiProcessors();
         if (midiProcessorsRebuiltCallback_) {
             midiProcessorsRebuiltCallback_();
@@ -1755,6 +1763,8 @@ private:
     // See RuntimeConfigSaveGeneration()'s comment; mutable because
     // SaveRuntimeConfiguration() is const.
     mutable std::atomic<std::uint64_t> runtimeConfigSaveGeneration_{0};
+    // See InstrumentRevision()'s comment.
+    std::uint64_t instrumentRevision_ = 0;
     // The patch version file the player last opened or saved, relative to
     // dataPaths_.patchesRoot: nullopt before LoadRuntimeConfiguration() has
     // run or when a loaded configuration predates this record; empty once
