@@ -162,6 +162,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <span>
@@ -836,9 +837,20 @@ public:
     std::size_t Level() const { return level_; }
     synth::Bank& BankRef() { return *bank_; }
 
+    // Is `encoderId` the open view's Target/Back cell?
+    bool GoesBack(synth::PhysicalEncoderId encoderId) const {
+        return bank_->SelectedParameter() != nullptr &&
+               bank_->VisibleParameter(encoderId) == bank_->SelectedParameter();
+    }
+
     // The app-side level counter. Levels below the cap are Sheaf's
     // native behavior (no app code); the ONLY thing added is refusing to
     // dispatch a press that would open one level deeper than the cap.
+    //
+    // A press here always means "open" or "go back", also when Back() and
+    // Refresh() replay it, so Random Hold is off while Sheaf handles it: with
+    // it on, Sheaf would randomize the pressed cell and leave the view shut.
+    // The operator's own presses under Random Hold go to RandomHoldPress.
     void PressEncoder(synth::PhysicalEncoderId encoderId) {
         if (level_ >= kMaxDrillLevel) {
             // Level cap: only forward a press on the Target/Back cell
@@ -846,8 +858,7 @@ public:
             // call OpenModulationView for THIS level's depth cell's own
             // depths, i.e. one level past the cap, so it is refused: no
             // dispatch at all.
-            if (bank_->SelectedParameter() == nullptr ||
-                bank_->VisibleParameter(encoderId) != bank_->SelectedParameter()) {
+            if (!GoesBack(encoderId)) {
                 return;
             }
         }
@@ -881,9 +892,14 @@ public:
         // parameter's own cell is always physicalLayout.back()) at every
         // drill level alike, since FullPhysicalLayout(*bank_) is the same
         // fixed 16-wide span on every call (this file's own comment above).
-        const bool wasTargetBackPress =
-            selectedBefore != nullptr && bank_->VisibleParameter(encoderId) == selectedBefore;
-        bank_->HandlePress(encoderId, FullPhysicalLayout(*bank_));
+        const bool wasTargetBackPress = GoesBack(encoderId);
+        if (synth::Parameter* const pressed = bank_->VisibleParameter(encoderId)) {
+            synth::ParameterManager& manager = pressed->Group().Manager();
+            const bool randomHeld = manager.RandomHeld();
+            manager.SetRandomHeld(false);
+            bank_->HandlePress(encoderId, FullPhysicalLayout(*bank_));
+            manager.SetRandomHeld(randomHeld);
+        }
         synth::Parameter* const selectedAfter = bank_->SelectedParameter();
         if (selectedAfter == nullptr) {
             if (wasTargetBackPress) {
@@ -919,10 +935,8 @@ public:
             levelEncoders_[level_] = encoderId;
             level_ += 1;
         }
-        // else: selection identity unchanged -- either a held modifier was
-        // applied to the pressed cell (Bank::HandlePress's modifier branch
-        // returns before touching selected_/level state), or the press hit
-        // an empty cell. Level stays exactly where it was either way.
+        // else: selection identity unchanged -- the press hit an empty cell,
+        // and the level stays where it was.
     }
 
     // Back pops exactly ONE level, from any depth -- Sheaf's Bank::Deselect()
@@ -1317,9 +1331,92 @@ inline std::size_t SwapInRandomPick(synth::ParameterManager& manager, std::span<
     return pool[i];
 }
 
-// The shared count/source-selection helper used by all
-// four RandomMod dispatch sites in this file (RandomizeDepthTargets,
-// RandomizePage's drill-in branch, and both RandomizeAll drill-in branches).
+// Draws a new value for one depth, in each scene.
+inline void RandomizeDepthValue(synth::ParameterManager& manager, synth::Parameter& depth, bool randomizeAll) {
+    for (const synth::SceneState& pole : kScenePoles) {
+        const float input = randomizeAll
+            ? DrawGeometricDepthRandomizeInput(manager, depth.TargetKind())
+            : manager.NextRandomValue();
+        // Why a recording gesture gets the drawn value in the same press:
+        //
+        // A gesture stores one destination per parameter in each scene:
+        // where it ends up, not how it moved there. The first relative
+        // change to a parameter outside the gesture (HandleIncDec, which
+        // RandomizeVisibleValue uses) only adds it, at the setting it
+        // already has, and that change itself is discarded. Turning a
+        // knob by hand sends many changes, so losing the first is barely
+        // noticeable. Randomize changes each parameter exactly once, so
+        // the discarded change would be the whole result, and the gesture
+        // would save where everything already was. HandleSetAbsolute adds
+        // the depth and writes its value together. The knobs themselves
+        // already go that way (PressBankWithRandomValue).
+        //
+        // Hold Gesture Select selects a gesture without recording it, and
+        // keeps the rule that the first press only adds the depth.
+        if ((randomizeAll && manager.SelectedGestureMask() == 0) || manager.RecordingGestures() != 0) {
+            const float center = depth.TargetKind() == synth::ModulationTargetKind::kOneWayAmount
+                ? 0.5f + 0.5f * input : input;
+            depth.HandleSetAbsolute(pole, center);
+        } else {
+            depth.RandomizeVisibleValue(pole, input);
+        }
+    }
+}
+
+// The draw itself, onto depths the caller has already cleared.
+inline bool DrawModulationDepths(synth::ParameterManager& manager, synth::Parameter& parameter,
+                                 std::size_t minimumSources, bool randomizeAll) {
+    synth::ParameterGroup& group = parameter.Group();
+    bool partial = CapacityExhausted(group);
+
+    // Built once per call (not cached across calls: `connected` changes at
+    // runtime, e.g. external-audio cabling) and reserved to the modulator
+    // count -- O(15), trivial even at Randomize All's 84 calls.
+    const std::span<const synth::ModulatorMetadata> metadata = group.GetModulators().Metadata();
+    std::vector<std::size_t> eligible;
+    eligible.reserve(metadata.size());
+    for (std::size_t modIx = 0; modIx < metadata.size(); ++modIx) {
+        if (metadata[modIx].connected) {
+            eligible.push_back(modIx);
+        }
+    }
+    if (eligible.empty()) {
+        return partial;
+    }
+
+    // Coverage is chosen by the caller. Source counts are independent of its
+    // quartile; Page/direct callers retain their sparse geometric draw.
+    const std::size_t minimum = std::min(minimumSources, eligible.size());
+    const std::size_t count = randomizeAll
+        ? DrawModalCount(manager, minimum, eligible.size())
+        : DrawGeometricCount(manager, minimum, eligible.size());
+
+    // Partial Fisher-Yates over `eligible`: draws `count` DISTINCT source
+    // indices (see RandomizeParameterModulationDepths' header comment on why
+    // "distinct" matters here, unlike Sheaf's own loop).
+    for (std::size_t i = 0; i < count; ++i) {
+        synth::Parameter* depth = parameter.EnsureModulationDepth(SwapInRandomPick(manager, eligible, i));
+        if (depth == nullptr) {
+            partial = true;
+            break;  // storage exhausted mid-call -- partial, not a silent short-count.
+        }
+        // The SAME chosen source (`eligible[i]`)
+        // gets an INDEPENDENT random value in EACH scene pole -- identical
+        // source membership (so the badge, true if ANY scene is nonzero,
+        // agrees with what every scene actually holds), different values per
+        // pole (so blending sweeps between two distinct modulation states).
+        // Deliberately NOT `manager.Scene()` (the live, possibly mid-blend
+        // scene) -- see kScenePole0/kScenePole1's own comment. Iterates
+        // kScenePoles rather than naming each pole in its own statement --
+        // see that array's own comment.
+        RandomizeDepthValue(manager, *depth, randomizeAll);
+    }
+    return partial;
+}
+
+// The shared clear-then-draw helper of RandomizeDepthTargets, RandomizePage's
+// drill-in branch and RandomizeAll's. Random Hold clears more than this does,
+// so it calls the draw above on its own.
 // Chooses a COUNT of `parameter`'s connected modulation sources using the
 // independent mode-two law for All or the sparse geometric law for Page, draws
 // that many DISTINCT sources
@@ -1345,9 +1442,6 @@ inline std::size_t SwapInRandomPick(synth::ParameterManager& manager, std::span<
 inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager, synth::Parameter& parameter,
                                                 std::size_t minimumSources,
                                                 bool randomizeAll = false) {
-    synth::ParameterGroup& group = parameter.Group();
-    bool partial = CapacityExhausted(group);
-
     // Non-additive (Option A): zero this parameter's own existing
     // depths, BOTH scene poles, before drawing the fresh set below, so each
     // randomize draws fresh depths rather than accumulating on top of the
@@ -1367,87 +1461,12 @@ inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager,
     } else {
         ZeroExistingModulationDepths(parameter);
     }
-
-    // Built once per call (not cached across calls: `connected` changes at
-    // runtime, e.g. external-audio cabling) and reserved to the modulator
-    // count -- O(15), trivial even at Randomize All's 84 calls.
-    const std::span<const synth::ModulatorMetadata> metadata = group.GetModulators().Metadata();
-    std::vector<std::size_t> eligible;
-    eligible.reserve(metadata.size());
-    for (std::size_t modIx = 0; modIx < metadata.size(); ++modIx) {
-        if (metadata[modIx].connected) {
-            eligible.push_back(modIx);
-        }
-    }
-    if (eligible.empty()) {
-        return partial;
-    }
-
-    // Coverage is chosen by the caller. Source counts are independent of its
-    // quartile; Page/direct callers retain their sparse geometric draw.
-    const std::size_t minimum = std::min(minimumSources, eligible.size());
-    const std::size_t count = randomizeAll
-        ? DrawModalCount(manager, minimum, eligible.size())
-        : DrawGeometricCount(manager, minimum, eligible.size());
-
-    // Partial Fisher-Yates over `eligible`: draws `count` DISTINCT source
-    // indices (see this function's header comment on why "distinct" matters
-    // here, unlike Sheaf's own loop).
-    for (std::size_t i = 0; i < count; ++i) {
-        synth::Parameter* depth = parameter.EnsureModulationDepth(SwapInRandomPick(manager, eligible, i));
-        if (depth == nullptr) {
-            partial = true;
-            break;  // storage exhausted mid-call -- partial, not a silent short-count.
-        }
-        // The SAME chosen source (`eligible[i]`)
-        // gets an INDEPENDENT random value in EACH scene pole -- identical
-        // source membership (so the badge, true if ANY scene is nonzero,
-        // agrees with what every scene actually holds), different values per
-        // pole (so blending sweeps between two distinct modulation states).
-        // Deliberately NOT `manager.Scene()` (the live, possibly mid-blend
-        // scene) -- see kScenePole0/kScenePole1's own comment. Iterates
-        // kScenePoles rather than naming each pole in its own statement --
-        // see that array's own comment.
-        for (const synth::SceneState& pole : kScenePoles) {
-            const float input = randomizeAll
-                ? DrawGeometricDepthRandomizeInput(manager, depth->TargetKind())
-                : manager.NextRandomValue();
-            // Why a recording gesture gets the drawn value in the same press:
-            //
-            // A gesture stores one destination per parameter in each scene:
-            // where it ends up, not how it moved there. The first relative
-            // change to a parameter outside the gesture (HandleIncDec, which
-            // RandomizeVisibleValue uses) only adds it, at the setting it
-            // already has, and that change itself is discarded. Turning a
-            // knob by hand sends many changes, so losing the first is barely
-            // noticeable. Randomize changes each parameter exactly once, so
-            // the discarded change would be the whole result, and the gesture
-            // would save where everything already was. HandleSetAbsolute adds
-            // the depth and writes its value together. The knobs themselves
-            // already go that way (PressBankWithRandomValue).
-            //
-            // Hold Gesture Select selects a gesture without recording it, and
-            // keeps the rule that the first press only adds the depth.
-            if ((randomizeAll && manager.SelectedGestureMask() == 0) || manager.RecordingGestures() != 0) {
-                const float center = depth->TargetKind() == synth::ModulationTargetKind::kOneWayAmount
-                    ? 0.5f + 0.5f * input : input;
-                depth->HandleSetAbsolute(pole, center);
-            } else {
-                depth->RandomizeVisibleValue(pole, input);
-            }
-        }
-    }
-    return partial;
+    return DrawModulationDepths(manager, parameter, minimumSources, randomizeAll);
 }
 
-// A single-cell
-// VALUE randomize of whatever parameter is currently VISIBLE at `encoderId`
-// on `bank` -- `bank.VisibleParameter(encoderId)` is exactly
-// `FindVisibleCell(encoderId)->parameter` (External/Sheaf/projects/synth/src/ParameterModulation.cpp),
-// the same lookup `Bank::HandlePress`'s modifier branch uses
-// internally, so this targets the identical cell a press-based path
-// would (top-level or drilled-in, whichever is visible), with no dependency
-// on whether this Bank is the slot's currently *selected* one.
+// Randomizes the VALUE of the knob at `encoderId` on `bank`'s own page. A view
+// open on that page is neither read nor changed, and the bank need not be the
+// one the slot shows.
 //
 // Dispatching a press under a held `Modifier::Random`, which
 // routes into Sheaf's `Parameter::RandomizeVisibleValue`
@@ -1471,30 +1490,13 @@ inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager,
 // External/Sheaf/projects/synth/src/ParameterModulation.cpp), so seeded/reproducible randomize is
 // unaffected.
 //
-// `ParameterManager::SetRandomHeld` is deliberately no longer called here --
-// traced, not assumed. Its only readers are: (1) `Bank::HandlePress`'s
-// modifier branch, which this function no longer calls; (2)
-// `ParameterManager::HandleSetAbsolute(slotIx, position, ...)`'s
-// GetCurrentModifier()-gate, an overload this app never calls (app-side
-// absolute/encoder input goes through `MessageIn::ParamIncDec` instead,
-// FroggersUiSurface.hpp's `FroggersUiSurface::HandleAction`); (3) `SelectBankForSlot`/`NavigateBankForSlot`'s
-// bank-wide-randomize branch, not invoked from inside this function; (4) the
-// `randomHeld` mirror `PopulateUIState` publishes for UI rendering -- this
-// app never reads `RandomHeld()` or that mirror anywhere (no "modifier held"
-// indicator exists in this app), and never wires Sheaf's `MidiController`
-// (which is the only other reader, for hardware LED feedback). With every
-// reachable reader ruled out, holding it around this function's now-direct
-// write would be a no-op; it is genuinely dead on this path, not merely
-// unused by convention, and is removed rather than kept "just in case."
+// `ParameterManager::SetRandomHeld` is not touched here: this write does not go
+// through a press, so Random Hold being on or off makes no difference to it.
 inline void PressBankWithRandomValue(synth::ParameterManager& manager, synth::Bank& bank,
                                      synth::PhysicalEncoderId encoderId) {
-    synth::Parameter* parameter = bank.VisibleParameter(encoderId);
-    if (parameter == nullptr) {
-        return;
-    }
     const float drawn = manager.NextRandomValue();
     for (const synth::SceneState& pole : kScenePoles) {
-        parameter->HandleSetAbsolute(pole, drawn);
+        bank.HandleSetAbsoluteOnTopLevel(encoderId, pole, drawn);
     }
 }
 
@@ -1773,6 +1775,20 @@ inline void ReselectGesturesInMask(synth::ParameterManager& manager, synth::Gest
 
 }  // namespace detail
 
+// One page's knob values, with no depths. `bank` need not be the page shown, and
+// a view open on it is left alone: a page button uses this under Random Hold.
+inline void RandomizePageKnobs(synth::ParameterManager& manager, synth::Bank& bank, const synth::Bank* loopBank) {
+    if (&bank == loopBank) {
+        // The LooP page: all 16 knobs.
+        for (synth::PhysicalEncoderId e = 0; e < kFroggersSlotsPerBank; ++e)
+            detail::PressBankWithRandomValue(manager, bank, e);
+        return;
+    }
+    // This page's own Crispy IS included -- see the flag's comment on
+    // RandomizeBankValues for why Randomize All differs.
+    detail::RandomizeBankValues(manager, bank, /*includeCrispy=*/true);
+}
+
 // Randomize Page -- "randomize exactly what is displayed."
 //   - parameter page (drillIn.Level()==0): this bank's 14 values + Crispy,
 //     excluding Crunchy; no depths.
@@ -1783,15 +1799,7 @@ inline void ReselectGesturesInMask(synth::ParameterManager& manager, synth::Gest
 inline FroggersRandomizeResult RandomizePage(synth::ParameterManager& manager, FroggersModulationDrillIn& drillIn,
                                              const synth::Bank* loopBank = nullptr) {
     if (drillIn.Level() == 0) {
-        if (&drillIn.BankRef() == loopBank) {
-            // The LooP page: all 16 knobs, with no depths.
-            for (synth::PhysicalEncoderId e = 0; e < kFroggersSlotsPerBank; ++e)
-                detail::PressBankWithRandomValue(manager, drillIn.BankRef(), e);
-            return {};
-        }
-        // Randomize Page: this page's own Crispy IS included -- see the flag's
-        // comment on RandomizeBankValues for why the two callers differ.
-        detail::RandomizeBankValues(manager, drillIn.BankRef(), /*includeCrispy=*/true);
+        RandomizePageKnobs(manager, drillIn.BankRef(), loopBank);
         return {};
     }
     // Level 1 or 2: one RandomizeParameterModulationDepths call (the
@@ -1803,6 +1811,80 @@ inline FroggersRandomizeResult RandomizePage(synth::ParameterManager& manager, F
     synth::Parameter& selected = *drillIn.BankRef().SelectedParameter();
     const bool partial = detail::RandomizeParameterModulationDepths(manager, selected, /*minimumSources=*/0);
     return {partial};
+}
+
+// ============================================================================
+// Random Hold
+// ============================================================================
+// Sheaf keeps the state (ParameterManager::RandomHeld). What a press does while
+// it is on is decided here and not by Sheaf's own Modifier::Random press, which
+// changes the value alone and piles it up at the ends of the range (see
+// PressBankWithRandomValue).
+namespace detail {
+
+// How many of 38 equal tickets give a knob 1, 2 or 3 levels of modulation. Two
+// is the likeliest, and the geometric mean is 2.0007. Equal chances of 1 and 3
+// would put it at 1.86.
+inline constexpr std::array<std::size_t, FroggersModulationDrillIn::kMaxDrillLevel> kLevelTickets{7, 19, 12};
+
+inline std::size_t DrawModulationLevels(synth::ParameterManager& manager) {
+    std::size_t ticket =
+        manager.NextRandomIndex(std::accumulate(kLevelTickets.begin(), kLevelTickets.end(), std::size_t{0}));
+    std::size_t levels = 1;
+    for (; ticket >= kLevelTickets[levels - 1]; ++levels) ticket -= kLevelTickets[levels - 1];
+    return levels;
+}
+
+// Clears every level below `parameter`. A depth left set under a silent one
+// would sound again as soon as a later draw picked its parent.
+inline void ZeroEveryLevelBelow(synth::Parameter& parameter) {
+    ZeroExistingModulationDepths(parameter);
+    for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
+        if (synth::Parameter* depth = parameter.ModulationDepthParameter(modIx)) ZeroEveryLevelBelow(*depth);
+    }
+}
+
+// Gives `parameter`, already cleared at every level, modulation `levels` deep. Of the depths drawn on one level,
+// between one and all get the next level, each number as likely as the others.
+// Returns true when storage ran out.
+inline bool FillModulationLevels(synth::ParameterManager& manager, synth::Parameter& parameter,
+                                 std::size_t levels) {
+    bool partial = DrawModulationDepths(manager, parameter, /*minimumSources=*/1, /*randomizeAll=*/true);
+    if (levels <= 1) return partial;
+    std::vector<synth::Parameter*> drawn;
+    for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
+        synth::Parameter* depth = parameter.ModulationDepthParameter(modIx);
+        if (depth != nullptr && DepthIsModulating(*depth)) drawn.push_back(depth);
+    }
+    if (drawn.empty()) return partial;
+    const std::size_t count = 1 + manager.NextRandomIndex(drawn.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        std::swap(drawn[i], drawn[i + manager.NextRandomIndex(drawn.size() - i)]);
+        partial = FillModulationLevels(manager, *drawn[i], levels - 1) || partial;
+    }
+    return partial;
+}
+
+}  // namespace detail
+
+// A press on `encoderId` while Random Hold is on: a new value for that cell and
+// new modulation in place of every level below it. The levels drawn count from
+// the knob, so a depth pressed in its own view fills only the ones that are
+// left under it, and one on the last level gets only a value.
+inline FroggersRandomizeResult RandomHoldPress(synth::ParameterManager& manager, FroggersModulationDrillIn& drillIn,
+                                               synth::PhysicalEncoderId encoderId, bool takesModulation) {
+    synth::Parameter* const pressed = drillIn.BankRef().VisibleParameter(encoderId);
+    if (pressed == nullptr) return {};
+    detail::ZeroEveryLevelBelow(*pressed);
+    const std::size_t level = drillIn.Level();
+    if (level == 0) {
+        detail::PressBankWithRandomValue(manager, drillIn.BankRef(), encoderId);
+    } else {
+        detail::RandomizeDepthValue(manager, *pressed, /*randomizeAll=*/true);
+    }
+    if (!takesModulation) return {};
+    const std::size_t levels = detail::DrawModulationLevels(manager);
+    return {levels > level && detail::FillModulationLevels(manager, *pressed, levels - level)};
 }
 
 // Randomize All -- context-sensitive by view, "wider and deeper."

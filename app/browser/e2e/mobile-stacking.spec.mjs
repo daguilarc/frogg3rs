@@ -79,7 +79,7 @@ test.describe("mobile stacking (phone-width layout)", () => {
     expect(chromeBox.x + chromeBox.width).toBeLessThanOrEqual(gridBox.x + gridBox.width + 1);
   });
 
-  test("the four Randomize/Reset buttons sit beside the sliders, inside the chrome block", async ({ page }) => {
+  test("the five Randomize/Reset buttons sit beside the sliders, inside the chrome block", async ({ page }) => {
     const chromeBox = await page.locator(LEFT_BLOCK_SELECTOR).boundingBox();
     const bpmBox = await page.locator(BPM_SELECTOR).boundingBox();
     const bpmCentre = bpmBox.x + bpmBox.width / 2;
@@ -103,7 +103,7 @@ test.describe("mobile stacking (phone-width layout)", () => {
   });
 
   test("no Randomize or Reset button falls inside the encoder grid block", async ({ page }) => {
-    // The layout this rejects: the four buttons hoisted into the encoder
+    // The layout this rejects: the five buttons hoisted into the encoder
     // COLUMN, above or below the encoder rows. That arrangement was built
     // once and turned down -- it pushes encoder rows past the fold, which
     // trades a control the operator touches occasionally for controls they
@@ -121,7 +121,7 @@ test.describe("mobile stacking (phone-width layout)", () => {
     }
   });
 
-  test("each of the four buttons is emitted exactly once", async ({ page }) => {
+  test("each of the five buttons is emitted exactly once", async ({ page }) => {
     // The narrow layout MOVES these buttons; a shell that rearranged
     // emitted controls, or a surface that emitted a second narrow copy,
     // would leave two of each in the tree.

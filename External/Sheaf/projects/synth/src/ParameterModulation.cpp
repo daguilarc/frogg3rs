@@ -4784,7 +4784,9 @@ void MessageInBus::Apply(const MessageIn& message) {
         break;
     case MessageIn::Type::ParamPush:
         if (appActionOut_ != nullptr && forwardEncoderPress_) {
-            appActionOut_->Push(ParameterMessageOut::AppEncoderPress(message.slotIx, message.position));
+            ParameterMessageOut press = ParameterMessageOut::AppEncoderPress(message.slotIx, message.position);
+            press.randomHeld = manager_ != nullptr && manager_->RandomHeld();
+            appActionOut_->Push(press);
         } else if (manager_ != nullptr) {
             manager_->HandlePress(message.slotIx, message.position);
         }
@@ -4931,7 +4933,9 @@ void MessageInBus::Apply(const MessageIn& message) {
         break;
     case MessageIn::Type::AppAction:
         if (appActionOut_ != nullptr) {
-            appActionOut_->Push(ParameterMessageOut::AppAction(message.appActionIx, message.value));
+            ParameterMessageOut press = ParameterMessageOut::AppAction(message.appActionIx, message.value);
+            press.randomHeld = manager_ != nullptr && manager_->RandomHeld();
+            appActionOut_->Push(press);
         }
         break;
     case MessageIn::Type::AppActionTurn:

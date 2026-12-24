@@ -1620,6 +1620,9 @@ void FroggersPluginProcessor::PumpStatePersistence() {
                     const std::int64_t requestedPageIx = visiblePageIndexJson.IntegerValue();
                     if (requestedPageIx >= 0 &&
                         static_cast<std::uint64_t>(requestedPageIx) < synth_froggers::kFroggersPageCount) {
+                        // With Random Hold on, the page select below would
+                        // randomize the page just restored.
+                        engine_.UiBus().Push(synth::MessageIn::SetRandom(0, false));
                         engine_.Application().PortableSurface().DispatchAction(synth::ui::Action::WithValue(
                             synth_froggers::FroggersActions::kPageSelect,
                             std::to_string(requestedPageIx)));

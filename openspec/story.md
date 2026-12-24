@@ -110,10 +110,10 @@ Release artifacts: a macOS disk image, a Windows zip, VST3 for macOS and Windows
 ## 1.3 Surface, pages and navigation (S, B, P)
 
 - **SUR-01** `[SWEEP]` (A:SUR-01; B:A-00) **Start:** LCH-01. **Action:** look at the window.
-  **Result:** a band holds the VCO scope panels, the Play, Stop, Freeze and Record plates, Randomize
-  All, Scene 1, Scene 2, the scene blend slider and the BPM slider beside it. The band has no Crunchy
+  **Result:** a band holds the VCO scope panels, the Play, Stop, Freeze and Record plates,
+  Scene 1, Scene 2, the scene blend slider and the BPM slider beside it. The band has no Crunchy
   control. Below it are six page buttons, back and forward arrows, the 4×4 encoder grid, Randomize
-  Page in the page header, Reset Page, and Reset All. The runtime sidebar holds Audio I/O,
+  Page, Randomize All and Random Hold in a row below the grid, and Reset Page and Reset All below them. The runtime sidebar holds Audio I/O,
   Controllers, Sync, File and the load readout. **Caps:** P's sidebar holds only Controllers and
   File, and its transport row differs (PLG-04).
 - **SUR-02** `[SWEEP]` (A:SUR-02; B:N-01) **Start:** running, Audio page. **Action:** press Audio,
@@ -497,7 +497,7 @@ the tests `fourth_level_drill_in_is_refused` and
 - **MOD-10** `[SWEEP]` (A:MOD-22; B:M-09) **Start:** a view at any level. **Action:** press a different
   page button, and in a second run press the current page's button. **Result:** a different page
   closes the view and shows that page's grid. The current page's button exits to its grid from any
-  level (`FroggersCommand` and `ApplyAppCommand` handling, `app/FroggersAppCore.hpp`). The on-screen
+  level while Random Hold is off (RND-10) (`FroggersCommand` and `ApplyAppCommand` handling, `app/FroggersAppCore.hpp`). The on-screen
   arrows are not shown in a view. A mapped Page Previous or Page Next does nothing in a view
   (`ApplyAppCommand`'s gate on the drill level).
 - **MOD-11** `[SWEEP]` (A:MOD-21, MOD-23; B:M-10) **Start:** Filter page. **Action:** drill into this
@@ -512,8 +512,9 @@ the tests `fourth_level_drill_in_is_refused` and
 
 - **RND-01** `[SWEEP]` (A:RND-01; B:R-01) The one level-1 randomization. **Start:** a parameter page.
   **Action:** press Randomize All. **Result:** every page parameter on all six pages is redrawn
-  uniformly. Level-1 depths are cleared, then redrawn from a floor of 0: 0 sources 50%, 1 25%, 2 12.5%,
-  3 6.25%, 4 3.125%, 5 or more 3.125%. The sources are distinct and connected only, and no level-2
+  uniformly. Level-1 depths are cleared, then redrawn on 0 to 96 parameters (the six pages' 84 and the loops'
+  Speed, Crispy and Pull), each getting 1 source or more, 2 the likeliest and each count further from 2 half
+  as likely. The sources are distinct and connected only, and no level-2
   depths are drawn. Parameters with no depth carry no badge. The Crispy of about two of the six pages
   changes, and of about two of the four loops, drawn apart (`DrawCrispyPicks`), and Crunchy never does. The five stepped S&H sources reseed.
   **Caps:** see section 4, depth storage.
@@ -525,8 +526,8 @@ the tests `fourth_level_drill_in_is_refused` and
 - **RND-04** `[SWEEP]` (A:RND-04; B:M-13) **Start:** level 1, 2 or 3. **Action:** press Randomize
   Page. **Result:** only that view's depths change, drawn from a floor of 0.
 - **RND-05** `[SWEEP]` (A:RND-05; B:M-12) **Start:** level 1. **Action:** press Randomize All.
-  **Result:** that parameter's depths are redrawn from a floor of 1 (1 source 50%, 2 25%, 3 12.5%, 4 or
-  more about 1 in 16). Each depth that is modulating also gets its own depths drawn from a floor of 1.
+  **Result:** that parameter's depths are redrawn from a floor of 1, by RND-01's source law. From none to all
+  of the depths that are modulating also get their own depths, by the same law.
   Every press moves something.
 - **RND-06** `[SWEEP]` (A:RND-06; B:M-14) **Start:** level 2, then level 3. **Action:** press
   Randomize All. **Result:** at level 2, same as RND-05 one level down: floor 1, and the next level is
@@ -535,6 +536,18 @@ the tests `fourth_level_drill_in_is_refused` and
   kMaxDrillLevel`.
 - **RND-07** `[SWEEP]` (A:RND-07; B:M-12) **Start:** no input. **Action:** press Randomize All 50
   times. **Result:** the External sources are never drawn.
+- **RND-08** `[SWEEP]` (random-hold) **Start:** a parameter page. **Action:** press Random Hold, then press one
+  knob several times, then press Random Hold again and press the knob. **Result:** the button's colours are
+  swapped while it is on. Each press gives the knob a new value and new modulation 1 to 3 levels deep, 2 the
+  likeliest, and opens nothing. No other knob changes. Once it is off, the press opens the knob's view.
+- **RND-09** `[SWEEP]` (random-hold) **Start:** Random Hold on, a view open. **Action:** press a depth, connect
+  or drop an input, then press the last cell. **Result:** the depth and the levels under it are redrawn, the
+  view stays open through the input change, and the last cell goes up one level.
+- **RND-10** `[SWEEP]` (random-hold) **Start:** Random Hold on. **Action:** press another page's button, L∞P,
+  then Page Next. **Result:** the first two redraw that page's knobs and Crispy, with no depths and no Crunchy,
+  and stay on the page shown. Page Next changes the page and redraws nothing.
+- **RND-11** `[SWEEP]` (random-hold) **Start:** the LooP page, playing, Random Hold on. **Action:** press a Loop
+  knob. **Result:** its value changes and nothing records.
 - **RST-01** `[SWEEP]` (A:RST-01; B:R-03) **Start:** after RND-01 and edits to depths, Crispy and
   Crunchy. **Action:** press Reset All on a parameter page. **Result:** the whole state equals LCH-02
   and LCH-03 in both scenes, including which depths exist, with every Crispy and Crunchy at 0. A loop
@@ -687,8 +700,8 @@ the tests `fourth_level_drill_in_is_refused` and
   shifted until Shift is pressed and released again. Shift has no on-screen control.
 - **CTL-20** `[SWEEP]` (B:C-15; A:CUS-08) **Action:** open every section of a Custom row. **Result:**
   the offered targets are encoder turns and pushes, Play, Stop, Freeze, Record, Randomize All,
-  Randomize Page, Reset All, Reset Page, Page 1–6, Page Previous, Page Next, Scene 1, Scene 2, scene
-  blend, BPM, Hold Drill, Hold Gesture Select, Gesture Pad, Record Gesture, Hold Gesture Clear, Step
+  Randomize Page, Random Hold, Reset All, Reset Page, Page 1–6, Page Previous, Page Next, Scene 1, Scene 2, scene
+  blend, BPM, Hold Drill, Hold Random, Hold Gesture Select, Gesture Pad, Record Gesture, Hold Gesture Clear, Step
   Gesture Row and Shift. Clock, Continue and the plugin IN: button are not offered.
   **RULED** (MR 2026-09-01).
 - **CTL-21** `[SWEEP]` (A:*-PATCH; B:F-16, F-17, F-18) Run once in each branch of 1.13. **Start:** a
@@ -883,6 +896,9 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
 - **UC4-04** `[SWEEP]` **Action:** hold encoder 5 pushed and press green button 1. **Result:** fader 1 moves
   nothing.
 
+- **UC4-05** `[SWEEP]` (random-hold) **Action:** hold encoder 7 pushed and press a knob on screen, then let go and
+  press it again. **Result:** the first press randomizes the knob, and the second opens its view.
+
 ### Branch BR-22: The DiegoStack (sixty-four-gestures)
 
 - **STK-01** `[SWEEP]` **Start:** the Twister, the Mini MK3 and the UC4 connected, no rows. **Action:** pick
@@ -890,6 +906,10 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
   Adding it again adds nothing and says so.
 - **STK-02** `[SWEEP]` **Action:** hold a pad in the bottom row and turn a Twister knob; release; raise the
   UC4 fader in the same column. **Result:** the fader moves the knob to the recorded setting.
+- **STK-03** `[SWEEP]` (random-hold) **Action:** tap green button 1, hold encoder 7 of the UC4 pushed and push a
+  Twister knob, let go, tap the green button again, then raise fader 1. **Result:** the knob and its modulation
+  return when recording stops, and the fader brings back the randomized ones. The same knob push works with
+  Random Hold switched on by Shift and a push of the Twister's knob 15.
 
 ### Branch BR-20: Custom
 

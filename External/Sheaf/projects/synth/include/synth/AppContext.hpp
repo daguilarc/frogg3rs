@@ -320,6 +320,9 @@ struct AppContext {
     ParameterManager* parameterManager = nullptr;   // audio thread once running; message thread before start
     PatchManager* patchManager = nullptr;           // message thread only (commands + responses)
     MessageInBus* uiBus = nullptr;                  // producer: message thread; consumer: audio thread
+    // Set only while a controller's press is being dispatched to the app's
+    // surface: whether Hold Random was on when the control was pressed.
+    std::optional<bool> pressRandomHeld;
     MessageInBus* midiBus = nullptr;                // producer: MIDI callback thread; consumer: audio thread
     ParameterMessageOutBus* parameterMessageOutBus = nullptr;  // producer: audio; consumer: message thread
     PatchMessageInBus* patchInputBus = nullptr;     // producer: message thread; consumer: audio thread

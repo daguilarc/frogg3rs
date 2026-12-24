@@ -1,0 +1,84 @@
+## ADDED Requirements
+
+### Requirement: Random Hold rerolls the knob that is pressed
+While Random Hold is on, pressing an encoder SHALL give its knob a new random value and replace the modulation below it, and SHALL NOT open a modulation view or record a loop. A view's last cell SHALL still go back. What a controller's press does SHALL be settled by whether Random Hold was on when it was made. A knob that takes no modulation SHALL get only a value.
+
+#### Scenario: A knob with modulation below it
+- **WHEN** Random Hold is on and a page knob is pressed
+- **THEN** the knob has a new value and no modulation from before the press remains at any level
+- Check: `app/FroggersModulationTests.cpp`, `random_hold_press_sets_the_levels_drawn_and_leaves_nothing_stale`.
+
+#### Scenario: A Loop knob
+- **WHEN** Random Hold is on and a Loop knob is pressed on the LooP page
+- **THEN** its value changes and no recording starts
+- Check: `app/FroggersSurfaceTests.cpp`, `a_loop_knob_is_randomized_and_not_recorded_while_random_hold_is_on`.
+
+#### Scenario: A depth in its view
+- **WHEN** Random Hold is on and a depth is pressed in a modulation view
+- **THEN** that depth and the levels under it are redrawn, no more than three levels deep from the knob, and the view stays open
+- Check: `app/FroggersModulationTests.cpp`, `random_hold_press_on_a_depth_fills_only_the_levels_under_it`.
+
+#### Scenario: An open view
+- **WHEN** Random Hold is on with a view open, an input connects, and the last cell is pressed
+- **THEN** the view stays open through the first and goes up one level at the second, and no value changes
+- Check: `app/FroggersModulationTests.cpp`, `views_reopen_and_go_back_while_random_hold_is_on`; `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
+
+### Requirement: Two levels of modulation are the most likely
+The number of modulation levels a press leaves with non-zero depths SHALL be 1, 2 or 3, with 2 the most likely and a geometric mean of 2. Depth sizes SHALL follow the law Randomize All uses.
+
+#### Scenario: Many presses
+- **WHEN** a page knob is pressed many times with Random Hold on
+- **THEN** 1, 2 and 3 levels occur in the ratio 7 to 19 to 12
+- Check: `app/FroggersModulationTests.cpp`, `random_hold_level_tickets_have_a_geometric_mean_of_two`, `random_hold_press_sets_the_levels_drawn_and_leaves_nothing_stale`.
+
+### Requirement: A gesture records the result and not the button
+A press made with Random Hold on while a gesture records SHALL put the new settings in the gesture. No gesture or patch SHALL store whether Random Hold is on.
+
+#### Scenario: One press while recording
+- **WHEN** a gesture records, Random Hold is on, a knob is pressed, and recording stops
+- **THEN** the knob returns to its own setting, and raising the gesture takes it to the new one
+- Check: `app/FroggersMidiCatalogTests.cpp`, `a_random_hold_press_is_recorded_and_the_button_is_not`.
+
+#### Scenario: The knob already has modulation three levels deep
+- **WHEN** the same press is recorded on it
+- **THEN** the gesture silences every depth the knob had, at every level, however many levels the press draws
+- Check: `app/FroggersMidiCatalogTests.cpp`, `a_recorded_random_hold_press_silences_the_patchs_deeper_modulation`.
+
+### Requirement: The Random Hold button shows that it is on
+The surface SHALL have one Random Hold button beside Randomize Page and Randomize All: in their row on a wide surface, in their column on a narrow one. Each press SHALL switch it on or off, and its background and text colours SHALL be swapped while it is on.
+
+#### Scenario: Pressing the button
+- **WHEN** Random Hold is pressed on screen, then pressed again
+- **THEN** it turns on with its colours swapped, then off with its colours back
+- Check: `app/FroggersSurfaceTests.cpp`, `random_hold_button_sits_with_randomize_and_swaps_its_colours`.
+
+### Requirement: A page button randomizes its page while Random Hold is on
+While Random Hold is on, pressing a page's own button SHALL randomize that page as Randomize Page does and SHALL NOT change the page shown. Page Previous and Page Next SHALL change pages as they do with it off.
+
+#### Scenario: Another page's button
+- **WHEN** Random Hold is on and the button of a page that is not shown is pressed
+- **THEN** that page's knob values change, and the page shown stays
+- Check: `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
+
+#### Scenario: An arrow
+- **WHEN** Random Hold is on and Page Next is pressed
+- **THEN** the next page is shown and no knob value changes
+- Check: `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
+
+### Requirement: A controller can hold or switch Random Hold
+Any button SHALL be mappable to hold it on while down, or to switch it. The Faderfox UC4 preset SHALL hold it with encoder 7's push.
+
+#### Scenario: Encoder 7 of the UC4
+- **WHEN** encoder 7 is held pushed and a Twister encoder is pushed, then encoder 7 is let go and the same encoder is pushed again
+- **THEN** the first push randomizes the knob and opens nothing, and the second opens its view
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_encoder_7_held_makes_a_twister_push_randomize`.
+
+#### Scenario: Letting go right after a push
+- **WHEN** encoder 7 is let go just after a Twister encoder is pushed, or first pushed just after it
+- **THEN** the first randomizes its knob and the second opens its view
+- Check: `app/FroggersMidiCatalogTests.cpp`, `a_push_does_what_random_hold_said_when_it_was_made`.
+
+#### Scenario: The row goes while the button is down
+- **WHEN** the UC4's row is removed with encoder 7 held
+- **THEN** Random Hold is off
+- Check: `app/FroggersMidiCatalogTests.cpp`, `held_buttons_cannot_stick`.

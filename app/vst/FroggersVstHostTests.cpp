@@ -2644,6 +2644,46 @@ TEST_CASE(state_information_round_trips_the_visible_bank_when_non_default) {
                  "published page tab selected within one publish of the restore tick.\n";
 }
 
+// A host may put state back into an instance that is open, as its undo does.
+// With Random Hold on, the page select that ends a restore must still show the
+// saved page, and not randomize what was just restored on it.
+TEST_CASE(state_information_restore_with_random_hold_on_keeps_the_saved_page) {
+    frogg3rs_vst::FroggersPluginProcessor plugin(ScratchDataPaths("state_random_hold"));
+    plugin.setRateAndBufferSizeDetails(48000.0, 256);
+    plugin.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    auto& app = plugin.ApplicationForTest();
+    const auto press = [&](synth::ui::Action action) {
+        app.PortableSurface().DispatchAction(std::move(action));
+        PumpAndSettle(plugin, buffer, midi);
+    };
+    const auto knobs = [&] {
+        std::vector<float> values;
+        for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot)
+            values.push_back(app.Parameters().PageParameter(4, slot).SceneCenter(0));
+        return values;
+    };
+    const auto randomHeld = [&] { return app.Parameters().Group().Manager().RandomHeld(); };
+    press(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kPageSelect, "4"));
+    const std::vector<float> saved = knobs();
+    juce::MemoryBlock state;
+    plugin.getStateInformation(state);
+
+    press(synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomizePage));
+    press(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kPageSelect, "0"));
+    press(synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomHold));
+    REQUIRE_TRUE(knobs() != saved);
+    REQUIRE_TRUE(randomHeld());
+
+    plugin.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    PumpAndSettle(plugin, buffer, midi);
+    REQUIRE_TRUE(knobs() == saved);
+    REQUIRE_TRUE(app.ActivePageIndex() == 4);
+    REQUIRE_TRUE(!randomHeld());
+    plugin.releaseResources();
+}
+
 TEST_CASE(state_information_restore_clamps_an_out_of_range_saved_bank_to_the_default_page) {
     frogg3rs_vst::FroggersPluginProcessor source(ScratchDataPaths("state_bank_oob_source"));
     source.setRateAndBufferSizeDetails(48000.0, 256);

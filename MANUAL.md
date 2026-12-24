@@ -181,7 +181,7 @@ further in, to a modulation view for that depth, up to three levels deep in all.
 encoder again, or the back target in the corner, to go up exactly one level — from the deepest level
 this returns to the level above it, not out of the modulation view entirely. Pressing the currently
 viewed page's own sidebar button leaves every level at once, back to that page's top-level parameter
-grid.
+grid. (While Random Hold is on, a page button randomizes instead; see Randomize.)
 
 The view fills the same 4×4 grid the parameters use: 15 sources and, in the last slot, the way back
 out.
@@ -239,7 +239,7 @@ further — a hard floor, not a dead zone that merely stops having an effect onc
 
 ### Randomize
 
-Two randomize controls with different scopes.
+Three randomize controls with different scopes.
 
 **Randomize All** randomizes every page parameter in every page, plus their first-level modulation
 depths, and randomizes the Crispy value of about two of the six pages: two is the likeliest number, each
@@ -257,6 +257,24 @@ stepped random sources are not part of it: Randomize All still changes those for
 **Randomize Page** randomizes exactly what is on screen: on a parameter page, that page's values
 including its own Crispy and no depths; in a modulation view, that view's depths only.
 
+**Random Hold** is a switch: press it to turn it on, and again to turn it off. Its colours are swapped while
+it is on. While it is on:
+
+- Pressing a knob gives it a new value and new modulation, one to three levels deep, in place of all the
+  modulation it had. Two levels is the most likely (50% of presses); one level comes up 18% of the time and
+  three levels 32%. Crunchy is randomized too if it is the knob you press.
+- In a modulation view, pressing a depth gives it a new amount and redraws what is under it. Levels count from
+  the knob, so a depth on the first level gets up to two more under it, and one on the third gets only a new
+  amount. The last cell still goes back.
+- A Loop knob on the LooP page gets only a new value, and pressing it does not record.
+- Pressing a page's own button does what Randomize Page does on that page, without going to it. L∞P does this
+  for the LooP page. The page arrows still change pages.
+- Turning a knob does nothing, except while Hold Drill is held: then a turn counts as a press.
+
+While a Gesture Pad or Record Gesture button is recording, what a press randomizes goes into the gesture.
+Whether Random Hold is on does not, and patches do not save it. With no recording in progress, a press changes the knob
+and leaves its gestures as they are: while a gesture is up, the modulation it gives the knob still sounds.
+
 On the LooP page, Randomize Page randomizes all sixteen LooP knobs and no depths. Randomize All
 randomizes them too, except that it draws separately how many of the four Crispy knobs move, again about two,
 along with first-level depths on Speed, Crispy and Pull; the Loop knobs take no modulation. Neither ever touches recorded loop audio or a take in progress.
@@ -267,15 +285,16 @@ pressing twice does not accumulate more modulation than pressing once.
 #### How many sources a randomize attaches
 
 Each **Randomize All** press rolls a fair four-sided density die. It chooses how many
-**parameters receive modulation**, across the 84 ordinary parameters on all six pages.
+**parameters receive modulation**, across 96 of them: the 84 ordinary parameters on all six pages, and
+Speed, Crispy and Pull on the four loops.
 It does not increase the number of sources attached to each selected parameter.
 
 | density | sparse | light | full | dense |
 |---|---|---|---|---|
-| parameters receiving modulation | 0–21 | 21–42 | 42–63 | 63–84 |
+| parameters receiving modulation | 0–24 | 24–48 | 48–72 | 72–96 |
 
 Integer boundary counts can belong to adjacent densities. The exact count is
-`floor((quartile * 85 + r) / 4)`, with independent uniform `r` from 0 through 84.
+`floor((quartile * 97 + r) / 4)`, with independent uniform `r` from 0 through 96.
 Targets are selected without replacement; unselected targets' previous depths are cleared.
 
 For each selected parameter, **two connected sources is the most likely outcome**.
@@ -300,9 +319,12 @@ Each next count is half as likely, up to the number of connected sources. The re
 lands on that maximum count. Sources are always distinct, and only currently connected sources are
 eligible — an unconnected External Audio source is never drawn.
 
+**Random Hold** draws each knob's and depth's source count as Randomize All does. When it goes deeper,
+between one and all of the depths just drawn under a knob or depth get depths of their own, each number equally likely.
+
 #### How strong the depths are
 
-**Randomize All** chooses a base depth amount for each attached source:
+**Randomize All** and **Random Hold** choose a base depth amount for each attached source:
 
 | amount of full depth | 1 | 1/2 | 1/4 | 1/8 | … |
 |---|---|---|---|---|---|
@@ -534,7 +556,7 @@ device its ports read "(none)".
 
 Every front-screen control. Encoder turns (relative or absolute), encoder pushes (which drill into a
 knob's modulation exactly like an on-screen press), Play, Stop, Freeze, Record, Randomize All,
-Randomize Page, Reset All, Reset Page, Page 1 to 6, Page Previous, Page Next, Scene 1 and Scene 2
+Randomize Page, Random Hold (as a switch, or as **Hold Random**, on only while the button is down), Reset All, Reset Page, Page 1 to 6, Page Previous, Page Next, Scene 1 and Scene 2
 (which set the scene blend to 0 and 1), the scene blend itself (an analog control), BPM (an analog
 control, or a shifted encoder turn, 30 to 300; in the plugin, tempo is mapped in the DAW instead —
 see Plugin, above), Swing (an analog control, or a shifted encoder turn, 0 to 50), **Hold Drill**, **Shift**, and gestures (see Gestures, below).
@@ -573,7 +595,7 @@ message stays. The **x** beside a message deletes it.
 ### Hold Drill
 
 While a button mapped to Hold Drill is held, turning a knob drills into that knob's modulation
-instead of changing its value, once per knob per hold; releasing the button makes every knob a plain
+instead of changing its value (or randomizes it, while Random Hold is on), once per knob per hold; releasing the button makes every knob a plain
 knob again. On an absolute knob, the first turn after release jumps to the knob's position.
 
 ### Shift
@@ -634,7 +656,7 @@ a press paired with a second job under Shift:
 
 ![The MIDI Fighter Twister's 16 encoders and six side buttons, labelled with the job each one does as the preset works](assets/manual/twister-preset.png)
 
-![The same layout with Shift held: each side button's shifted press, Shift itself marked as held, Crunchy's knob reading Scene Blend with its push reading LooP, Crispy's knob reading BPM, and the knob left of Crispy reading Swing](assets/manual/twister-preset-shift.png)
+![The same layout with Shift held: each side button's shifted press, Shift itself marked as held, Crunchy's knob reading Scene Blend with its push reading LooP, Crispy's knob reading BPM with its push reading Random Hold, and the knob left of Crispy reading Swing](assets/manual/twister-preset-shift.png)
 
 | Button | Press | Shift + press |
 |---|---|---|
@@ -645,7 +667,7 @@ a press paired with a second job under Shift:
 | Right middle | Randomize Page | Randomize All |
 | Right bottom | Shift | (none) |
 
-Three of the sixteen encoders carry a shifted job too. Crunchy's own knob: turning it moves Crunchy
+Three of the sixteen encoders carry a shifted job on their turn too. Crunchy's own knob: turning it moves Crunchy
 while Shift is released and moves the scene blend while Shift is held; the same turn moves Crunchy
 again the moment Shift releases. Crispy's own knob: turning it moves Crispy while Shift is released
 and moves the tempo while Shift is held, by the same amount whichever parameter page is on screen
@@ -656,7 +678,8 @@ Twister encoder turn has a shifted job.
 
 Crunchy's push has one too: pushing Crunchy's knob while Shift is held presses L∞P, opening the LooP
 page, and pressed again there returns to the page you were on. With Shift released the push opens
-Crunchy's modulation as before. No other Twister push has a shifted job.
+Crunchy's modulation as before. Pushing Crispy's knob while Shift is held turns Random Hold on or off. No other
+Twister push has a shifted job.
 
 On the LooP page the encoders hold the sixteen LooP knobs. Page Next presses **+** and Page Previous
 presses **V** there, with no change to the mapping. Pushing a Loop encoder records, and pushing it twice
@@ -740,6 +763,7 @@ Each fader moves a gesture, and the button below it records that gesture.
 | Green buttons 1 to 8 | Record the gesture of the fader above: hold, or tap to start and tap to stop |
 | Push encoder 8 | Record the horizontal fader's gesture, the same way |
 | Hold encoder 5 pushed | Delete: press a green button, or encoder 8, to empty its gesture |
+| Hold encoder 7 pushed | Random Hold: press knobs on screen or on another controller to randomize them |
 
 To record, hold a green button, turn knobs on screen or on another controller, and let go. Or tap the button,
 turn the knobs, and tap it again. A row added before holding worked only taps; press its **Restore** button. The
@@ -748,7 +772,7 @@ fader can be anywhere while you record. The encoders' turns and the other encode
 The UC4's own **Shift** and **Edit** keys send no MIDI, so they cannot be mapped. The preset expects the factory
 settings of setup 01, with group 1 selected for the encoders and for the faders and buttons. Holding Shift and
 pressing a green button picks another fader group, and the vertical faders and green buttons then do nothing here;
-holding Shift and pushing an encoder picks another encoder group, and pushes 5 and 8 then do nothing here. Hold
+holding Shift and pushing an encoder picks another encoder group, and pushes 5, 7 and 8 then do nothing here. Hold
 Shift and press the first green button, or push encoder 1, to return to group 1. A green button's light follows your finger with the factory setting; to have it stay lit while recording, set that
 button's display scale to **EXt** in the unit's edit mode. The preset was made from Faderfox's manual and has
 not been tried on a UC4: if its MIDI in or out reads "(none)" after adding it, bind the ports by hand.
@@ -763,6 +787,9 @@ Hold a pad, a green button or encoder 8 on the UC4, and turn the Twister's knobs
 Launchpad's bottom row are the same eight gestures, column for column, and the horizontal fader is the last pad
 of the row above. The pad switches such a gesture fully on or off, and the fader takes over again when it is
 next moved.
+
+Hold encoder 7 of the UC4 pushed and push the Twister's knobs to randomize them one at a time. To put that in a
+gesture, tap a green button first, and tap it again when you are done.
 
 ### Saving
 
@@ -1238,7 +1265,7 @@ default.
 ## LooP page
 
 The LooP page records the instrument into four loops and plays them back in time with it. Open it with
-the **L∞P** button beside Record (beside Freeze in the plugin). Press L∞P again to return to the page you came from. The page arrows
+the **L∞P** button beside Record (beside Freeze in the plugin). Press L∞P again to return to the page you came from (with Random Hold off; while it is on, L∞P randomizes the LooP knobs). The page arrows
 never visit it. Loops keep playing, recording and following the tempo whichever page is on screen.
 
 The page has four columns, one per loop. Top to bottom each column holds **Loop**, **Speed**,

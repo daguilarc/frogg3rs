@@ -2031,6 +2031,136 @@ TEST_CASE(reset_page_in_a_view_clears_the_level_below_it) {
     REQUIRE_TRUE(knob.SceneCenter(0) == 0.37f && knob.SceneCenter(1) == 0.37f);
 }
 
+// How many levels of `parameter`'s modulation are set, counted down through set
+// depths only. `stale` counts depths set below one that is not.
+std::size_t LevelsSet(const synth::Parameter& parameter, std::size_t& stale, bool reachable = true) {
+    std::size_t levels = 0;
+    for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
+        const synth::Parameter* depth = parameter.ModulationDepthParameter(modIx);
+        if (depth == nullptr) continue;
+        const bool set = detail::DepthIsModulating(*depth);
+        stale += set && !reachable;
+        const std::size_t below = LevelsSet(*depth, stale, reachable && set);
+        if (set) levels = std::max(levels, 1 + below);
+    }
+    return levels;
+}
+
+// Every ticket: 7, 19 and 12 of 38, whose geometric mean is 2.
+TEST_CASE(random_hold_level_tickets_have_a_geometric_mean_of_two) {
+    Fixture fx;
+    std::array<int, 4> histogram{};
+    double logSum = 0.0;
+    for (std::size_t ticket = 0; ticket < 38; ++ticket) {
+        fx.manager.SetRandomSource({}, {}, [ticket](std::size_t bound) {
+            REQUIRE_TRUE(bound == 38);
+            return ticket;
+        });
+        const std::size_t levels = detail::DrawModulationLevels(fx.manager);
+        REQUIRE_TRUE(levels >= 1 && levels <= 3);
+        ++histogram[levels];
+        logSum += std::log(static_cast<double>(levels));
+    }
+    REQUIRE_TRUE(histogram[1] == 7 && histogram[2] == 19 && histogram[3] == 12);
+    REQUIRE_TRUE(std::fabs(std::exp(logSum / 38.0) - 2.0) < 0.001);
+}
+
+// Repeated presses on one knob: each sets the levels it drew and leaves nothing
+// from the press before, and no other knob moves.
+TEST_CASE(random_hold_press_sets_the_levels_drawn_and_leaves_nothing_stale) {
+    Fixture fx;
+    fx.StepOnce(/*externalConnected=*/true);
+    FroggersModulationDrillIn drillIn(fx.model.BankAt(FroggersBankId::Reverb));
+    synth::Parameter& knob = fx.model.PageParameter(FroggersBankId::Reverb, 0);
+    synth::Parameter& other = fx.model.PageParameter(FroggersBankId::Reverb, 1);
+    const float otherWas = other.SceneCenter(0);
+    constexpr int kPresses = 3000;
+    std::array<int, 4> histogram{};
+    for (int press = 0; press < kPresses; ++press) {
+        const float was = knob.SceneCenter(0);
+        REQUIRE_TRUE(!RandomHoldPress(fx.manager, drillIn, 0, /*takesModulation=*/true).partial);
+        REQUIRE_TRUE(knob.SceneCenter(0) != was && knob.SceneCenter(0) == knob.SceneCenter(1));
+        std::size_t stale = 0;
+        const std::size_t levels = LevelsSet(knob, stale);
+        REQUIRE_TRUE(stale == 0);
+        REQUIRE_TRUE(levels >= 1 && levels <= 3);
+        ++histogram[levels];
+        fx.manager.CollectNeutralLocalParameters();
+    }
+    REQUIRE_TRUE(drillIn.Level() == 0);
+    REQUIRE_TRUE(other.SceneCenter(0) == otherWas && CountModulatingSources(other) == 0);
+    const std::array<double, 4> tickets{0, 7, 19, 12};
+    for (std::size_t levels = 1; levels <= 3; ++levels) {
+        const double p = tickets[levels] / 38.0;
+        const double seen = static_cast<double>(histogram[levels]) / kPresses;
+        std::cout << "  " << levels << " levels: " << 100.0 * seen << "% (law " << 100.0 * p << "%)\n";
+        REQUIRE_TRUE(std::fabs(seen - p) < 5.0 * std::sqrt(p * (1.0 - p) / kPresses));
+    }
+
+    // A Loop knob takes no modulation.
+    FroggersModulationDrillIn loops(fx.model.LoopBank());
+    synth::Parameter& loopKnob = fx.model.LoopParameterAtSlot(0);
+    const float loopWas = loopKnob.SceneCenter(0);
+    RandomHoldPress(fx.manager, loops, 0, /*takesModulation=*/false);
+    REQUIRE_TRUE(loopKnob.SceneCenter(0) != loopWas);
+    std::size_t stale = 0;
+    REQUIRE_TRUE(LevelsSet(loopKnob, stale) == 0 && stale == 0);
+}
+
+// A depth pressed in its view is redrawn with only the levels left under it, and
+// the view and the knobs above it stay as they were.
+TEST_CASE(random_hold_press_on_a_depth_fills_only_the_levels_under_it) {
+    for (std::size_t level = 1; level <= FroggersModulationDrillIn::kMaxDrillLevel; ++level) {
+        Fixture fx;
+        fx.StepOnce(/*externalConnected=*/true);
+        FroggersModulationDrillIn view(fx.model.BankAt(FroggersBankId::Reverb));
+        for (std::size_t opened = 0; opened < level; ++opened) view.PressEncoder(0);
+        REQUIRE_TRUE(view.Level() == level);
+        synth::Parameter& depth = *view.BankRef().VisibleParameter(0);
+        synth::Parameter& above = *view.BankRef().SelectedParameter();
+        const float aboveWas = above.SceneCenter(0);
+        std::array<bool, 4> seen{};
+        for (int press = 0; press < 200; ++press) {
+            RandomHoldPress(fx.manager, view, 0, /*takesModulation=*/true);
+            REQUIRE_TRUE(detail::DepthIsModulating(depth));
+            std::size_t stale = 0;
+            const std::size_t below = LevelsSet(depth, stale);
+            REQUIRE_TRUE(stale == 0);
+            REQUIRE_TRUE(level + below <= 3);
+            seen[below] = true;
+        }
+        for (std::size_t below = 0; below <= 3 - level; ++below) REQUIRE_TRUE(seen[below]);
+        REQUIRE_TRUE(view.Level() == level && view.BankRef().SelectedParameter() == &above);
+        REQUIRE_TRUE(above.SceneCenter(0) == aboveWas);
+    }
+}
+
+// With Random Hold on, rebuilding an open view (an input connecting does this)
+// and going back a level still only move between views.
+TEST_CASE(views_reopen_and_go_back_while_random_hold_is_on) {
+    Fixture fx;
+    fx.StepOnce();
+    FroggersModulationDrillIn view(fx.model.BankAt(FroggersBankId::Reverb));
+    synth::Parameter& knob = fx.model.PageParameter(FroggersBankId::Reverb, 0);
+    const float was = knob.SceneCenter(0);
+    view.PressEncoder(0);
+    view.PressEncoder(0);
+    fx.manager.SetRandomHeld(true);
+    fx.slate.SetExternalAudioConnected(true);
+    view.Refresh();
+    REQUIRE_TRUE(view.Level() == 2 && view.BankRef().ShowingModulation());
+    REQUIRE_TRUE(fx.manager.RandomHeld());
+    for (const std::size_t level : {std::size_t{1}, std::size_t{0}}) {
+        REQUIRE_TRUE(view.GoesBack(kFroggersSlotsPerBank - 1));
+        view.PressEncoder(kFroggersSlotsPerBank - 1);
+        REQUIRE_TRUE(view.Level() == level);
+    }
+    REQUIRE_TRUE(!view.BankRef().ShowingModulation() && fx.manager.RandomHeld());
+    REQUIRE_TRUE(knob.SceneCenter(0) == was);
+    std::size_t stale = 0;
+    REQUIRE_TRUE(LevelsSet(knob, stale) == 0 && stale == 0);
+}
+
 TEST_CASE(randomize_all_does_not_override_a_held_gestures_scene_centers) {
     // Missing observable: selected routes may write a held gesture instead
     // of scene centers. The first write arms the gesture at its current

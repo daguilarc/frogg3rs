@@ -616,9 +616,9 @@ TEST_CASE(twister_row_saved_before_the_shifted_turn_gains_it_on_restore) {
 // unconfirmed on hardware. The Twister is the positive control: its port
 // carries one name per direction, which is why the same whole-string rule has
 // always paired it.
-// R46 (openspec/changes/loop-page): a Twister row saved before Crunchy's
-// push gained L∞P under Shift keeps its old push, shows it no longer matches
-// the preset, and gains the shifted push when Restore is pressed.
+// A Twister row saved before Crunchy's and Crispy's pushes gained L∞P and
+// Random Hold under Shift keeps its old pushes, shows it no longer matches the
+// preset, and gains the shifted pushes when Restore is pressed.
 TEST_CASE(twister_row_saved_before_the_shifted_push_gains_it_on_restore) {
     const synth::MidiAppCatalog catalog = synth_froggers::FroggersMidiCatalog();
     const std::vector<synth::ControllerWizardDescriptor> registry = synth::MakeControllerWizardRegistry(catalog);
@@ -634,7 +634,7 @@ TEST_CASE(twister_row_saved_before_the_shifted_push_gains_it_on_restore) {
     REQUIRE_TRUE(static_cast<bool>(result));
     synth::MidiControllerSlot slot = std::move(*result.controller);
 
-    // Reproduce a row saved before R46: no push carries a shifted job.
+    // Reproduce such a row: no push carries a shifted job.
     REQUIRE_TRUE(slot.config.encoderInput.has_value());
     std::size_t shiftedBefore = 0;
     for (synth::EncoderMidiMapping& push : slot.config.encoderInput->pushes) {
@@ -642,7 +642,7 @@ TEST_CASE(twister_row_saved_before_the_shifted_push_gains_it_on_restore) {
         push.shiftedJob = synth::EncoderShiftedJob::None;
         push.shiftedAppAction.clear();
     }
-    REQUIRE_TRUE(shiftedBefore == 1);
+    REQUIRE_TRUE(shiftedBefore == 2);
 
     synth::MidiInstrumentConfig backing;
     REQUIRE_TRUE(backing.AddController(std::move(slot)));
@@ -676,11 +676,15 @@ TEST_CASE(twister_row_saved_before_the_shifted_push_gains_it_on_restore) {
     for (const synth::EncoderMidiMapping& push : backing.controllers[0].config.encoderInput->pushes) {
         if (push.shiftedJob == synth::EncoderShiftedJob::None) continue;
         ++shiftedAfter;
-        REQUIRE_TRUE(push.position == synth_froggers::kFroggersCrunchySlot);
         REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::AppAction);
-        REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kLoopPage);
+        if (push.position == synth_froggers::kFroggersCrunchySlot) {
+            REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kLoopPage);
+        } else {
+            REQUIRE_TRUE(push.position == synth_froggers::kFroggersCrispySlot);
+            REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kRandomHold);
+        }
     }
-    REQUIRE_TRUE(shiftedAfter == 1);
+    REQUIRE_TRUE(shiftedAfter == 2);
 }
 
 TEST_CASE(launchpad_presets_pair_with_the_port_names_a_host_reports) {

@@ -14,14 +14,15 @@ export const RIGHT_BLOCK_SELECTOR = '[data-synth-node-id="froggers.layout.right"
 // the 16-slot (4x4) encoder grid (FroggersUiSurface.hpp).
 export const ENCODER_ROW_SELECTORS = [0, 1, 2, 3].map((row) => `[data-synth-node-id="froggers.layout.right.row.${row}"]`);
 export const SYNTH_ROOT_SELECTOR = "#synth-root";
-// FroggersNodeIds::kRandomizePage/kRandomizeAll/kResetPage/kResetAll
+// FroggersNodeIds::kRandomizePage/kRandomizeAll/kRandomHold/kResetPage/kResetAll
 // (FroggersUiSurface.hpp), in the order
 // FroggersCellMap::kRandomizeResetButtons lists them. The wide layout puts
 // them in two rows below the encoder grid; the narrow layout puts the same
-// four in a column inside the chrome block, beside the sliders.
+// five in a column inside the chrome block, beside the sliders.
 export const RANDOMIZE_RESET_SELECTORS = [
   "froggers.randomize.page",
   "froggers.randomize.all",
+  "froggers.randomize.hold",
   "froggers.reset.page",
   "froggers.reset.all",
 ].map((id) => `[data-synth-node-id="${id}"]`);

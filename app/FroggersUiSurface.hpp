@@ -56,7 +56,7 @@
 // (`FroggersParameters.hpp`'s `FroggersParameterModel::Init`) carrying its own
 // fixed Yellow rather than the bank colour, and excluded from randomize
 // dispatch (`FroggersModulation.hpp`'s `RandomizeAll`); an encoder press on it
-// opens its modulation view like any other slot. That colour already
+// does what one on any other slot does. That colour already
 // flows through `Parameter::UIState.color` into
 // `EncoderDrawStateFromParameter` with no special-casing needed here -- this
 // file's one encoder-cell code path renders slot 14 (Crispy, per-bank
@@ -91,6 +91,7 @@
 #include <functional>
 #include <limits>
 #include <sstream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -165,12 +166,12 @@ inline constexpr const char* kScenesRow = "froggers.layout.left.scenes";
 
 inline constexpr const char* kRandomizeAll = "froggers.randomize.all";
 inline constexpr const char* kRandomizePage = "froggers.randomize.page";
+inline constexpr const char* kRandomHold = "froggers.randomize.hold";
 inline constexpr const char* kResetAll = "froggers.reset.all";
 inline constexpr const char* kResetPage = "froggers.reset.page";
-// Row 6 of the right block: Randomize Page | Randomize All (moved out of the
-// page-header group by the CELL MAP -- see AppendRandomizeRow()'s comment).
+// Row 7 of the right block: Randomize Page | Randomize All | Random Hold.
 inline constexpr const char* kRandomizeRow = "froggers.layout.right.randomize";
-// Row 7, directly below Randomize, same two-halves weighting.
+// Row 8, directly below Randomize: Reset Page | Reset All.
 inline constexpr const char* kResetRow = "froggers.layout.right.reset";
 // Row 1 of the right block: the six page-select tabs.
 // The string value is a stored wire identifier (a node id a saved layout
@@ -238,6 +239,7 @@ inline constexpr const char* kFreeze = "froggers.transport.freeze";
 inline constexpr const char* kRecord = "froggers.transport.record";
 inline constexpr const char* kRandomizeAll = "froggers.randomize.all";
 inline constexpr const char* kRandomizePage = "froggers.randomize.page";
+inline constexpr const char* kRandomHold = "froggers.randomize.hold";
 inline constexpr const char* kResetAll = "froggers.reset.all";
 inline constexpr const char* kResetPage = "froggers.reset.page";
 // The string value is a stored wire identifier -- a saved controller row's
@@ -390,10 +392,10 @@ struct FroggersPageLayout {
     // ratio" (ComputeNarrowBlockHeights() below).
     static constexpr float kNarrowGridAspectRatio = kNarrowOldHalfBlockWidth / kNarrowOldContentHeight;
     // The chrome block's height in the stack: what its right-hand column needs,
-    // the four Randomize/Reset buttons and their gaps over the runtime
+    // the five Randomize/Reset buttons and their gaps over the runtime
     // sidebar's 200 px. The left-hand rows have fixed heights
     // (FroggersUiSurface::LeftRowHeight()) and the scope takes the rest.
-    static constexpr float kNarrowChromeHeight = 4.0f * 28.0f + 4.0f * kGap + 200.0f;
+    static constexpr float kNarrowChromeHeight = 5.0f * 28.0f + 5.0f * kGap + 200.0f;
     // The narrow stack's spacing: between the chrome block's rows and between
     // the two blocks, and between the transport plates and Record's notice.
     static constexpr float kNarrowRowGap = 6.0f;
@@ -510,10 +512,10 @@ static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
 // The operator-approved topology, kept as PURE DATA -- no builder calls, no
 // layout math -- separate from the emission code that interprets it
 // (AppendLeftBlock()/AppendRightBlock() below). This stays the one
-// definition site for "what goes where", including which block the four
+// definition site for "what goes where", including which block the five
 // Randomize/Reset buttons land in at a narrow viewport (kRightRows below
 // skips the Randomize/Reset rows there, and AppendLeftBlock's own narrow
-// branch places the same four buttons beside the sliders instead) -- the
+// branch places the same five buttons beside the sliders instead) -- the
 // narrow ROOT geometry itself (block heights, the stacked Column) is
 // FroggersPageLayout's concern (kNarrowMaxWidth/kNarrowMinWidth/
 // ComputeNarrowBlockHeights), since it also has to agree with
@@ -548,23 +550,23 @@ static_assert(FroggersEncoderGridLayout::kEncoderCount == kFroggersSlotsPerBank,
 //   4 | slot 4 | slot 5 | slot 6 | slot 7
 //   5 | slot 8 | slot 9 | slot 10 | slot 11
 //   6 | slot 12 | slot 13 | slot 14 CRIS | slot 15 CRNC
-//   7 | Randomize page (span 2) | Randomize all (span 2)
+//   7 | Randomize page | Randomize all | Random hold (a third each)
 //   8 | Reset page (span 2) | Reset all (span 2)
 //
 //   NARROW (a phone, where FroggersUiSurface itself -- a
 //   synth::ui::SelfSizedSurface, see FroggersPageLayout::RootBounds() --
 //   stacks the two blocks vertically instead of placing them side by
 //   side): each block spans the full reported width, rows 7 and 8 above
-//   are not emitted, and their four buttons become a second column inside
+//   are not emitted, and their five buttons become a second column inside
 //   the LEFT block, beside the Scope/Transport/Scenes/blend/BPM/Swing stack,
 //   with an empty slot (FroggersNodeIds::kSidebarSlot, named by
 //   FroggersUiSurface::SidebarSlot()) reserving the room below them for
 //   Sheaf's own runtime sidebar:
 //   L | Scope        | Randomize page
 //     | Play | Stop  | Randomize all
-//     | Scene 1 | 2  | Reset page
-//     | Scene blend  | Reset all
-//     | BPM          |
+//     | Scene 1 | 2  | Random hold
+//     | Scene blend  | Reset page
+//     | BPM          | Reset all
 struct FroggersCellMap {
     enum class LeftKind { Scope, Transport, Scenes, SceneBlend, Bpm, Swing };
     enum class RightKind { PageTabs, Header, EncoderRow, Randomize, Reset };
@@ -613,15 +615,16 @@ struct FroggersCellMap {
         {RightKind::Reset, 0},
     }};
 
-    // The four Randomize/Reset buttons, in operator order. ONE definition
+    // The five Randomize/Reset buttons, in operator order. ONE definition
     // site for their identity, because two layouts emit them: the wide
-    // layout as two rows of two below the encoder grid (AppendRandomizeRow
-    // / AppendResetRow), the narrow layout as one column beside the
-    // sliders (AppendNarrowButtonColumn). A second list would be the same
-    // four ids, labels and actions written twice.
-    static constexpr std::array<ButtonCell, 4> kRandomizeResetButtons = {{
+    // layout as a row of three and a row of two below the encoder grid, the
+    // narrow layout as one column beside the sliders
+    // (AppendNarrowButtonColumn).
+    static constexpr std::size_t kRandomizeButtonCount = 3;
+    static constexpr std::array<ButtonCell, 5> kRandomizeResetButtons = {{
         {FroggersNodeIds::kRandomizePage, "Randomize Page", FroggersActions::kRandomizePage},
         {FroggersNodeIds::kRandomizeAll, "Randomize All", FroggersActions::kRandomizeAll},
+        {FroggersNodeIds::kRandomHold, "Random Hold", FroggersActions::kRandomHold},
         {FroggersNodeIds::kResetPage, "Reset Page", FroggersActions::kResetPage},
         {FroggersNodeIds::kResetAll, "Reset All", FroggersActions::kResetAll},
     }};
@@ -1294,7 +1297,7 @@ private:
         return synth::ui::Extent::Weight(1.0f);
     }
 
-    // The narrow chrome block's second column: the same four buttons the
+    // The narrow chrome block's second column: the same five buttons the
     // wide layout puts in two rows below the encoder grid
     // (FroggersCellMap::kRandomizeResetButtons, the one definition site of
     // their identity), stacked instead beside the oscilloscope and the
@@ -1307,7 +1310,7 @@ private:
     // short label to produce a narrow button -- `main` alone would size the
     // height and leave the width untouched. A Button's intrinsic width is
     // its label width with a 72px floor (PortableUIMetrics.hpp's
-    // `IntrinsicFor`), so four of them cost one label's width here, not a
+    // `IntrinsicFor`), so five of them cost one label's width here, not a
     // share of the block.
     //
     // kLeftButtons alone would end its own box at the last button (its
@@ -1334,7 +1337,7 @@ private:
         groupLayout.cross = synth::ui::Extent::Weight(1.0f);
         groupLayout.padding = 0.0f;
         groupLayout.gap = FroggersPageLayout::kGap;
-        builder.Column(FroggersNodeIds::kLeftButtonsGroup, groupLayout, [](synth::ui::Builder& group) {
+        builder.Column(FroggersNodeIds::kLeftButtonsGroup, groupLayout, [this](synth::ui::Builder& group) {
             synth::ui::LayoutOptions columnLayout;
             columnLayout.main = synth::ui::Extent::Intrinsic();
             // Intrinsic on the cross axis too, so the column's own box ENDS
@@ -1346,16 +1349,13 @@ private:
             // axis -- and a container's intrinsic extent sums its children
             // plus gaps only along its main axis (PortableUILayout.hpp's
             // IntrinsicForNode). Those two axes coinciding is why this
-            // resolves to the four buttons plus three gaps.
+            // resolves to the five buttons plus four gaps.
             columnLayout.cross = synth::ui::Extent::Intrinsic();
             columnLayout.padding = 0.0f;
             columnLayout.gap = FroggersPageLayout::kGap;
-            group.Column(FroggersNodeIds::kLeftButtons, columnLayout, [](synth::ui::Builder& b) {
+            group.Column(FroggersNodeIds::kLeftButtons, columnLayout, [this](synth::ui::Builder& b) {
                 for (const FroggersCellMap::ButtonCell& button : FroggersCellMap::kRandomizeResetButtons) {
-                    synth::ui::ControlStyle style{};
-                    style.layout.main = synth::ui::Extent::Intrinsic();
-                    style.layout.cross = synth::ui::Extent::Intrinsic();
-                    b.Button(button.id, button.label, synth::ui::Action::Named(button.action), style);
+                    AppendCellButton(b, button, synth::ui::Extent::Intrinsic());
                 }
             });
 
@@ -1808,20 +1808,24 @@ private:
                 return;
             // Narrow moves these two rows into the chrome block
             // (AppendNarrowButtonColumn), so the encoder column emits
-            // neither and the four buttons exist exactly once at every
+            // neither and the five buttons exist exactly once at every
             // width. Skipping them here rather than selecting a second row
             // table keeps kRightRows the one description of this column.
             case FroggersCellMap::RightKind::Randomize:
                 if (narrow) {
                     return;
                 }
-                AppendRandomizeRow(builder);
+                AppendButtonRow(builder, FroggersNodeIds::kRandomizeRow,
+                                std::span(FroggersCellMap::kRandomizeResetButtons)
+                                    .first<FroggersCellMap::kRandomizeButtonCount>());
                 return;
             case FroggersCellMap::RightKind::Reset:
                 if (narrow) {
                     return;
                 }
-                AppendResetRow(builder);
+                AppendButtonRow(builder, FroggersNodeIds::kResetRow,
+                                std::span(FroggersCellMap::kRandomizeResetButtons)
+                                    .subspan<FroggersCellMap::kRandomizeButtonCount>());
                 return;
         }
     }
@@ -2014,7 +2018,7 @@ private:
         // `kGrownRowHeight` (88, not the sibling rows' 68) -- see
         // that constant's own comment for why a weight VALUE equal to the
         // target px height, alongside `AppendPageTabsRow`/
-        // `AppendTwoButtonRow`'s matching change below, resolves this
+        // `AppendButtonRow`'s matching change below, resolves this
         // row's height EXACTLY at the default window, growing only the
         // encoder rows and leaving page tabs/Randomize/Reset pixel-
         // identical to today.
@@ -2375,15 +2379,6 @@ private:
             cellStyle);
     }
 
-    // Row 7: Randomize Page | Randomize All, each spanning 2 of the 4
-    // encoder columns (`Extent::Weight(2)`, matching the encoder rows'
-    // per-column `Weight(1)` unit so the two rows visually align). Row 1 is
-    // page tabs only (AppendPageTabsRow() above); Randomize Page and
-    // Randomize All sit together in this last row.
-    // Exactly one Randomize All control exists anywhere in this surface.
-    // The ONE two-half-width-buttons row builder: Randomize and Reset both
-    // route through it, so the "same size halves" property is structural --
-    // the two rows cannot drift apart.
     // The ring's centre and radius, as Sheaf's BuildEncoderDrawCommands
     // places them (External/Sheaf/projects/synth/include/synth/EncoderDraw.hpp).
     struct RingGeometry {
@@ -2451,45 +2446,46 @@ private:
     // Whether the LooP page is the one Sheaf publishes as selected.
     bool LoopPageShown() const { return CurrentPageIndex() == kFroggersLoopPageIndex; }
 
-    void AppendTwoButtonRow(synth::ui::Builder& builder, const char* rowId,
-                            const FroggersCellMap::ButtonCell& left,
-                            const FroggersCellMap::ButtonCell& right) const {
+    // One Randomize/Reset button. Random Hold swaps its fill and text colours
+    // while it is on; `ControlStyle::selected` would only brighten the fill.
+    // Off, it carries no colours and looks like its neighbours: white on the
+    // fill both backends give a plain button. The text keeps a plain button's
+    // size: 13 as the desktop app paints it, and 14 on a phone, where the size
+    // also sets how wide the button is.
+    void AppendCellButton(synth::ui::Builder& builder, const FroggersCellMap::ButtonCell& button,
+                          synth::ui::Extent width) const {
+        synth::ui::ControlStyle style{};
+        style.layout.main = width;
+        style.layout.cross = synth::ui::Extent::Intrinsic();
+        if (button.action == std::string_view(FroggersActions::kRandomHold) && RandomHoldShown()) {
+            style.color = synth::Color::White;
+            style.textStyle = synth::ui::TextStyle{IsNarrowViewport() ? synth::ui::TextStyle{}.size : 13.0f,
+                                                   synth::Color::Rgb(42, 47, 52), synth::ui::TextAlign::Center};
+        }
+        builder.Button(button.id, button.label, synth::ui::Action::Named(button.action), style);
+    }
+
+    // A row of buttons that share its width equally. `kUnchangedRowHeight`,
+    // same reasoning as AppendPageTabsRow above.
+    void AppendButtonRow(synth::ui::Builder& builder, const char* rowId,
+                         std::span<const FroggersCellMap::ButtonCell> buttons) const {
         synth::ui::LayoutOptions rowLayout;
-        // `kUnchangedRowHeight`, same reasoning as AppendPageTabsRow
-        // above -- Randomize and Reset (this method's two callers) both
-        // stay pixel-identical to today at the default window.
         rowLayout.main = synth::ui::Extent::Weight(FroggersEncoderGridLayout::kUnchangedRowHeight);
         rowLayout.cross = synth::ui::Extent::Weight(1.0f);
         rowLayout.padding = 0.0f;
         rowLayout.gap = FroggersEncoderGridLayout::kGap;
         builder.Row(rowId, rowLayout, [&](synth::ui::Builder& b) {
-            synth::ui::ControlStyle leftStyle{};
-            leftStyle.layout.main = synth::ui::Extent::Weight(2.0f);
-            leftStyle.layout.cross = synth::ui::Extent::Intrinsic();
-            b.Button(left.id, left.label, synth::ui::Action::Named(left.action), leftStyle);
-
-            synth::ui::ControlStyle rightStyle{};
-            rightStyle.layout.main = synth::ui::Extent::Weight(2.0f);
-            rightStyle.layout.cross = synth::ui::Extent::Intrinsic();
-            b.Button(right.id, right.label, synth::ui::Action::Named(right.action), rightStyle);
+            for (const FroggersCellMap::ButtonCell& button : buttons) {
+                AppendCellButton(b, button, synth::ui::Extent::Weight(1.0f));
+            }
         });
     }
 
-    void AppendRandomizeRow(synth::ui::Builder& builder) const {
-        AppendTwoButtonRow(builder, FroggersNodeIds::kRandomizeRow,
-                           FroggersCellMap::kRandomizeResetButtons[0],
-                           FroggersCellMap::kRandomizeResetButtons[1]);
-    }
-
-    // Row 7, directly below Randomize. Deliberately the SAME shape as
-    // AppendRandomizeRow above -- row Weight(1), two Buttons at Weight(2) of
-    // four weight-units, i.e. two equal halves, same gap. Reset is
-    // Randomize's exact inverse in scope, so the two rows are each other's
-    // visual twin.
-    void AppendResetRow(synth::ui::Builder& builder) const {
-        AppendTwoButtonRow(builder, FroggersNodeIds::kResetRow,
-                           FroggersCellMap::kRandomizeResetButtons[2],
-                           FroggersCellMap::kRandomizeResetButtons[3]);
+    // Read from Sheaf's own published state, so a controller holding it shows
+    // here too.
+    bool RandomHoldShown() const {
+        return context_ != nullptr && context_->uiState != nullptr &&
+               context_->uiState->randomHeld.load(std::memory_order_relaxed);
     }
 
     bool PageSelected(std::size_t bankIx) const {
@@ -2632,6 +2628,10 @@ private:
             app_->QueueRecordingExport();
             return;
         }
+        if (action.name == FroggersActions::kRandomHold) {
+            PushMessage(synth::MessageIn::ToggleRandom(NowMicros()));
+            return;
+        }
         if (action.name == FroggersActions::kSceneSelect) {
             // Scene 1/Scene 2 now toggle the blend to its extremes rather
             // than reassigning a stored-scene endpoint. Verified:
@@ -2732,7 +2732,8 @@ private:
         for (const auto& entry : kAppCommandTable) {
             if (action.name == entry.actionName) {
                 PushMessage(synth::MessageIn::AppCommand(
-                    NowMicros(), static_cast<std::size_t>(entry.command),
+                    NowMicros(),
+                    FroggersCommandNumber(entry.command, context_ != nullptr ? context_->pressRandomHeld : std::nullopt),
                     static_cast<float>(FroggersParseSize(action.value, 0))));
                 return;
             }

@@ -237,6 +237,11 @@ TEST_CASE(midi_app_action_walk_moves_the_state_the_screen_moves) {
                 }
             }
             RequireForAction(entry, anyDifference, "must change at least one parameter value");
+        } else if (entry.action == synth_froggers::FroggersActions::kRandomHold) {
+            PushAppAction(rig, ix, 0.0f);
+            RequireForAction(entry, rig.Engine().Manager().RandomHeld(), "must switch Random Hold on");
+            PushAppAction(rig, ix, 0.0f);
+            RequireForAction(entry, !rig.Engine().Manager().RandomHeld(), "must switch Random Hold off again");
         } else if (entry.action == synth_froggers::FroggersActions::kResetAll) {
             float maxAbsDeltaBefore = 0.0f;
             {
@@ -405,7 +410,7 @@ TEST_CASE(catalog_names_every_front_screen_action) {
         synth_froggers::FroggersActions::kPageSelect,    synth_froggers::FroggersActions::kPagePrevious,
         synth_froggers::FroggersActions::kPageNext,      synth_froggers::FroggersActions::kSceneSelect,
         synth_froggers::FroggersActions::kBpm,           synth_froggers::FroggersActions::kSwing,
-        synth_froggers::FroggersActions::kLoopPage,
+        synth_froggers::FroggersActions::kLoopPage,      synth_froggers::FroggersActions::kRandomHold,
     };
     // kSwingTurn       -- what an encoder turn aimed at kSwing dispatches, not a listed action.
     // kSceneBlend      -- offered as the library's own analog Scene Blend kind, not an app action.
@@ -521,11 +526,15 @@ TEST_CASE(device_defaults_are_valid_and_address_exactly_the_documented_controls)
             REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::AppAction);
             REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kLoopPage);
             ++twisterShiftedPushCount;
+        } else if (push.position == synth_froggers::kFroggersCrispySlot) {
+            REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::AppAction);
+            REQUIRE_TRUE(push.shiftedAppAction == synth_froggers::FroggersActions::kRandomHold);
+            ++twisterShiftedPushCount;
         } else {
             REQUIRE_TRUE(push.shiftedJob == synth::EncoderShiftedJob::None);
         }
     }
-    REQUIRE_TRUE(twisterShiftedPushCount == 1);
+    REQUIRE_TRUE(twisterShiftedPushCount == 2);
 
     REQUIRE_TRUE(!twister.config.analogInput.has_value());
     REQUIRE_TRUE(twister.config.openSysEx.empty());
@@ -1572,6 +1581,13 @@ struct GestureRig {
         rig.SelectBank(0, 1);  // Envelope
         rig.RunBlocks(kSettleBlocks);
     }
+    // SelectBank above moves only Sheaf's slot. A press goes to the page the app
+    // itself is on, so a test that presses knobs selects Envelope here too.
+    void ShowKnobPage() { Press(synth_froggers::FroggersActions::kPageSelect, "1"); }
+    void Press(const char* action, const char* value) {
+        rig.Application().PortableSurface().DispatchAction(synth::ui::Action::WithValue(action, value));
+        rig.RunBlocks(kSettleBlocks);
+    }
     synth::Parameter& Knob(std::size_t position) {
         return rig.Application().Parameters().PageParameter(1, position);
     }
@@ -1811,6 +1827,150 @@ TEST_CASE(a_record_button_saved_without_a_release_still_taps) {
     REQUIRE_TRUE(t.Manager().GestureRecording(55));
     t.Send(0, Uc4EncoderPush(8, true));
     REQUIRE_TRUE(!t.Manager().GestureRecording(55));
+}
+
+// The Twister's encoder pushes are CC on channel 2 (1 counted from 0).
+void PushTwisterEncoder(Rig& rig, std::size_t controllerIx, std::uint8_t position) {
+    rig.SendMidi(controllerIx, synth::BasicMidi::CC(0, 1, position, 127));
+    rig.SendMidi(controllerIx, synth::BasicMidi::CC(0, 1, position, 0));
+    rig.RunBlocks(kSettleBlocks);
+}
+
+// Holding encoder 7 of the UC4 is Random Hold: a Twister push randomizes its
+// knob and opens nothing, until encoder 7 is let go.
+TEST_CASE(uc4_encoder_7_held_makes_a_twister_push_randomize) {
+    GestureRig t("uc4_random_hold", {"froggers.twister", "froggers.faderfox.uc4"});
+    t.ShowKnobPage();
+    synth_froggers::FroggersApp& app = t.rig.Application();
+    const auto pushKnob = [&] { PushTwisterEncoder(t.rig, 0, 0); };
+    const float was = t.Knob(0).SceneCenter(0);
+    t.Send(1, Uc4EncoderPush(7, true));
+    REQUIRE_TRUE(t.Manager().RandomHeld());
+    pushKnob();
+    REQUIRE_TRUE(app.DrillLevel() == 0);
+    const float drawn = t.Knob(0).SceneCenter(0);
+    REQUIRE_TRUE(drawn != was);
+    t.Send(1, Uc4EncoderPush(7, false));
+    REQUIRE_TRUE(!t.Manager().RandomHeld());
+    pushKnob();
+    REQUIRE_TRUE(app.DrillLevel() == 1);
+    REQUIRE_TRUE(t.Knob(0).SceneCenter(0) == drawn);
+}
+
+// What a push does is settled when it is made. The message thread gets to it some
+// blocks later, by when encoder 7 may have been let go, or first pressed.
+TEST_CASE(a_push_does_what_random_hold_said_when_it_was_made) {
+    for (const bool heldAtPush : {true, false}) {
+        GestureRig t(heldAtPush ? "push_then_let_go" : "push_then_hold", {"froggers.twister", "froggers.faderfox.uc4"});
+        t.ShowKnobPage();
+        const float was = t.Knob(0).SceneCenter(0);
+        if (heldAtPush) t.Send(1, Uc4EncoderPush(7, true));
+        t.rig.SendMidi(0, synth::BasicMidi::CC(0, 1, 0, 127));
+        t.rig.SendMidi(1, Uc4EncoderPush(7, !heldAtPush));
+        t.rig.RunBlocks(kSettleBlocks);
+        REQUIRE_TRUE(t.Manager().RandomHeld() == !heldAtPush);
+        REQUIRE_TRUE((t.Knob(0).SceneCenter(0) != was) == heldAtPush);
+        REQUIRE_TRUE(t.rig.Application().DrillLevel() == (heldAtPush ? 0 : 1));
+    }
+}
+
+TEST_CASE(twister_shift_and_crispys_push_switch_random_hold) {
+    GestureRig t("twister_random_hold", {"froggers.twister"});
+    t.ShowKnobPage();
+    const auto pushCrispy = [&] {
+        PushTwisterEncoder(t.rig, 0, synth_froggers::kFroggersCrispySlot);
+    };
+    t.Send(0, synth::BasicMidi::CC(0, 3, 13, 127));  // Shift down
+    pushCrispy();
+    REQUIRE_TRUE(t.Manager().RandomHeld());
+    pushCrispy();
+    REQUIRE_TRUE(!t.Manager().RandomHeld());
+    pushCrispy();
+    t.Send(0, synth::BasicMidi::CC(0, 3, 13, 0));  // Shift up
+    REQUIRE_TRUE(t.Manager().RandomHeld());
+    const float was = t.rig.Application().Parameters().Crispy(1).SceneCenter(0);
+    pushCrispy();
+    REQUIRE_TRUE(t.rig.Application().Parameters().Crispy(1).SceneCenter(0) != was);
+    REQUIRE_TRUE(t.rig.Application().DrillLevel() == 0);
+}
+
+// One press during a recording goes into the gesture, modulation included, and
+// the knob's own settings are back when the recording stops. The button itself
+// is not part of it: playing the gesture leaves Random Hold off.
+TEST_CASE(a_random_hold_press_is_recorded_and_the_button_is_not) {
+    GestureRig t("random_hold_recorded", kUc4Only);
+    t.ShowKnobPage();
+    synth::Parameter& knob = t.Knob(0);
+    const float base = knob.SceneCenter(0);
+    // The patch's own modulation, two levels deep.
+    synth::Parameter* own = knob.EnsureModulationDepth(2);
+    REQUIRE_TRUE(own != nullptr);
+    synth::Parameter* ownBelow = own->EnsureModulationDepth(3);
+    REQUIRE_TRUE(ownBelow != nullptr);
+    for (synth::Parameter* depth : {own, ownBelow}) depth->SceneCenter(0) = depth->SceneCenter(1) = 0.8f;
+    t.rig.RunBlocks(kSettleBlocks);
+
+    t.Send(0, Uc4Green(1, true));
+    t.Send(0, Uc4Green(1, false));
+    REQUIRE_TRUE(t.Manager().GestureRecording(56));
+    t.Send(0, Uc4EncoderPush(7, true));
+    t.Press(synth_froggers::FroggersActions::kEncoderPress, "0");
+    t.Send(0, Uc4EncoderPush(7, false));
+    REQUIRE_TRUE(knob.SceneCenter(0) == base);
+    const float recorded = knob.GestureValue(0, 56);
+    REQUIRE_TRUE(knob.GestureActive(0, 56) && recorded != base);
+    std::size_t recordedDepths = 0;
+    for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+        const synth::Parameter* depth = knob.ModulationDepthParameter(modIx);
+        recordedDepths += depth != nullptr && depth->GestureActive(0, 56) &&
+                          !NearlyEqual(depth->GestureValue(0, 56), 0.5f);
+    }
+    REQUIRE_TRUE(recordedDepths > 0);
+
+    t.Send(0, Uc4Green(1, true));
+    t.Send(0, Uc4Green(1, false));
+    REQUIRE_TRUE(!t.Manager().GestureRecording(56));
+    REQUIRE_TRUE(own->SceneCenter(0) == 0.8f && ownBelow->SceneCenter(0) == 0.8f);
+    REQUIRE_TRUE(knob.SceneCenter(0) == base);
+    t.Send(0, Uc4Fader(1, 127));
+    REQUIRE_TRUE(!t.Manager().RandomHeld());
+    REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), recorded));
+}
+
+// Every setting a gesture gives the knob's modulation, at any level, counting
+// the ones the patch set and the gesture does not silence.
+std::size_t PatchDepthsLeftSounding(const synth::Parameter& parameter, std::size_t gestureIx) {
+    std::size_t left = 0;
+    for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+        const synth::Parameter* depth = parameter.ModulationDepthParameter(modIx);
+        if (depth == nullptr) continue;
+        left += !NearlyEqual(depth->SceneCenter(0), 0.5f) && !depth->GestureActive(0, gestureIx);
+        left += PatchDepthsLeftSounding(*depth, gestureIx);
+    }
+    return left;
+}
+
+// However many levels a recorded press draws, the gesture replaces all the
+// modulation the patch gave the knob, down to the third level.
+TEST_CASE(a_recorded_random_hold_press_silences_the_patchs_deeper_modulation) {
+    GestureRig t("random_hold_recorded_deep", kUc4Only);
+    t.ShowKnobPage();
+    synth::Parameter& knob = t.Knob(0);
+    synth::Parameter* depth = &knob;
+    for (const std::size_t source : {std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
+        depth = depth->EnsureModulationDepth(source);
+        REQUIRE_TRUE(depth != nullptr);
+        depth->SceneCenter(0) = depth->SceneCenter(1) = 0.8f;
+    }
+    t.rig.RunBlocks(kSettleBlocks);
+    REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 3);
+    t.Send(0, Uc4Green(1, true));
+    t.Send(0, Uc4Green(1, false));
+    t.Send(0, Uc4EncoderPush(7, true));
+    for (int press = 0; press < 40; ++press) {
+        t.Press(synth_froggers::FroggersActions::kEncoderPress, "0");
+        REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 0);
+    }
 }
 
 TEST_CASE(uc4_encoder_5_deletes_the_next_button) {
@@ -2148,10 +2308,10 @@ TEST_CASE(a_pad_recorded_again_after_reset_all_is_off_when_released) {
     REQUIRE_TRUE(NearlyEqual(t.Knob(0).GetRaw(0), t.Knob(0).SceneCenter(0)));
 }
 
-// Nothing leaves delete or a recording on without a button to end it: a
+// Nothing leaves delete, Random Hold or a recording on without a button to end it: a
 // shifted button cannot have a job that ends on release, and removing the row
 // lets go of what it held.
-TEST_CASE(gesture_buttons_cannot_stick) {
+TEST_CASE(held_buttons_cannot_stick) {
     synth::MidiConfigViewModel vm;
     vm.SetMessageCatalog(synth::MakeUISystemMessageChoices(synth_froggers::FroggersMidiCatalog()));
     REQUIRE_TRUE(vm.ShiftCatalog().size() > 1);
@@ -2163,9 +2323,11 @@ TEST_CASE(gesture_buttons_cannot_stick) {
     t.Knob(0).SetGestureActive(0, 3, true);
     t.Send(0, Uc4Green(1, true));
     t.Send(0, Uc4EncoderPush(5, true));
-    REQUIRE_TRUE(t.Manager().GestureRecording(56));
+    t.Send(0, Uc4EncoderPush(7, true));
+    REQUIRE_TRUE(t.Manager().GestureRecording(56) && t.Manager().RandomHeld());
     t.rig.InstallInstrumentForTest(InstrumentFromPresets(kMiniOnly));
     t.rig.RunBlocks(kSettleBlocks);
+    REQUIRE_TRUE(!t.Manager().RandomHeld());
     REQUIRE_TRUE(t.Manager().RecordingGestures() == 0);
     REQUIRE_TRUE(t.Manager().SelectedGestureMask() == 0);
     t.Send(0, MiniPad(3, true));

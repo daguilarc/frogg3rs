@@ -593,8 +593,8 @@ public:
                             const float max = action.analogRange->second;
                             value = std::to_string(min + parameterMessage.value * (max - min));
                         }
-                        ui::Action dispatched = ui::Action::WithValue(action.action, value);
-                        app_.PortableSurface().DispatchAction(dispatched);
+                        DispatchControllerPress(ui::Action::WithValue(action.action, value),
+                                                parameterMessage.randomHeld);
                     }
                     continue;
                 }
@@ -607,9 +607,9 @@ public:
                     continue;
                 }
                 if (parameterMessage.type == ParameterMessageOut::Type::AppEncoderPress) {
-                    ui::Action dispatched = ui::Action::WithValue(midiCatalog_.encoderPressAction,
-                                                                    std::to_string(parameterMessage.position));
-                    app_.PortableSurface().DispatchAction(dispatched);
+                    DispatchControllerPress(ui::Action::WithValue(midiCatalog_.encoderPressAction,
+                                                                  std::to_string(parameterMessage.position)),
+                                            parameterMessage.randomHeld);
                     continue;
                 }
             }
@@ -1200,10 +1200,14 @@ public:
         }
         midiProcessors_ = std::move(rebuilt);
 
-        // The release of a gesture button held through this rebuild may never
-        // arrive: its row may be gone. So nothing stays recording, and clear
-        // does not stay held to delete the next pad pressed.
+        // The release of a button held through this rebuild may never arrive:
+        // its row may be gone. So nothing stays recording, clear does not stay
+        // held to delete the next pad pressed, and Hold Random does not stay
+        // on.
         if (uiState_ != nullptr) {
+            if (uiState_->randomHeld.load(std::memory_order_relaxed)) {
+                uiBus_.Push(MessageIn::SetRandom(0, false));
+            }
             if (uiState_->gestures.clearHeld.load(std::memory_order_relaxed)) {
                 uiBus_.Push(MessageIn::HoldGestureClear(0, false));
             }
@@ -1271,6 +1275,12 @@ public:
 private:
     void PublishClockDiagnostics() noexcept {
         clockDiagnosticsPublication_.Publish(masterClock_.DiagnosticsSnapshot());
+    }
+
+    void DispatchControllerPress(const ui::Action& action, bool randomHeld) {
+        context_.pressRandomHeld = randomHeld;
+        app_.PortableSurface().DispatchAction(action);
+        context_.pressRandomHeld.reset();
     }
 
     // Resolves every AppAction row of one controller's profile config

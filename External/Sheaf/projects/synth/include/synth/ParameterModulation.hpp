@@ -956,6 +956,10 @@ struct ParameterMessageOut {
 
     static ParameterMessageOut ParameterStorageBatchNeeded(ParameterGroup& group,
                                                            std::size_t minimumAdditionalParameters);
+    // AppAction and AppEncoderPress: whether Hold Random was on when the control
+    // was pressed. It can be let go before the message thread gets here.
+    bool randomHeld = false;
+
     static ParameterMessageOut AppAction(std::size_t appActionIx, float value);
     static ParameterMessageOut AppEncoderPress(std::size_t slotIx, std::size_t position);
     static ParameterMessageOut AppActionTurn(std::size_t appActionIx, float detents);

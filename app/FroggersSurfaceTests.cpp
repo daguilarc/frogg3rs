@@ -2,7 +2,7 @@
 // in-place drill-in swap; no overlap at the target window size; every
 // encoder cell fully inside the grid region; and the encoder ring renders
 // the fuegoized value with no visualizer-specific UI code. Also covers BPM
-// normal/external-clock-slaved states and the "exactly two randomize
+// normal/external-clock-slaved states and the "exactly three randomize
 // controls, neither retired control present" requirement.
 //
 // Pure layout-math checks (bounds, no-overlap, cell containment) construct
@@ -2364,8 +2364,6 @@ TEST_CASE(bpm_label_is_constant_across_transport_state) {
     }
 }
 
-// --- Exactly two randomize controls; neither retired control ------
-
 // ---------------------------------------------------------------------
 // Reset Page / Reset All.
 // ---------------------------------------------------------------------
@@ -2416,7 +2414,7 @@ TEST_CASE(randomize_reset_sit_beside_the_sliders_in_a_narrow_viewport) {
     synth::ui::Surface& surface = rig.Application().PortableSurface();
 
     // The layout this test exists to REJECT is the one the operator turned
-    // down: the four buttons anywhere inside the encoder column, whether
+    // down: the five buttons anywhere inside the encoder column, whether
     // above the encoder rows or below them. The wide default puts them
     // below, inside the right block, so it doubles as the positive control
     // -- a pass below means they MOVED, not that they were never there.
@@ -2494,9 +2492,9 @@ TEST_CASE(randomize_reset_sit_beside_the_sliders_in_a_narrow_viewport) {
     REQUIRE_TRUE(buttonColumn.height > 0.0f && lastButton.height > 0.0f);
     REQUIRE_TRUE(std::fabs((buttonColumn.y + buttonColumn.height) -
                            (lastButton.y + lastButton.height)) < 0.01f);
-    // Four buttons and the three gaps between them, and nothing else.
+    // Five buttons and the four gaps between them, and nothing else.
     const float expectedColumnHeight =
-        4.0f * lastButton.height + 3.0f * synth_froggers::FroggersPageLayout::kGap;
+        5.0f * lastButton.height + 4.0f * synth_froggers::FroggersPageLayout::kGap;
     REQUIRE_TRUE(std::fabs(buttonColumn.height - expectedColumnHeight) < 0.01f);
     // And it leaves room under it, inside the block, for what the shell puts
     // there. Compared against the chrome block rather than against a number,
@@ -2767,7 +2765,7 @@ TEST_CASE(reset_all_clears_values_and_neutralises_depths_end_to_end) {
     REQUIRE_TRUE(maxAbsDeltaAfter < 1.0e-6f);  // ...and the reset brought every one of them back, through the real UI path.
 }
 
-TEST_CASE(exactly_two_randomize_controls_and_no_retired_controls_anywhere) {
+TEST_CASE(exactly_three_randomize_controls_and_no_retired_controls_anywhere) {
     synth_rig::SynthRig<synth_froggers::FroggersApp> rig(
         /*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("randomize_inventory"));
     rig.RunBlocks(4);
@@ -2784,9 +2782,10 @@ TEST_CASE(exactly_two_randomize_controls_and_no_retired_controls_anywhere) {
             ++randomizeButtonCount;
         }
     }
-    REQUIRE_TRUE(randomizeButtonCount == 2);
+    REQUIRE_TRUE(randomizeButtonCount == 3);
     REQUIRE_TRUE(HasButtonLabeled(tree, "Randomize All"));
     REQUIRE_TRUE(HasButtonLabeled(tree, "Randomize Page"));
+    REQUIRE_TRUE(HasButtonLabeled(tree, "Random Hold"));
 
     // Retired controls: "Rand waveforms" and "Rand Resample"
     // must not appear anywhere.
@@ -4260,6 +4259,137 @@ TEST_CASE(opening_and_leaving_the_loop_page) {
     const synth::ui::NodeTree after = rig.Application().PortableSurface().BuildTree();
     REQUIRE_TRUE(FindNodeById(after, synth_froggers::FroggersNodeIds::PageButton(3))->selected);
     REQUIRE_TRUE(FindNodeById(after, synth_froggers::FroggersNodeIds::kLoopTakesV) == nullptr);
+}
+
+// Random Hold sits right of Randomize Page and Randomize All, as wide as each.
+// It is on after one press and off after the next, and its fill and text
+// colours are swapped while it is on.
+TEST_CASE(random_hold_button_sits_with_randomize_and_swaps_its_colours) {
+    using synth_froggers::FroggersNodeIds::kRandomHold;
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("random_hold_button"));
+    rig.RunBlocks(4);
+    const auto tree = [&] { return rig.Application().PortableSurface().BuildTree(); };
+    const synth::ui::NodeTree wide = tree();
+    const synth::ui::Bounds page = AbsoluteBounds(wide, synth_froggers::FroggersNodeIds::kRandomizePage);
+    const synth::ui::Bounds all = AbsoluteBounds(wide, synth_froggers::FroggersNodeIds::kRandomizeAll);
+    const synth::ui::Bounds hold = AbsoluteBounds(wide, kRandomHold);
+    REQUIRE_TRUE(page.y == all.y && all.y == hold.y);
+    REQUIRE_TRUE(page.x + page.width < all.x && all.x + all.width < hold.x);
+    REQUIRE_TRUE(std::fabs(page.width - all.width) < 0.01f && std::fabs(all.width - hold.width) < 0.01f);
+
+    const auto pressed = [&] {
+        Dispatch(rig, synth_froggers::FroggersActions::kRandomHold);
+        return *FindNodeById(tree(), kRandomHold);
+    };
+    REQUIRE_TRUE(!FindNodeById(wide, kRandomHold)->color.has_value());
+    const synth::ui::Node on = pressed();
+    REQUIRE_TRUE(rig.Engine().Manager().RandomHeld());
+    // A plain button is white on this fill in both backends.
+    REQUIRE_TRUE(on.color == synth::Color::White);
+    REQUIRE_TRUE(on.textStyle.has_value() && on.textStyle->color == synth::Color::Rgb(42, 47, 52));
+    const synth::ui::Node off = pressed();
+    REQUIRE_TRUE(!rig.Engine().Manager().RandomHeld());
+    REQUIRE_TRUE(!off.color.has_value() && !off.textStyle.has_value());
+
+    Dispatch(rig, synth_froggers::FroggersActions::kViewportWidth, "390");
+    const synth::ui::NodeTree narrow = tree();
+    const synth::ui::Bounds above = AbsoluteBounds(narrow, synth_froggers::FroggersNodeIds::kRandomizeAll);
+    const synth::ui::Bounds below = AbsoluteBounds(narrow, synth_froggers::FroggersNodeIds::kResetPage);
+    const synth::ui::Bounds column = AbsoluteBounds(narrow, kRandomHold);
+    REQUIRE_TRUE(column.x == above.x && above.y + above.height < column.y && column.y + column.height < below.y);
+    // Switched on it is still as wide, so its name still fits.
+    Dispatch(rig, synth_froggers::FroggersActions::kRandomHold);
+    const synth::ui::NodeTree narrowOn = tree();
+    REQUIRE_TRUE(FindNodeById(narrowOn, kRandomHold)->color.has_value());
+    REQUIRE_TRUE(AbsoluteBounds(narrowOn, kRandomHold).width == column.width);
+}
+
+// While Random Hold is on, a page's button randomizes that page's knobs and
+// Crispy, and leaves the page and view on screen, the other pages, Crunchy and
+// all modulation alone. The arrows change the page and randomize nothing.
+TEST_CASE(page_buttons_randomize_their_page_while_random_hold_is_on) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("random_hold_pages"));
+    rig.RunBlocks(4);
+    synth_froggers::FroggersApp& app = rig.Application();
+    synth_froggers::FroggersParameterModel& model = app.Parameters();
+    const auto knobs = [&] {
+        std::vector<std::vector<float>> pages(synth_froggers::kFroggersPageCount + 1);
+        for (std::size_t bank = 0; bank < synth_froggers::kFroggersPageCount; ++bank) {
+            for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot)
+                pages[bank].push_back(model.PageParameter(bank, slot).SceneCenter(0));
+            pages[bank].push_back(model.Crispy(bank).SceneCenter(0));
+        }
+        for (std::size_t slot = 0; slot < synth_froggers::kFroggersSlotsPerBank; ++slot)
+            pages.back().push_back(model.LoopParameterAtSlot(slot).SceneCenter(0));
+        return pages;
+    };
+    const auto depthsOf = [](const synth::Parameter& knob) {
+        std::vector<float> set;
+        for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+            const synth::Parameter* depth = knob.ModulationDepthParameter(modIx);
+            if (depth != nullptr && synth_froggers::detail::DepthIsModulating(*depth)) set.push_back(depth->SceneCenter(0));
+        }
+        return set;
+    };
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");  // a view open on the first page
+    REQUIRE_TRUE(app.DrillLevel() == 1);
+    const std::vector<float> depthsWere = depthsOf(model.PageParameter(0, 0));
+    REQUIRE_TRUE(!depthsWere.empty());
+    const float crunchyWas = model.Crunchy().SceneCenter(0);
+    Dispatch(rig, synth_froggers::FroggersActions::kRandomHold);
+    for (std::size_t target = 0; target <= synth_froggers::kFroggersPageCount; ++target) {
+        const auto before = knobs();
+        if (target < synth_froggers::kFroggersPageCount) {
+            Dispatch(rig, synth_froggers::FroggersActions::kPageSelect, std::to_string(target));
+        } else {
+            Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+        }
+        const auto after = knobs();
+        for (std::size_t page = 0; page < after.size(); ++page) {
+            for (std::size_t knob = 0; knob < after[page].size(); ++knob)
+                REQUIRE_TRUE((after[page][knob] != before[page][knob]) == (page == target));
+        }
+        REQUIRE_EQ(VisiblePage(rig), std::size_t{0});
+        REQUIRE_TRUE(app.DrillLevel() == 1);
+    }
+    REQUIRE_TRUE(depthsOf(model.PageParameter(0, 0)) == depthsWere);
+    REQUIRE_TRUE(model.Crunchy().SceneCenter(0) == crunchyWas);
+
+    // A depth pressed in the view is redrawn, and no view opens under it.
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    REQUIRE_TRUE(app.DrillLevel() == 1);
+    REQUIRE_TRUE(synth_froggers::detail::DepthIsModulating(*app.ActiveDrillIn().BankRef().VisibleParameter(0)));
+
+    // Out of the view with its last cell, then an arrow.
+    const auto before = knobs();
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "15");
+    REQUIRE_TRUE(app.DrillLevel() == 0);
+    Dispatch(rig, synth_froggers::FroggersActions::kPageNext);
+    REQUIRE_TRUE(app.ActivePageIndex() != 0);
+    rig.RunBlocks(8);  // the page shown is published less often than every block
+    REQUIRE_TRUE(VisiblePage(rig) != 0);
+    REQUIRE_TRUE(knobs() == before);
+}
+
+// A Loop knob gets a new level and starts no recording.
+TEST_CASE(a_loop_knob_is_randomized_and_not_recorded_while_random_hold_is_on) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("random_hold_loop"));
+    rig.RunBlocks(4);
+    Dispatch(rig, synth_froggers::FroggersActions::kPlay);
+    OpenLoopPage(rig);
+    synth::Parameter& knob = rig.Application().Parameters().LoopParameterAtSlot(0);
+    const float was = knob.SceneCenter(0);
+    const auto state = [&] { return rig.Application().Loops().ViewOf(0).state; };
+    Dispatch(rig, synth_froggers::FroggersActions::kRandomHold);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    rig.RunBlocks(400);
+    REQUIRE_TRUE(knob.SceneCenter(0) != was);
+    REQUIRE_TRUE(state() == synth_froggers::dsp::LoopState::Empty);
+    // The same press records once it is off, so the check above could fail.
+    Dispatch(rig, synth_froggers::FroggersActions::kRandomHold);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");
+    rig.RunBlocks(400);
+    REQUIRE_TRUE(state() != synth_froggers::dsp::LoopState::Empty);
 }
 
 TEST_CASE(the_page_arrows_never_visit_the_loop_page) {

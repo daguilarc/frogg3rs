@@ -48,14 +48,17 @@ across the whole instrument, along with one level of modulation depths, and
 randomizes the Crispy of about two pages. Randomize Page draws exactly what is
 on screen: a page's values on a parameter page, or that view's depths inside a
 modulation view. The number of sources a parameter picks up is a weighted
-draw, each count half as likely as the one before it: half of all parameters
-come out with no modulation at all, a quarter get one source, and four or
-more is rare. Inside a modulation view, Randomize All draws from a floor of
-one source instead, so every press there moves something.
+draw. Randomize All first picks how many parameters get any modulation, from
+none to all 96 it can reach (the 84 page knobs, and each loop's Speed,
+Crispy and Pull), then gives each of those one source or more: two is the
+likeliest, and each count further from two is half as likely. Inside a
+modulation view it always gives the parameter at least one source, so every
+press there moves something.
 A randomized patch comes out with some parameters moving and some holding still.
 
 Randomize All goes one modulation level deep at a time. To randomize the level below, open a
-modulation view and press Randomize All again there. Because each modulation depth is a real parameter that has to be
+modulation view and press Randomize All again there. **Random Hold** can go all the way down for one knob: while it is on, each
+knob you press gets a new value and new modulation one to three levels deep, two being the most likely. Because each modulation depth is a real parameter that has to be
 materialized before it can hold a value, and the instrument provisions a pool of
 1,440 of them (96 parameter slots times 15 sources) that every level draws on,
 randomizing every level everywhere would mean materializing thousands of depths
@@ -71,11 +74,11 @@ the page's Crispy knob itself, and that warped Crispy is then applied on top of
 the already-warped value. At zero (fully counter-clockwise, 7 o'clock) both do nothing. Turned up, knob moves stop
 being smooth and values snap between newly crispy-crunchy intervals. This works on human knob-turning as well as parameters patched through modulation sources.
 
-**Crunchy** is never randomized: only you can turn it and set its modulation depths. **Randomize All** randomizes the Crispy of about two of the six pages per press, and rarely all six, because scrambling all six together sounds a lot like randomizing Crunchy. **Randomize Page** can also randomize the Crispy value of the page on screen.
+**Crunchy** is the one knob neither Randomize button moves: it changes when you turn it, or press it with **Random Hold** on. **Randomize All** randomizes the Crispy of about two of the six pages per press, and rarely all six, because scrambling all six together sounds a lot like randomizing Crunchy. **Randomize Page** can also randomize the Crispy value of the page on screen.
 
 Full parameter reference: [`MANUAL.md`](MANUAL.md).
 
-**Two scenes** preserve two different values for each parameter in Scene 1 and Scene 2. Sliding between them slides each parameter value gradually between its Scene 1 and 2 values. Randomization puts different values on each scene, so really you get two different outcomes for each parameter with one roll of the dice, and you can then play around in a continuous spectrum between them.
+**Two scenes** preserve two different values for each parameter in Scene 1 and Scene 2. Sliding between them slides each parameter value gradually between its Scene 1 and 2 values. Randomization gives each knob one value in both scenes but draws its modulation depths separately for each, so one roll of the dice gives you two different movements, and you can then play around in a continuous spectrum between them.
 
 **Frogg3rs runs from the Sheaf-based app under [`app/`](app/README.md)** — see
 [Frogg3rs — Sheaf app](#frogg3rs--sheaf-app) below. `src/` is the frozen **Daisy Field**

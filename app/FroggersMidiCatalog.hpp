@@ -30,8 +30,8 @@
 // held, turning it moves the tempo instead and Crispy does not move,
 // whichever parameter page is on screen; released, the same turn moves
 // Crispy again. The encoder left of Crispy's carries the third: while Shift
-// is held, turning it moves Swing instead, on every page. No other Twister
-// encoder has a shifted job.
+// is held, turning it moves Swing instead, on every page. Two pushes have a
+// shifted job: Crunchy's opens the LooP page and Crispy's switches Random Hold.
 //
 // APC40 mkII (Generic): the unit's eight device knobs follow whichever
 // Track Select button is lit (track 1 = channel 0), so Track 1 must stay
@@ -97,10 +97,10 @@ inline synth::MidiControllerSystemMessageAssociation HeldButton(synth::MidiContr
     return association;
 }
 
-// A button that does one of the library's gesture jobs, with the press, release
-// and light the Controllers page itself gives that job. The caller gives the
-// address.
-inline synth::MidiControllerSystemMessageAssociation GestureButton(synth::UISystemMessage kind,
+// A button that does one of the library's own jobs, with the press, release and
+// light the Controllers page itself gives that job. The caller gives the
+// address. `gestureIx` matters only to a gesture job.
+inline synth::MidiControllerSystemMessageAssociation LibraryButton(synth::UISystemMessage kind,
                                                                    std::size_t gestureIx) {
     return synth::MakeUISystemMessageAssociation({.label = {}, .message = kind}, gestureIx);
 }
@@ -155,13 +155,14 @@ inline synth::MidiAppDeviceDefault TwisterDeviceDefault() {
             turn.shiftedAppAction = FroggersActions::kSwing;
         }
     }
-    // Crunchy's push under Shift presses L∞P (R46, openspec/changes/loop-page):
-    // the Twister has no spare side button, and this pairs with Crunchy's
-    // shifted turn.
+    // The Twister has no spare side button, so under Shift Crunchy's push
+    // presses L∞P and Crispy's push presses Random Hold, beside their shifted
+    // turns.
     for (synth::EncoderMidiMapping& push : config.encoderInput->pushes) {
-        if (push.position == kFroggersCrunchySlot) {
+        if (push.position == kFroggersCrunchySlot || push.position == kFroggersCrispySlot) {
             push.shiftedJob = synth::EncoderShiftedJob::AppAction;
-            push.shiftedAppAction = FroggersActions::kLoopPage;
+            push.shiftedAppAction =
+                push.position == kFroggersCrunchySlot ? FroggersActions::kLoopPage : FroggersActions::kRandomHold;
         }
     }
     config.encoderOutput = synth::EncoderMidiOutConfig::TwisterDefault(0);
@@ -305,7 +306,7 @@ static_assert(kLaunchpadGridSide == synth::ParameterManager::kGestureRowLength &
 inline void AppendLaunchpadGestureGrid(synth::LaunchpadController controller,
                                        std::vector<synth::MidiControllerSystemMessageAssociation>& associations) {
     const auto add = [&](std::size_t x, std::size_t y, synth::UISystemMessage kind, std::size_t gestureIx = 0) {
-        associations.push_back(GestureButton(kind, gestureIx));
+        associations.push_back(LibraryButton(kind, gestureIx));
         associations.back().launchpadPosition = synth::LaunchpadGridPosition{
             .controller = controller, .x = static_cast<int>(x), .y = static_cast<int>(y)};
     };
@@ -394,7 +395,8 @@ inline synth::MidiAppDeviceDefault LaunchpadMiniMk3DeviceDefault() {
 // settings"): everything on channel 1, faders 1 to 8 on CC 32 to 39, the
 // horizontal fader 9 on CC 112, the green buttons on notes 64 to 71, encoder
 // pushes 1 to 8 on notes 0 to 7. The unit's Shift and Edit keys send no MIDI,
-// so encoder pushes 8 and 5, the two nearest them, do those jobs.
+// so encoder pushes 8 and 5, the two nearest them, do those jobs. Push 7 is
+// Random Hold: 6 is beside 5, which deletes.
 //
 // The gesture numbers put each vertical fader on the Launchpad pad in the
 // same column of the bottom row, and the horizontal fader on the pad that ends
@@ -413,7 +415,7 @@ inline synth::MidiAppDeviceDefault FaderfoxUc4DeviceDefault() {
 
     synth::AnalogMidiInConfig faders;
     const auto addButton = [&device](std::size_t note, synth::UISystemMessage kind, std::size_t gestureIx = 0) {
-        device.config.systemMessages.push_back(GestureButton(kind, gestureIx));
+        device.config.systemMessages.push_back(LibraryButton(kind, gestureIx));
         device.config.systemMessages.back().control = synth::MidiControlAddress{
             .channel = 0, .cc = static_cast<std::uint8_t>(note), .type = synth::MidiControlType::Note};
     };
@@ -425,6 +427,7 @@ inline synth::MidiAppDeviceDefault FaderfoxUc4DeviceDefault() {
     faders.gestures.push_back({.control = {.channel = 0, .cc = 112}, .gestureIx = kHorizontalGesture});
     addButton(7, synth::UISystemMessage::GestureRecord, kHorizontalGesture);
     addButton(4, synth::UISystemMessage::HoldGestureClear);
+    addButton(6, synth::UISystemMessage::HoldRandom);
     device.config.analogInput = std::move(faders);
     return device;
 }
@@ -440,6 +443,7 @@ inline synth::MidiAppCatalog FroggersMidiCatalog() {
         {FroggersActions::kRecord, "", "Record", std::nullopt},
         {FroggersActions::kRandomizeAll, "", "Randomize All", std::nullopt},
         {FroggersActions::kRandomizePage, "", "Randomize Page", std::nullopt},
+        {FroggersActions::kRandomHold, "", "Random Hold", std::nullopt},
         {FroggersActions::kResetAll, "", "Reset All", std::nullopt},
         {FroggersActions::kResetPage, "", "Reset Page", std::nullopt},
         {FroggersActions::kPagePrevious, "", "Page Previous", std::nullopt},
@@ -466,6 +470,9 @@ inline synth::MidiAppCatalog FroggersMidiCatalog() {
         synth::UISystemMessage::SetSceneBlend,
         synth::UISystemMessage::HoldDrill,
         synth::UISystemMessage::Shift,
+        // Random Hold while the button is down. The Random Hold action above
+        // switches it on or off instead.
+        synth::UISystemMessage::HoldRandom,
         // Lets a System row hold a button that selects a gesture while
         // held, so a Gestures row bound to the same gesture number can be
         // grouped by that button (Sheaf's own gesture-membership

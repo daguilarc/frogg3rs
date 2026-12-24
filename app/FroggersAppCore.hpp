@@ -157,6 +157,16 @@ enum class FroggersCommand : std::size_t {
     // Selects the LooP page (openspec/specs/froggers-loop-page).
     kLoopPage,
 };
+inline constexpr std::size_t kFroggersCommandCount = static_cast<std::size_t>(FroggersCommand::kLoopPage) + 1;
+
+// The number a press travels under. A controller's press reaches the audio
+// thread some milliseconds after Random Hold may have been let go, so it carries
+// whether that was on when it was made (AppContext::pressRandomHeld). A press on
+// screen carries nothing: its button travels the same bus, in order.
+inline std::size_t FroggersCommandNumber(FroggersCommand command, std::optional<bool> randomHeld) {
+    const std::size_t carried = !randomHeld.has_value() ? 0 : *randomHeld ? 2 : 1;
+    return static_cast<std::size_t>(command) + carried * kFroggersCommandCount;
+}
 
 // The Swing slider's range in percent, shared with the MIDI catalog, and the
 // step one encoder detent is worth.
@@ -833,11 +843,19 @@ public:
     // drillIn_ are read unguarded -- Init() above already refuses a null
     // context or manager, and constructs drillIn_ before returning, so both
     // are valid for the rest of this instance's life.
-    void ApplyAppCommand(std::size_t command, float value) {
-        switch (static_cast<FroggersCommand>(command)) {
+    void ApplyAppCommand(std::size_t number, float value) {
+        const auto command = static_cast<FroggersCommand>(number % kFroggersCommandCount);
+        const std::size_t carried = number / kFroggersCommandCount;
+        const bool randomHold = carried == 0 ? context_->parameterManager->RandomHeld() : carried == 2;
+        switch (command) {
         case FroggersCommand::kPageSelect: {
             const std::size_t bankIx = static_cast<std::size_t>(value);
-            if (bankIx < kFroggersPageCount) {
+            if (bankIx >= kFroggersPageCount) {
+                break;
+            }
+            if (randomHold) {
+                HandlePageButtonUnderRandomHold(parameters_.BankAt(bankIx));
+            } else {
                 SelectPage(bankIx);
             }
             break;
@@ -874,25 +892,33 @@ public:
             break;
         case FroggersCommand::kEncoderPress: {
             const std::size_t encoderId = static_cast<std::size_t>(value);
+            if (encoderId >= kFroggersSlotsPerBank) {
+                break;
+            }
             // On the LooP page at the top level, a press on the Loop row
             // records instead of opening modulation (froggers-loop-page,
             // "Pressing a Loop knob records"). One interception covers the
             // screen and every controller.
-            if (loopPageActive_ && drillIn_->Level() == 0 && encoderId < dsp::kLoopColumns) {
+            const bool loopKnob = loopPageActive_ && drillIn_->Level() == 0 && encoderId < dsp::kLoopColumns;
+            const auto cell = static_cast<synth::PhysicalEncoderId>(encoderId);
+            // Random Hold comes first, except on the cell that leaves a view.
+            // The Loop row takes no modulation.
+            if (randomHold && !drillIn_->GoesBack(cell)) {
+                NoteRandomized(RandomHoldPress(*context_->parameterManager, *drillIn_, cell,
+                                               /*takesModulation=*/!loopKnob).partial);
+            } else if (loopKnob) {
                 PressLoop(encoderId);
-            } else if (encoderId < kFroggersSlotsPerBank) {
-                drillIn_->PressEncoder(static_cast<synth::PhysicalEncoderId>(encoderId));
+            } else {
+                drillIn_->PressEncoder(cell);
             }
             break;
         }
         case FroggersCommand::kRandomizeAll:
         case FroggersCommand::kRandomizePage: {
-            const bool partial = static_cast<FroggersCommand>(command) == FroggersCommand::kRandomizeAll
+            const bool partial = command == FroggersCommand::kRandomizeAll
                 ? RandomizeAll(*context_->parameterManager, *drillIn_, parameters_, modulation_).partial
                 : RandomizePage(*context_->parameterManager, *drillIn_, &parameters_.LoopBank()).partial;
-            randomizePartialThisBlock_ = randomizePartialThisBlock_ || partial;
-            randomizeRanThisBlock_ = true;
-            recomputeNeeded_ = true;
+            NoteRandomized(partial);
             break;
         }
         case FroggersCommand::kResetAll:
@@ -904,7 +930,11 @@ public:
             recomputeNeeded_ = true;
             break;
         case FroggersCommand::kLoopPage:
-            SelectLoopPage();
+            if (randomHold) {
+                HandlePageButtonUnderRandomHold(parameters_.LoopBank());
+            } else {
+                SelectLoopPage();
+            }
             break;
         }
     }
@@ -982,7 +1012,7 @@ public:
             // LastRandomizePartial(). Not a per-parameter/per-press signal
             // (the randomize helper can be called dozens of times per
             // operation); one publish per block covering every Randomize
-            // All/Page command that ran in it. No log is emitted here --
+            // All/Page command and Random Hold press that ran in it. No log is emitted here --
             // ProcessFrame() runs on the audio thread, and any
             // operator-visible logging must instead read this atomic from
             // the UI thread.
@@ -2749,8 +2779,8 @@ private:
     // not atomics. recomputeNeeded_ batches the release-and-recompute pass
     // to once per block regardless of how many randomize/reset commands ran
     // in it; randomizeRanThisBlock_/randomizePartialThisBlock_ do the same
-    // for the partial-draw publish, OR-ing together every Randomize
-    // All/Page command's result before ProcessFrame() publishes it once.
+    // for the partial-draw publish, OR-ing together the result of every
+    // Randomize All/Page command and Random Hold press before ProcessFrame() publishes it once.
     bool recomputeNeeded_ = false;
     bool randomizeRanThisBlock_ = false;
     bool randomizePartialThisBlock_ = false;
@@ -2850,6 +2880,20 @@ private:
     const bool stopDiagEnabled_ = std::getenv("FROGG3RS_STOP_DIAG") != nullptr;
     int stopDiagBlocks_ = 0;
     float stopDiagPeak_ = 0.0f;
+
+    // A page's own button, the LooP button included, randomizes that page while
+    // Random Hold is on. The page shown stays.
+    void HandlePageButtonUnderRandomHold(synth::Bank& bank) {
+        RandomizePageKnobs(*context_->parameterManager, bank, &parameters_.LoopBank());
+        NoteRandomized(/*partial=*/false);
+    }
+
+    // What every randomizing command leaves for ProcessFrame() to do once.
+    void NoteRandomized(bool partial) {
+        randomizePartialThisBlock_ = randomizePartialThisBlock_ || partial;
+        randomizeRanThisBlock_ = true;
+        recomputeNeeded_ = true;
+    }
 
     // Switches the active page to bankIx, or, if bankIx is the page already
     // showing, backs a modulation drilldown out to that page's top-level

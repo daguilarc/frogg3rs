@@ -104,7 +104,7 @@
       "turn": "Crispy",
       "shiftedTurn": "BPM",
       "push": "Drill",
-      "shiftedPush": "(none)"
+      "shiftedPush": "Random Hold"
     },
     {
       "position": 15,
@@ -454,7 +454,9 @@
             "type": "cc"
           },
           "slotIx": 0,
-          "position": 14
+          "position": 14,
+          "shiftedJob": "appAction",
+          "shiftedAppAction": "froggers.randomize.hold"
         },
         {
           "control": {
