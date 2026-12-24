@@ -52,8 +52,15 @@ ignoring the change. The script globs, so the list cannot go stale.
 cd app && make test
 ```
 
-Builds and runs every test binary. It stops at the first failing binary, so check that all twelve ran
-before reading a partial result as green.
+Builds and runs every app test binary. It stops at the first failing binary, so a run that failed has not
+run the rest.
+
+```sh
+make -C External/Sheaf/projects/synth test
+```
+
+Run from the repository root, this is the test suite of the Sheaf library. It is needed only when something
+under `External/Sheaf` changed; a change to the app alone needs only the app's tests.
 
 ## Status
 

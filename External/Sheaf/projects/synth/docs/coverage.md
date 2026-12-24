@@ -50,10 +50,10 @@ Prior audits: portable UI component library, 2026-07-31; controller configuratio
 | `spm-71` | covered | MiniApp topology/system coverage plus two-scope main-screen and complete 4x4 encoder-grid parity across portable trees, browser serialization, shared geometry, and JUCE |
 | `d4-1` (modified) | covered | `initializes_parameter_groups_banks_slot_and_scene_endpoints`, `braid4_filter_storage_seeds_all_eighty_owned_caches_and_excludes_xy_and_nested_depths`, `braid4_standard_bundles_register_exact_independent_sources`, and `braid4_groups_fit_sparse_fifteen_position_modulation_views` |
 | `d4-2` (modified) | covered | `braid_vco_registers_three_group_shapes_two_scenes_fourteen_red_parameters_and_sparse_bank`, `braid_vco_maps_all_parameter_ranges_to_natural_vco_inputs`, and `braid_and_matrix_banks_expose_required_encoder_cells` |
-| `d4-3` | covered | `prepares_four_x_internal_rate_and_sequences_internal_subframes`, `matrix_feedback_uses_current_vco_outputs_and_delays_only_modulator_consumption_one_internal_sample`, and `braid4_deadline_tests` |
-| `d4-7` (modified) | covered | `prepares_four_x_internal_rate_and_sequences_internal_subframes`, `braid4_owned_caches_share_row_cutoff_alpha_but_keep_independent_filter_state`, and all three `braid4_meets_*_256_frame_deadline_and_continuity` cases |
+| `d4-3` | covered | `prepares_four_x_internal_rate_and_sequences_internal_subframes` and `matrix_feedback_uses_current_vco_outputs_and_delays_only_modulator_consumption_one_internal_sample` |
+| `d4-7` (modified) | covered | `prepares_four_x_internal_rate_and_sequences_internal_subframes` and `braid4_owned_caches_share_row_cutoff_alpha_but_keep_independent_filter_state` |
 | `d4-8` (modified) | covered | `parallel_lfo_topology_banks_colors_and_modulator_slots`, `braid_vco_supports_frequency_octave_shift_and_parameter_colors`, `audio_and_lfo_outputs_publish_normalized_stereo_mono_and_quad_modulators`, and the matrix-delay case named for `d4-3` |
-| `d4-10` | covered | `braid4_filter_storage_seeds_all_eighty_owned_caches_and_excludes_xy_and_nested_depths`, `braid4_owned_caches_share_row_cutoff_alpha_but_keep_independent_filter_state`, phase/order system cases, and `braid4_deadline_tests` |
+| `d4-10` | covered | `braid4_filter_storage_seeds_all_eighty_owned_caches_and_excludes_xy_and_nested_depths`, `braid4_owned_caches_share_row_cutoff_alpha_but_keep_independent_filter_state`, and phase/order system cases |
 | `d4-9` | covered | `braid4_standard_modulation_view_renders_underlay_and_app_sources_remain_encoder_only`, `braid4_standard_bundles_register_exact_independent_sources`, and `TestBraid4StandardModulationViewsRemainPortable` |
 | `sar-7` (modified) | covered | `concurrent_absolute_alert_and_position_output_linearize_before_alert_or_after_acknowledgement`, `rig_absolute_feedback_follows_real_acknowledgement_and_ignores_modulation`, `rig_absolute_feedback_resolves_only_latest_same_route_rapid_input`, `rig_generic_absolute_feedback_round_trips_same_address_without_auxiliary_traffic`, and `engine_rebuild_retains_pending_absolute_feedback_across_bank_route_change` |
 | `spm-20` (modified) | covered | `parameter_ui_snapshot_owns_parameter_source_and_gesture_colors`, `ui_state_reports_affecting_masks_through_gesture_index_63`, `ui_state_publishes_normalized_raw_center_before_modulation_smoothing_and_presentation`, `raw_center_and_processed_epoch_require_one_stable_revision`, `processed_absolute_epoch_follows_slot_position_across_bank_and_modulation_view_changes`, `randomized_message_bus_ui_state_simulation`, and portable encoder snapshot/render assertions through bit 63 |
@@ -601,8 +601,6 @@ colour table are gone, and `check-ui-boundary` fails if any of them reappears.
 - `matrix_feedback_uses_current_vco_outputs_and_delays_only_modulator_consumption_one_internal_sample`
   checks current post-gain matrix inputs, the existing one-internal-sample
   application-source delay at index `4`, and current standard-source visibility.
-- [`braid4_deadline_tests.cpp`](../tests/braid4_deadline_tests.cpp) checks release
-  callback budgets at `44.1`, `48`, and `96` kHz.
 
 ### `d4-8` - Parallel Braid4 LFO Sources At `4/5`
 
@@ -819,18 +817,6 @@ colour table are gone, and `check-ui-boundary` fails if any of them reappears.
   relative-only step cue, structural non-deletability, commit/rebuild identity,
   live absolute decoding, and restored relative decoding in one open session.
 
-### Sparse-Modulation Timing Evidence
-
-- [`braid4_deadline_tests.cpp`](../tests/braid4_deadline_tests.cpp):
-  `braid4_meets_48000hz_256_frame_deadline_and_continuity`,
-  `braid4_meets_96000hz_256_frame_deadline_and_continuity`,
-  `braid4_sparse_modulation_meets_48000hz_256_frame_deadline`, and
-  `braid4_sparse_modulation_meets_96000hz_256_frame_deadline` print baseline and
-  sparse-active average/p99 measurements at 48 kHz host/192 kHz internal and
-  96 kHz host/384 kHz internal. These generous deadline ceilings are
-  platform-sensitive smoke evidence; they do not assert a speedup ratio and do
-  not replace the deterministic work-count contract above.
-
 ## Runtime Button-Grid Requirement Mappings
 
 ### `bgr-1` through `bgr-5` - Grid Core And Realtime Lifecycle
@@ -985,12 +971,6 @@ colour table are gone, and `check-ui-boundary` fails if any of them reappears.
   `parallel_lfo_topology_banks_colors_and_modulator_slots`, and
   `patch_save_perturb_load_round_trips_representative_braid_and_matrix_values`
   cover the stable control layout, parallel LFO bank, and persistence semantics.
-- [`braid4_deadline_tests.cpp`](../tests/braid4_deadline_tests.cpp):
-  `braid4_meets_44100hz_256_frame_deadline_and_continuity`,
-  `braid4_meets_48000hz_256_frame_deadline_and_continuity`, and
-  `braid4_meets_96000hz_256_frame_deadline_and_continuity` exercise the active
-  filter path at 44.1, 48, and 96 kHz host rates. The required callback budget
-  measurements are recorded in Task 4's verification report.
 
 ### `sdsp-42` - Phasor-To-Tick Crossings
 

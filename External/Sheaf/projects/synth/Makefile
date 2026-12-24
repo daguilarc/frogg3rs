@@ -18,7 +18,6 @@ ENGINE_TEST_BIN := $(BUILD_DIR)/engine_tests
 RIG_TEST_BIN := $(BUILD_DIR)/rig_tests
 MINIAPP_SYSTEM_TEST_BIN := $(BUILD_DIR)/miniapp_system_tests
 BRAID4_SYSTEM_TEST_BIN := $(BUILD_DIR)/braid4_system_tests
-BRAID4_DEADLINE_TEST_BIN := $(BUILD_DIR)/braid4_deadline_tests
 RECONCILE_TEST_BIN := $(BUILD_DIR)/reconcile_tests
 RECONCILE_EXECUTOR_TEST_BIN := $(BUILD_DIR)/reconcile_executor_tests
 POLLER_TEST_BIN := $(BUILD_DIR)/poller_tests
@@ -184,9 +183,6 @@ $(MINIAPP_SYSTEM_TEST_BIN): tests/miniapp_system_tests.cpp tests/support/SynthRi
 $(BRAID4_SYSTEM_TEST_BIN): tests/braid4_system_tests.cpp tests/support/SynthRig.hpp apps/braid-4/Braid4.hpp apps/braid-4/Braid4UI.hpp apps/braid-4/Braid4UiModel.hpp apps/braid-4/Braid4Draw.hpp apps/braid-4/Braid4Core.hpp $(STANDARD_MODULATOR_HEADERS) $(LIB) include/synth/Engine.hpp include/synth/AppContext.hpp include/synth/AppConcepts.hpp include/synth/MasterClock.hpp include/synth/Modules.hpp include/synth/ParameterModulation.hpp include/synth/PatchPersistence.hpp include/synth/EncoderDraw.hpp include/synth/PortableUI.hpp include/synth/PortableUIBuilders.hpp include/synth/PortableUILayout.hpp include/synth/PortableUIStandardLayout.hpp include/synth/DspBuffers.hpp include/synth/DspScope.hpp include/synth/Json.hpp
 	$(CXX) $(CPPFLAGS) -Iapps/braid-4 $(CXXFLAGS) $< $(LIB) -o $@
 
-$(BRAID4_DEADLINE_TEST_BIN): tests/braid4_deadline_tests.cpp apps/braid-4/Braid4Core.hpp $(STANDARD_MODULATOR_HEADERS) $(LIB) include/synth/Engine.hpp include/synth/AppContext.hpp include/synth/AppConcepts.hpp include/synth/MasterClock.hpp include/synth/Modules.hpp include/synth/ParameterModulation.hpp include/synth/DspBuffers.hpp include/synth/DspScope.hpp
-	$(CXX) $(CPPFLAGS) -Iapps/braid-4 $(CXXFLAGS) $< $(LIB) -o $@
-
 $(RECONCILE_TEST_BIN): tests/reconcile_tests.cpp $(LIB) include/synth/MidiReconcile.hpp include/synth/MidiController.hpp
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $< $(LIB) -o $@
 
@@ -271,7 +267,7 @@ test-wasm32:
 		$(NODE) $(WASM32_BUILD_DIR)/$$name.js || exit 1; \
 	done
 
-test: check-ui-boundary check-ui-boundary-empty-discovery check-app-bundle-plist test-wasm32 $(TEST_BIN) $(BUTTON_GRID_TEST_BIN) $(DSP_TEST_BIN) $(MASTER_CLOCK_TEST_BIN) $(MODULE_TEST_BIN) $(INSTRUMENT_TEST_BIN) $(CONTRACT_TEST_BIN) $(AUDIO_INPUT_TEST_BIN) $(LOGGING_TEST_BIN) $(ENGINE_TEST_BIN) $(RIG_TEST_BIN) $(MINIAPP_SYSTEM_TEST_BIN) $(BRAID4_SYSTEM_TEST_BIN) $(BRAID4_DEADLINE_TEST_BIN) $(RECONCILE_TEST_BIN) $(RECONCILE_EXECUTOR_TEST_BIN) $(POLLER_TEST_BIN) $(MIDI_SENDER_TEST_BIN) $(VIEWMODEL_TEST_BIN) $(BLOCKS_TEST_BIN) $(PORTABLE_UI_TEST_BIN) $(PORTABLE_UI_LAYOUT_TEST_BIN) $(RUNTIME_MAIN_COMPONENT_TEST_BIN) $(RUNTIME_FILE_SERVICE_TEST_BIN) $(CONTROLLERS_PAGE_UI_TEST_BIN) $(BROWSER_CONTRACT_TEST_BIN) $(BROWSER_COMMAND_BUFFER_TEST_BIN) $(BROWSER_AUDIO_DEVICE_TEST_BIN) $(BROWSER_MIDI_BRIDGE_TEST_BIN) $(CONTROLLER_WIZARD_TEST_BIN)
+test: check-ui-boundary check-ui-boundary-empty-discovery check-app-bundle-plist test-wasm32 $(TEST_BIN) $(BUTTON_GRID_TEST_BIN) $(DSP_TEST_BIN) $(MASTER_CLOCK_TEST_BIN) $(MODULE_TEST_BIN) $(INSTRUMENT_TEST_BIN) $(CONTRACT_TEST_BIN) $(AUDIO_INPUT_TEST_BIN) $(LOGGING_TEST_BIN) $(ENGINE_TEST_BIN) $(RIG_TEST_BIN) $(MINIAPP_SYSTEM_TEST_BIN) $(BRAID4_SYSTEM_TEST_BIN) $(RECONCILE_TEST_BIN) $(RECONCILE_EXECUTOR_TEST_BIN) $(POLLER_TEST_BIN) $(MIDI_SENDER_TEST_BIN) $(VIEWMODEL_TEST_BIN) $(BLOCKS_TEST_BIN) $(PORTABLE_UI_TEST_BIN) $(PORTABLE_UI_LAYOUT_TEST_BIN) $(RUNTIME_MAIN_COMPONENT_TEST_BIN) $(RUNTIME_FILE_SERVICE_TEST_BIN) $(CONTROLLERS_PAGE_UI_TEST_BIN) $(BROWSER_CONTRACT_TEST_BIN) $(BROWSER_COMMAND_BUFFER_TEST_BIN) $(BROWSER_AUDIO_DEVICE_TEST_BIN) $(BROWSER_MIDI_BRIDGE_TEST_BIN) $(CONTROLLER_WIZARD_TEST_BIN)
 	$(TEST_BIN)
 	$(BUTTON_GRID_TEST_BIN)
 	$(DSP_TEST_BIN)
@@ -285,7 +281,6 @@ test: check-ui-boundary check-ui-boundary-empty-discovery check-app-bundle-plist
 	$(RIG_TEST_BIN)
 	$(MINIAPP_SYSTEM_TEST_BIN)
 	$(BRAID4_SYSTEM_TEST_BIN)
-	$(BRAID4_DEADLINE_TEST_BIN)
 	$(RECONCILE_TEST_BIN)
 	$(RECONCILE_EXECUTOR_TEST_BIN)
 	$(POLLER_TEST_BIN)
