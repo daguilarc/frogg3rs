@@ -264,7 +264,7 @@ MessageIn PressForUISystemMessage(UISystemMessage message, const MidiControllerS
         case UISystemMessage::GesturePad:
             return MessageIn::GesturePad(0, arg, true);
         case UISystemMessage::GestureRecord:
-            return MessageIn::GestureRecord(0, arg);
+            return MessageIn::GestureRecord(0, arg, true);
         case UISystemMessage::HoldGestureClear:
             return MessageIn::HoldGestureClear(0, true);
         case UISystemMessage::StepGestureRow:
@@ -311,6 +311,8 @@ std::optional<MessageIn> ReleaseForUISystemMessage(UISystemMessage message, cons
             return MessageIn::SetGestureSelect(0, press.gestureIx, false);
         case UISystemMessage::GesturePad:
             return MessageIn::GesturePad(0, press.gestureIx, false);
+        case UISystemMessage::GestureRecord:
+            return MessageIn::GestureRecord(0, press.gestureIx, false);
         case UISystemMessage::HoldGestureClear:
             return MessageIn::HoldGestureClear(0, false);
         case UISystemMessage::ParamIncDec:
@@ -320,7 +322,6 @@ std::optional<MessageIn> ReleaseForUISystemMessage(UISystemMessage message, cons
         case UISystemMessage::ToggleRandom:
         case UISystemMessage::ToggleRandomMod:
         case UISystemMessage::ToggleGestureSelect:
-        case UISystemMessage::GestureRecord:
         case UISystemMessage::StepGestureRow:
         case UISystemMessage::SelectParamBank:
         case UISystemMessage::NextParamBank:
@@ -799,7 +800,8 @@ std::string DescribeMessage(const MessageIn& message) {
             oss << "gesture pad " << message.gestureIx << " " << (message.boolValue ? "down" : "up");
             break;
         case MessageIn::Type::GestureRecord:
-            oss << "record gesture " << message.gestureIx;
+            oss << "record gesture " << message.gestureIx
+                << (message.hasBoolValue ? (message.boolValue ? " down" : " up") : "");
             break;
         case MessageIn::Type::HoldGestureClear:
             oss << (message.boolValue ? "gesture clear on" : "gesture clear off");

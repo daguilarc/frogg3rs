@@ -1178,8 +1178,11 @@ public:
     // A pad: records an empty gesture while held, leaving it off when let go,
     // and switches a written one fully on or off.
     void HandleGesturePad(std::size_t gestureIx, bool pressed);
-    // A latching record button.
-    void HandleGestureRecord(std::size_t gestureIx);
+    // A record button: a tap starts recording and the next one stops it. A
+    // press during which a knob is turned ends its recording when let go.
+    void HandleGestureRecord(std::size_t gestureIx, bool pressed);
+    // Tells a held record button that a knob was turned.
+    void NoteKnobTurned() { turnedRecordings_ |= heldRecordings_; }
     // Of the kGestureRowLength gestures from firstGestureIx, turns on the next
     // one in use after the one that is on, wrapping, and turns off the rest.
     static constexpr std::size_t kGestureRowLength = 8;
@@ -1221,6 +1224,8 @@ private:
     Gestures gestures_;
     GestureMask recordingGestures_ = 0;
     GestureMask padRecordings_ = 0;  // the recordings a held pad began, ended by its release
+    GestureMask heldRecordings_ = 0;  // the recordings begun by a record button still held
+    GestureMask turnedRecordings_ = 0;  // of those, the ones a knob was turned in
     std::array<float, std::numeric_limits<GestureMask>::digits> positionsBehindRecording_{};
     bool gestureClearHeld_ = false;
     bool resetHeld_ = false;
@@ -1384,7 +1389,7 @@ struct MessageIn {
     static MessageIn AppCommand(std::uint64_t timestamp, std::size_t command, float value);
     static MessageIn AppActionTurn(std::uint64_t timestamp, std::size_t appActionIx, float detents);
     static MessageIn GesturePad(std::uint64_t timestamp, std::size_t gestureIx, bool pressed);
-    static MessageIn GestureRecord(std::uint64_t timestamp, std::size_t gestureIx);
+    static MessageIn GestureRecord(std::uint64_t timestamp, std::size_t gestureIx, bool pressed);
     static MessageIn HoldGestureClear(std::uint64_t timestamp, bool held);
     static MessageIn StepGestureRow(std::uint64_t timestamp, std::size_t firstGestureIx);
 };

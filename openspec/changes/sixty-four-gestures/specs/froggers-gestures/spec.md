@@ -80,12 +80,22 @@ The Launchpad Mini MK3 preset SHALL give its 64 pads gestures 0 to 63 from the t
 - Check: `app/FroggersMidiCatalogTests.cpp`, `launchpad_arrow_steps_its_row_and_wraps`.
 
 ### Requirement: The Faderfox UC4 preset records and plays nine gestures
-The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical faders 1 to 8 SHALL move gestures 56 to 63 and the horizontal fader gesture 55. Each green button SHALL start and stop recording the gesture of the fader above it, and pushing encoder 8 SHALL do so for the horizontal fader. While encoder 5 is held pushed, pressing any of those nine buttons SHALL delete its gesture. While a gesture records, turning a knob SHALL change the gesture and not the knob's own setting, wherever the fader is; when recording stops, the fader's position SHALL apply again.
+The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical faders 1 to 8 SHALL move gestures 56 to 63 and the horizontal fader gesture 55. Each green button SHALL start and stop recording the gesture of the fader above it, and pushing encoder 8 SHALL do so for the horizontal fader. A press that starts a recording and during which a knob is turned SHALL end that recording when it is let go; without a turn the recording SHALL go on until the next press. While encoder 5 is held pushed, pressing any of those nine buttons SHALL delete its gesture. While a gesture records, turning a knob SHALL change the gesture and not the knob's own setting, wherever the fader is; when recording stops, the fader's position SHALL apply again.
 
 #### Scenario: Recording with the fader down
 - **WHEN** a green button is pressed with its fader at the bottom, a knob is turned, the button is pressed again, and the fader is raised
 - **THEN** the knob returns to its own setting when recording stops, and the fader takes it to the recorded one
 - Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_button_records_for_its_fader`.
+
+#### Scenario: Recording by holding
+- **WHEN** a green button or encoder 8 is held, a knob is turned, and the button is let go
+- **THEN** recording stops, the knob returns to its own setting, and the fader takes it to the recorded one
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_button_held_while_a_knob_turns_stops_on_release`.
+
+#### Scenario: A row saved before holding worked
+- **WHEN** a saved row's record button has no release and is held while a knob is turned
+- **THEN** recording goes on until the next press
+- Check: `app/FroggersMidiCatalogTests.cpp`, `a_record_button_saved_without_a_release_still_taps`.
 
 #### Scenario: Clearing from the UC4
 - **WHEN** encoder 5 is held pushed and encoder 8 or a green button is pressed

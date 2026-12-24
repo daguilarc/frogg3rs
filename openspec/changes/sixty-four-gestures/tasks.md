@@ -14,6 +14,7 @@ The consumer is a player with one or more of the three controllers, and a host t
 - [x] 1.10 Randomize rounds in one recording do not pile up; badges follow the gesture (R12).
 - [x] 1.11 Crispy counts drawn around two, banks and loops apart (R13).
 - [x] 1.12 Reset stops recorded loops at their Speed knob (R14).
+- [x] 1.13 A held record button ends its recording when let go (R16).
 
 ## Measured
 

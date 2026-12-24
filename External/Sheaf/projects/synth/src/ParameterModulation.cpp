@@ -1687,6 +1687,7 @@ void Parameter::ProcessSample(std::uint64_t sampleIndex) {
 
 void Parameter::HandleIncDec(const SceneState& scene, float delta) {
     ValidateSceneEndpoints(scene);
+    group_.Manager().NoteKnobTurned();
     const float blend = std::clamp(scene.blend, 0.0f, 1.0f);
 
     const float joinOffset = RecordingJoinOffset(scene);
@@ -1909,6 +1910,7 @@ void Parameter::HandleSetAbsolute(const SceneState& scene, float normalizedTarge
             return;
         }
         committed = true;
+        group_.Manager().NoteKnobTurned();
         EnforceOneWayAmountFloor(scene.leftScene);
         EnforceOneWayAmountFloor(scene.rightScene);
     } catch (...) {
@@ -4128,7 +4130,11 @@ void ParameterManager::StopGestureRecording(std::size_t gestureIx) {
     if (!GestureRecording(gestureIx)) {
         return;
     }
-    recordingGestures_ &= ~(GestureMask{1} << gestureIx);
+    // Whichever button ends it, the one that began it no longer owns it.
+    const GestureMask others = ~(GestureMask{1} << gestureIx);
+    recordingGestures_ &= others;
+    padRecordings_ &= others;
+    heldRecordings_ &= others;
     gestures_.Select(gestureIx, false);
     gestures_.Value(gestureIx) = positionsBehindRecording_[gestureIx];
 }
@@ -4182,13 +4188,23 @@ void ParameterManager::HandleGesturePad(std::size_t gestureIx, bool pressed) {
     }
 }
 
-void ParameterManager::HandleGestureRecord(std::size_t gestureIx) {
+void ParameterManager::HandleGestureRecord(std::size_t gestureIx, bool pressed) {
+    const GestureMask bit = GestureMask{1} << gestureIx;
+    if (!pressed) {
+        if ((heldRecordings_ & turnedRecordings_ & bit) != 0) {
+            StopGestureRecording(gestureIx);
+        }
+        heldRecordings_ &= ~bit;
+        return;
+    }
     if (gestureClearHeld_) {
         ClearGesture(gestureIx);
     } else if (GestureRecording(gestureIx)) {
         StopGestureRecording(gestureIx);
     } else {
         StartGestureRecording(gestureIx);
+        heldRecordings_ |= bit;
+        turnedRecordings_ &= ~bit;
     }
 }
 
@@ -4698,8 +4714,8 @@ MessageIn MessageIn::GesturePad(std::uint64_t timestamp, std::size_t gestureIx, 
     return message;
 }
 
-MessageIn MessageIn::GestureRecord(std::uint64_t timestamp, std::size_t gestureIx) {
-    MessageIn message = ToggleGestureSelect(timestamp, gestureIx);
+MessageIn MessageIn::GestureRecord(std::uint64_t timestamp, std::size_t gestureIx, bool pressed) {
+    MessageIn message = SetGestureSelect(timestamp, gestureIx, pressed);
     message.type = Type::GestureRecord;
     return message;
 }
@@ -4822,7 +4838,8 @@ void MessageInBus::Apply(const MessageIn& message) {
         break;
     case MessageIn::Type::GestureRecord:
         if (manager_ != nullptr && message.gestureIx < manager_->GestureCount()) {
-            manager_->HandleGestureRecord(message.gestureIx);
+            // A row saved before releases existed carries no press state.
+            manager_->HandleGestureRecord(message.gestureIx, !message.hasBoolValue || message.boolValue);
         }
         break;
     case MessageIn::Type::HoldGestureClear:

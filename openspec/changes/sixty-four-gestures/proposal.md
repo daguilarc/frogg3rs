@@ -23,6 +23,7 @@ A player gets eight gestures, reached only by building rows by hand. The Launchp
 | R13 | 2026-12-23 | "two crispy knobs per press should be the geometric mean, not a hard limit i think, separately that should be the geometric mean for the loop page" |
 | R14 | 2026-12-23 | "reset should stop loops if they're playing but not delete them", then, on how a stopped loop starts again, "the speed knob, why would this be different at all from before?" and "it also has to move the speed knob into the stop notch" |
 | R15 | 2026-12-24 | "if i rolled the dice a level down, i should be resetting that at the level above it", then, naming the button, "i meant reset page": Reset Page in a modulation view also clears the level below. On rerolls from the page keeping second-level depths: "yes that makes sense" |
+| R16 | 2026-12-24 | On the UC4 record buttons ignoring a hold ("i was holding them, that's right"): "i'd like for a hold to work on those encoders too". Refines R3 and R5: a tap still starts and stops; a press during which a knob is turned ends its recording when let go. The green buttons are the same job, so they do it too |
 
 R1 rules out the original brief's first step, loading 8-gesture patches with their gestures, and its fixture.
 

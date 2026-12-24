@@ -611,7 +611,8 @@ Four more jobs can be given to any button:
 - **Gesture Pad** plays a gesture from one button. With nothing in the gesture, hold the button and turn
   knobs: they join it, and only the gesture's setting moves, not the knob's own. Let go and the knobs return.
   After that, each press switches the gesture fully on or off.
-- **Record Gesture** starts recording a gesture on one press and stops on the next. While it records, turning
+- **Record Gesture** starts recording a gesture on one tap and stops on the next. Or hold it, turn knobs and
+  let go: a press in which a knob was turned stops recording when it ends. While it records, turning
   a knob changes only that gesture, wherever the gesture's control is, even if another gesture is moving the knob.
 - **Hold Gesture Clear** deletes. While it is held, pressing a Gesture Pad or Record Gesture button empties
   that gesture, on any connected controller. If the controller is unplugged while the button is held, press
@@ -736,11 +737,12 @@ Each fader moves a gesture, and the button below it records that gesture.
 |---|---|
 | Vertical faders 1 to 8 | How far gestures 56 to 63 are pushed |
 | Horizontal fader | How far gesture 55 is pushed |
-| Green buttons 1 to 8 | Start and stop recording the gesture of the fader above |
-| Push encoder 8 | Start and stop recording the horizontal fader's gesture |
+| Green buttons 1 to 8 | Record the gesture of the fader above: hold, or tap to start and tap to stop |
+| Push encoder 8 | Record the horizontal fader's gesture, the same way |
 | Hold encoder 5 pushed | Delete: press a green button, or encoder 8, to empty its gesture |
 
-To record, press a green button, turn knobs on screen or on another controller, and press the button again. The
+To record, hold a green button, turn knobs on screen or on another controller, and let go. Or tap the button,
+turn the knobs, and tap it again. A row added before holding worked only taps; press its **Restore** button. The
 fader can be anywhere while you record. The encoders' turns and the other encoder pushes are left unmapped.
 
 The UC4's own **Shift** and **Edit** keys send no MIDI, so they cannot be mapped. The preset expects the factory
@@ -757,7 +759,7 @@ The MIDI Fighter Twister, the Launchpad Mini MK3 and the Faderfox UC4 together. 
 bound to its own device; the row of a device that is not connected reads "(none)" until its ports are bound. A device that already has a row from the same preset keeps it, and no second one is
 added. Afterwards they are ordinary rows: each can be edited, restored, renamed or deleted alone.
 
-Hold a pad or press a green button, and turn the Twister's knobs to record. The UC4's vertical faders and the
+Hold a pad, a green button or encoder 8 on the UC4, and turn the Twister's knobs to record. The UC4's vertical faders and the
 Launchpad's bottom row are the same eight gestures, column for column, and the horizontal fader is the last pad
 of the row above. The pad switches such a gesture fully on or off, and the fader takes over again when it is
 next moved.

@@ -106,12 +106,12 @@ SystemMessageSortKey ComputeSystemMessageSortKey(const MidiControllerSystemMessa
             key.arg1 = message.slotIx;
             break;
         case MessageIn::Type::ToggleGestureSelect:
-        case MessageIn::Type::GestureRecord:
         case MessageIn::Type::StepGestureRow:
             key.arg1 = message.gestureIx;
             break;
         case MessageIn::Type::SetGestureSelect:
         case MessageIn::Type::GesturePad:
+        case MessageIn::Type::GestureRecord:
             key.arg1 = message.gestureIx;
             key.hasBoolValue = true;
             key.boolValue = message.boolValue;

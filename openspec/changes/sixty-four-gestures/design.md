@@ -26,7 +26,7 @@ An older build opening a new patch finds neither old key, so it loads every knob
 | Message | Press | Release |
 |---|---|---|
 | `GesturePad(g)` | Clear held: clear g. g empty: record g. Otherwise: g on becomes off, off becomes on | Ends a recording this pad began |
-| `GestureRecord(g)` | Clear held: clear g. Otherwise start or stop recording g | nothing |
+| `GestureRecord(g)` | Clear held: clear g. Otherwise start or stop recording g | Ends the recording this press began, if a knob was turned during the press |
 | `HoldGestureClear` | clear is held | clear is released |
 | `StepGestureRow(g)` | of the eight gestures from g, turns off what is on and turns on the next written one, wrapping | nothing |
 

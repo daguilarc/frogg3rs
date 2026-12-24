@@ -878,7 +878,9 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
 - **UC4-02** `[SWEEP]` **Action:** with fader 1 down, press green button 1, turn a knob on screen, press the
   button again, then raise the fader. **Result:** the knob returns when recording stops, and the fader takes
   it to the recorded setting. The same holds for the horizontal fader with encoder 8's push.
-- **UC4-03** `[SWEEP]` **Action:** hold encoder 5 pushed and press green button 1. **Result:** fader 1 moves
+- **UC4-03** `[SWEEP]` **Action:** hold green button 1, turn a knob on screen, let go, then raise fader 1.
+  **Result:** as UC4-02, with no second press. The same holds for encoder 8's push and the horizontal fader.
+- **UC4-04** `[SWEEP]` **Action:** hold encoder 5 pushed and press green button 1. **Result:** fader 1 moves
   nothing.
 
 ### Branch BR-22: The DiegoStack (sixty-four-gestures)

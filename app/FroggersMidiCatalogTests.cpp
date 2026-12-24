@@ -1749,6 +1749,70 @@ TEST_CASE(uc4_button_records_for_its_fader) {
     }
 }
 
+// Held like a pad: the recording ends when the button is let go, and the fader
+// applies at once. A press with no knob turned in it is a tap and keeps
+// recording, also right after a hold.
+TEST_CASE(uc4_button_held_while_a_knob_turns_stops_on_release) {
+    GestureRig t("uc4_hold", kUc4Only);
+    struct Control { std::size_t fader; std::size_t gestureIx; };
+    std::size_t position = 0;
+    for (const Control control : {Control{1, 56}, Control{9, 55}}) {
+        const auto button = [&](bool down) {
+            return control.fader == 9 ? Uc4EncoderPush(8, down) : Uc4Green(control.fader, down);
+        };
+        synth::Parameter& knob = t.Knob(position);
+        const float base = knob.SceneCenter(0);
+        const float step = base > 0.5f ? -0.2f : 0.2f;
+        // The second round holds the button on a gesture that is already written.
+        float recorded = base;
+        for (int round = 0; round < 2; ++round) {
+            t.Send(0, button(true));
+            t.TurnTwice(position, round == 0 ? step : step / 2.0f);
+            REQUIRE_TRUE(t.Manager().GestureRecording(control.gestureIx));
+            t.Send(0, button(false));
+            REQUIRE_TRUE(!t.Manager().GestureRecording(control.gestureIx));
+            REQUIRE_TRUE(knob.SceneCenter(0) == base);
+            REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), base));
+            REQUIRE_TRUE(std::fabs(knob.GestureValue(0, control.gestureIx) - recorded) > 0.05f);
+            recorded = knob.GestureValue(0, control.gestureIx);
+        }
+        t.Send(0, Uc4Fader(control.fader, 127));
+        REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), recorded));
+        t.Send(0, Uc4Fader(control.fader, 0));
+        REQUIRE_TRUE(NearlyEqual(knob.GetRaw(0), base));
+
+        t.Send(0, button(true));
+        t.Send(0, button(false));
+        REQUIRE_TRUE(t.Manager().GestureRecording(control.gestureIx));
+        t.TurnTwice(position, step / 4.0f);
+        t.Send(0, button(true));
+        t.Send(0, button(false));
+        REQUIRE_TRUE(!t.Manager().GestureRecording(control.gestureIx));
+        ++position;
+    }
+}
+
+// A row saved before the hold existed carries no release: it still taps.
+TEST_CASE(a_record_button_saved_without_a_release_still_taps) {
+    GestureRig t("uc4_saved_row", kUc4Only);
+    synth::MidiInstrumentConfig instrument = InstrumentFromPresets(kUc4Only);
+    for (synth::MidiControllerSystemMessageAssociation& button : instrument.controllers[0].config.systemMessages) {
+        if (button.press.type == synth::MessageIn::Type::GestureRecord) {
+            button.press.hasBoolValue = false;
+            button.press.boolValue = false;
+            button.release = std::nullopt;
+        }
+    }
+    t.rig.InstallInstrumentForTest(instrument);
+    t.rig.RunBlocks(kSettleBlocks);
+    t.Send(0, Uc4EncoderPush(8, true));
+    t.TurnTwice(0, 0.2f);
+    t.Send(0, Uc4EncoderPush(8, false));
+    REQUIRE_TRUE(t.Manager().GestureRecording(55));
+    t.Send(0, Uc4EncoderPush(8, true));
+    REQUIRE_TRUE(!t.Manager().GestureRecording(55));
+}
+
 TEST_CASE(uc4_encoder_5_deletes_the_next_button) {
     GestureRig t("uc4_clear", kUc4Only);
     for (const std::size_t gestureIx : {55, 56, 57}) {
@@ -2132,6 +2196,16 @@ TEST_CASE(stack_pad_and_fader_share_a_gesture) {
     t.Send(kMini, MiniPad(59, true));
     t.Send(kMini, MiniPad(59, false));
     REQUIRE_TRUE(t.Manager().GestureRecording(59));
+
+    // The UC4 ends what a held pad records, then records again. Letting the
+    // pad go does not end that second recording.
+    t.Send(kMini, MiniPad(60, true));
+    t.Send(kUc4, Uc4Green(5, true));
+    t.Send(kUc4, Uc4Green(5, false));
+    REQUIRE_TRUE(!t.Manager().GestureRecording(60));
+    t.Send(kUc4, Uc4Green(5, true));
+    t.Send(kMini, MiniPad(60, false));
+    REQUIRE_TRUE(t.Manager().GestureRecording(60));
 }
 
 // A row built by hand on the last gesture: Hold Gesture Select and a Gestures
