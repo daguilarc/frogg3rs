@@ -7766,6 +7766,39 @@ TEST_CASE(parameter_and_slot_ui_state_reports_values_colors_and_target_cell_meta
     REQUIRE_TRUE(targetCell.shortName.load() == parameter.ShortName().c_str());
 }
 
+// A modulator badge means a depth at work now, in either scene. A gesture lights
+// one while it is up, and hides the parameter's own when it silences it. A
+// gesture that is down still keeps the depth's storage.
+TEST_CASE(a_gestures_depth_lights_its_modulator_badge_only_while_the_gesture_is_up) {
+    synth::ParameterManager manager;
+    manager.SetGestureCount(2);
+    auto& group = manager.CreateGroup({.numVoices = 1, .numModulators = 2, .numScenes = 2, .maxParameters = 4});
+    auto& parameter = manager.CreateParameter(group, {.name = "Target"});
+    synth::Parameter* depth = parameter.EnsureModulationDepth(1);
+    REQUIRE_TRUE(depth != nullptr);
+    depth->GestureValue(1, 1) = 0.8f;
+    depth->SetGestureActive(1, 1, true);
+    const auto badges = [&] {
+        parameter.Compute({.leftScene = 0, .rightScene = 0, .blend = 0.0f});
+        synth::Parameter::UIState ui(1);
+        parameter.PopulateUIState(ui);
+        return ui.modulatorsAffectingMask.load();
+    };
+    REQUIRE_TRUE(badges() == 0u);
+    manager.CollectNeutralLocalParameters();
+    REQUIRE_TRUE(parameter.ModulationDepthParameter(1) == depth);
+    manager.SetGestureValue(1, 0.5f);
+    REQUIRE_TRUE(badges() == 2u);
+    manager.SetGestureValue(1, 0.0f);
+    REQUIRE_TRUE(badges() == 0u);
+
+    depth->SceneCenter(1) = 0.2f;
+    depth->GestureValue(1, 1) = 0.5f;
+    REQUIRE_TRUE(badges() == 2u);
+    manager.SetGestureValue(1, 1.0f);
+    REQUIRE_TRUE(badges() == 0u);
+}
+
 TEST_CASE(message_bus_routes_external_messages_and_timestamps) {
     synth::ParameterManager manager;
     manager.SetGestureCount(1);
@@ -12068,13 +12101,19 @@ bool SimHasNonNeutralDepthState(const SimOracle& oracle, const SimParam& paramet
         std::fabs(parameter.targetCenter - neutralDepthCenter) > tolerance) {
         return true;
     }
-    for (const float center : parameter.sceneCenter) {
-        if (std::fabs(center - neutralDepthCenter) > tolerance) {
-            return true;
+    // Each scene on its own, where the raised gestures take it.
+    for (std::size_t sceneIx = 0; sceneIx < kSimScenes; ++sceneIx) {
+        float mixSum = 0.0f;
+        float weightSum = 0.0f;
+        for (std::size_t gestureIx = 0; gestureIx < kSimGestures; ++gestureIx) {
+            const float weight =
+                SimGestureActive(parameter, sceneIx, gestureIx) ? oracle.gestureWeight[gestureIx] : 0.0f;
+            mixSum += weight * SimBlend(parameter.sceneCenter[sceneIx], parameter.gestureValue[sceneIx][gestureIx],
+                                        weight);
+            weightSum += weight;
         }
-    }
-    for (const synth::GestureMask mask : parameter.gestureActiveMasks) {
-        if (mask != 0) {
+        const float center = weightSum == 0.0f ? parameter.sceneCenter[sceneIx] : mixSum / weightSum;
+        if (std::fabs(center - neutralDepthCenter) > tolerance) {
             return true;
         }
     }

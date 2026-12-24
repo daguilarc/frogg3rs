@@ -896,11 +896,11 @@ public:
             break;
         }
         case FroggersCommand::kResetAll:
-            ResetAll(*context_->parameterManager, *drillIn_, parameters_);
+            ResetAll(*context_->parameterManager, *drillIn_, parameters_, RecordedLoops());
             recomputeNeeded_ = true;
             break;
         case FroggersCommand::kResetPage:
-            ResetPage(*context_->parameterManager, *drillIn_, parameters_);
+            ResetPage(*context_->parameterManager, *drillIn_, parameters_, RecordedLoops());
             recomputeNeeded_ = true;
             break;
         case FroggersCommand::kLoopPage:
@@ -2530,6 +2530,16 @@ private:
             loopTakeRefused_.store(true, std::memory_order_release);
         }
     }
+    // Audio thread: which loops Reset has to stop. A take whose end is chosen
+    // is one, since it would start playing by itself. A take still open is
+    // not, and Reset leaves it alone.
+    detail::RecordedLoops RecordedLoops() const {
+        detail::RecordedLoops recorded{};
+        for (std::size_t column = 0; column < dsp::kLoopColumns; ++column)
+            recorded[column] = loops_.State(column) == dsp::LoopState::Playing ||
+                               loops_.State(column) == dsp::LoopState::Closing;
+        return recorded;
+    }
     std::optional<double> lastQuarterNotesPerHostSample_;
 
     // The bent clock (design.md): the offset the gate, the stepped sources
@@ -2547,14 +2557,11 @@ private:
         loops_.Allocate(synth::kEngineRateCeilingHz);
         loops_.PrepareNextPart();
     }
-    // Audio thread: each column's knobs, read once per block. Speed's
-    // unmodulated value is its scene-blended centre, which decides whether
-    // the knob itself sits in the stop band (R35).
-    // A LooP knob as set by hand and scene blend, before modulation.
+    // Audio thread: each column's knobs, read once per block. Where Speed's
+    // knob stands before modulation decides whether it sits in the stop band
+    // (R35).
     float KnobSet(dsp::LoopRow row, std::size_t column, const synth::SceneState& scene) {
-        synth::Parameter& knob = parameters_.LoopParameter(row, column);
-        return knob.SceneCenter(scene.leftScene)
-            + scene.blend * (knob.SceneCenter(scene.rightScene) - knob.SceneCenter(scene.leftScene));
+        return parameters_.LoopParameter(row, column).ComputeRawCenter(scene);
     }
     float SpeedKnobSet(std::size_t column, const synth::SceneState& scene) {
         return KnobSet(dsp::LoopRow::Speed, column, scene);

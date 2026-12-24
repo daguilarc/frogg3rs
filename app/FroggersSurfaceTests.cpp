@@ -4595,6 +4595,87 @@ TEST_CASE(freeze_during_a_take_keeps_recording_in_the_app) {
     REQUIRE_EQ(rig.Application().Loops().Beats(2), 4);
 }
 
+// A gesture moves a LooP knob as a hand would: the Loop knob's volume, and a
+// Speed in or out of the stop band.
+TEST_CASE(a_gesture_moves_loop_volume_and_parks_speed) {
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_gesture"));
+    rig.RunBlocks(8);
+    auto& manager = rig.Engine().Manager();
+    for (const std::size_t slot : {std::size_t{0}, std::size_t{4}}) {
+        synth::Parameter& knob = rig.Application().Parameters().LoopParameterAtSlot(slot);
+        for (const std::size_t sceneIx : {std::size_t{0}, std::size_t{1}}) {
+            knob.GestureValue(sceneIx, 7) = 0.25f;
+            knob.SetGestureActive(sceneIx, 7, true);
+        }
+    }
+    for (const float position : {0.0f, 1.0f, 0.0f}) {
+        manager.SetGestureValue(7, position);
+        manager.ComputeAllParameters();
+        rig.RunBlocks(4);
+        const synth_froggers::dsp::LoopKnobs knobs = rig.Application().LoopKnobsNow()[0];
+        REQUIRE_EQ(knobs.volume, position == 0.0f ? 1.0f : 0.25f);
+        REQUIRE_EQ(knobs.speedBase, position == 0.0f ? 0.5f : 0.25f);
+    }
+}
+
+// Reset stops a recorded loop by moving its Speed into the stop band, keeps the
+// recording, and leaves an empty loop's Speed ready to play its next take.
+// Turning Speed out of the band starts the loop again.
+TEST_CASE(reset_stops_recorded_loops_and_keeps_them) {
+    using synth_froggers::dsp::LoopState;
+    LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_reset_stops"));
+    rig.StartAt(0);
+    rig.RunBlocks(8);
+    OpenLoopPage(rig);
+    RecordTake(rig, 0, 1.1);
+    rig.RunSeconds(0.5);
+    const auto speed = [&](std::size_t column, std::size_t sceneIx) {
+        return rig.Application().Parameters().LoopParameter(synth_froggers::dsp::LoopRow::Speed, column).SceneCenter(sceneIx);
+    };
+    const auto playheadMoves = [&] {
+        const float before = rig.Application().Loops().ViewOf(0).playhead;
+        rig.RunSeconds(0.13);
+        return rig.Application().Loops().ViewOf(0).playhead != before;
+    };
+    const std::size_t length = rig.Application().Loops().LengthFrames(0);
+    for (const char* reset : {synth_froggers::FroggersActions::kResetPage, synth_froggers::FroggersActions::kResetAll}) {
+        REQUIRE_TRUE(playheadMoves());
+        Dispatch(rig, reset);
+        rig.RunSeconds(0.5);
+        REQUIRE_TRUE(!playheadMoves());
+        for (const std::size_t sceneIx : {std::size_t{0}, std::size_t{1}}) {
+            REQUIRE_TRUE(synth_froggers::dsp::SpeedKnobInStopBand(speed(0, sceneIx)));
+            REQUIRE_EQ(speed(1, sceneIx), 0.5f);
+        }
+        REQUIRE_TRUE(rig.Application().Loops().State(0) == LoopState::Playing);
+        REQUIRE_TRUE(rig.Application().Loops().LengthFrames(0) == length);
+        SetLoopKnob(rig, 4, 0.5f);
+        rig.RunSeconds(0.5);
+    }
+    REQUIRE_TRUE(playheadMoves());
+
+    // Reset Page on another page leaves the loops playing.
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    rig.RunBlocks(4);
+    Dispatch(rig, synth_froggers::FroggersActions::kResetPage);
+    rig.RunSeconds(0.2);
+    REQUIRE_EQ(speed(0, 0), 0.5f);
+    REQUIRE_TRUE(playheadMoves());
+
+    // A take whose end is already chosen is a loop too, and does not start
+    // sounding after Reset. One still open keeps recording, ready to play.
+    Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "2");
+    rig.RunSeconds(0.8);
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "3");
+    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "2");
+    REQUIRE_TRUE(rig.Application().Loops().State(2) == LoopState::Closing);
+    Dispatch(rig, synth_froggers::FroggersActions::kResetAll);
+    REQUIRE_TRUE(synth_froggers::dsp::SpeedKnobInStopBand(speed(2, 0)));
+    REQUIRE_TRUE(rig.Application().Loops().State(3) == LoopState::Recording);
+    REQUIRE_EQ(speed(3, 0), 0.5f);
+}
+
 TEST_CASE(a_double_press_clears_from_the_screen_and_a_controller) {
     LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("loop_double"));
     rig.StartAt(0);

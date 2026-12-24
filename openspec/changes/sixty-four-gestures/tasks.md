@@ -11,6 +11,9 @@ The consumer is a player with one or more of the three controllers, and a host t
 - [x] 1.7 `MANUAL.md`, `README.md`, `openspec/story.md`.
 - [x] 1.8 Size, CPU and memory against the figures below; all suites; gesture 63 seen on a knob in a fresh build; one fresh-context review and its findings fixed.
 - [x] 1.9 Ask Diego before committing.
+- [x] 1.10 Randomize rounds in one recording do not pile up; badges follow the gesture (R12).
+- [x] 1.11 Crispy counts drawn around two, banks and loops apart (R13).
+- [x] 1.12 Reset stops recorded loops at their Speed knob (R14).
 
 ## Measured
 

@@ -45,7 +45,7 @@ fourteen, six Crispy knobs and Crunchy) that is 1,365 possible first-level depth
 
 **Randomization is weighted to stay playable.** Randomize All draws new values
 across the whole instrument, along with one level of modulation depths, and
-randomizes the Crispy of up to two pages. Randomize Page draws exactly what is
+randomizes the Crispy of about two pages. Randomize Page draws exactly what is
 on screen: a page's values on a parameter page, or that view's depths inside a
 modulation view. The number of sources a parameter picks up is a weighted
 draw, each count half as likely as the one before it: half of all parameters
@@ -71,7 +71,7 @@ the page's Crispy knob itself, and that warped Crispy is then applied on top of
 the already-warped value. At zero (fully counter-clockwise, 7 o'clock) both do nothing. Turned up, knob moves stop
 being smooth and values snap between newly crispy-crunchy intervals. This works on human knob-turning as well as parameters patched through modulation sources.
 
-**Crunchy** is never randomized: only you can turn it and set its modulation depths. **Randomize All** randomizes the Crispy of at most two of the six pages per press, never all six at once, because scrambling all six together sounds a lot like randomizing Crunchy. **Randomize Page** can also randomize the Crispy value of the page on screen.
+**Crunchy** is never randomized: only you can turn it and set its modulation depths. **Randomize All** randomizes the Crispy of about two of the six pages per press, and rarely all six, because scrambling all six together sounds a lot like randomizing Crunchy. **Randomize Page** can also randomize the Crispy value of the page on screen.
 
 Full parameter reference: [`MANUAL.md`](MANUAL.md).
 

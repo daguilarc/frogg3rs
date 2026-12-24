@@ -973,11 +973,20 @@ void SetFace(Rig& rig, std::size_t face) {
     const std::size_t targets = pageParameters + 3 * synth_froggers::dsp::kLoopColumns;
     const std::size_t selected = (face * (targets + 1) + targets) / 4;
     scripted->expectedValues = pageParameters + 4 * synth_froggers::dsp::kLoopColumns;
+    const auto countTickets = [](std::size_t minimum, std::size_t maximum) {
+        std::size_t tickets = 0;
+        for (std::size_t c = minimum; c <= maximum; ++c)
+            tickets += synth_froggers::detail::ModalCountWeight(minimum, maximum, c);
+        return tickets;
+    };
     scripted->ranges.push_back(4);
+    // The Crispy counts: none of the six pages' and all four loops'.
+    const std::size_t pageCrispyCountAt = scripted->ranges.size();
+    scripted->ranges.push_back(countTickets(0, synth_froggers::kFroggersPageCount));
+    scripted->ranges.push_back(countTickets(0, synth_froggers::dsp::kLoopColumns));
+    for (std::size_t left = synth_froggers::dsp::kLoopColumns; left > 0; --left) scripted->ranges.push_back(left);
     scripted->ranges.push_back(targets + 1);
-    std::size_t totalWeight = 0;
-    for (std::size_t c = 1; c <= connected; ++c)
-        totalWeight += synth_froggers::detail::SourceCountWeight(1, connected, c);
+    const std::size_t totalWeight = countTickets(1, connected);
     for (std::size_t target = 0; target < selected; ++target) {
         scripted->ranges.push_back(targets - target);
         scripted->ranges.push_back(totalWeight);
@@ -988,7 +997,7 @@ void SetFace(Rig& rig, std::size_t face) {
         }
     }
     scripted->ranges.push_back(std::size_t{1} << 32);
-    scripted->expectedCoins = 1 + 2 * connected * selected;
+    scripted->expectedCoins = 2 * connected * selected;
     manager.SetRandomSource(
         [scripted] {
             REQUIRE_TRUE(++scripted->values <= scripted->expectedValues);
@@ -998,10 +1007,11 @@ void SetFace(Rig& rig, std::size_t face) {
             REQUIRE_TRUE(++scripted->coins <= scripted->expectedCoins);
             return 0.1f;
         },
-        [scripted, face](std::size_t maximum) {
+        [scripted, face, pageCrispyCountAt](std::size_t maximum) {
             REQUIRE_TRUE(scripted->index < scripted->ranges.size());
             REQUIRE_TRUE(maximum == scripted->ranges[scripted->index]);
-            return scripted->index++ == 0 ? face : maximum - 1;
+            const std::size_t at = scripted->index++;
+            return at == 0 ? face : at == pageCrispyCountAt ? 0 : maximum - 1;
         });
 }
 

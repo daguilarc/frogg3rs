@@ -184,16 +184,17 @@ struct RandomEvents {
         }
     }
     void PageAll(std::size_t face, std::size_t eligible, const std::vector<std::size_t>& counts,
-                 std::size_t crispyCount = 0) {
+                 std::size_t crispyCount = 0, std::size_t loopCrispyCount = 0) {
         Index(4, face);
-        for (std::size_t i = 0; i < crispyCount; ++i) Coin(0.9f);
-        if (crispyCount < detail::kMaxRandomizedCrispy) Coin(0.1f);
+        Count(0, kFroggersPageCount, crispyCount);
         for (std::size_t i = 0; i < crispyCount; ++i) Index(kFroggersPageCount - i, 0);
+        Count(0, dsp::kLoopColumns, loopCrispyCount);
+        for (std::size_t i = 0; i < loopCrispyCount; ++i) Index(dsp::kLoopColumns - i, 0);
         for (std::size_t bank = 0; bank < kFroggersPageCount; ++bank) {
             for (std::size_t slot = 0; slot < kFroggersParamsPerBank; ++slot) Value(0.3f);
             if (bank < crispyCount) Value(0.3f);
         }
-        for (std::size_t slot = 0; slot < kLoopKnobs; ++slot) Value(0.3f);
+        for (std::size_t slot = 0; slot < kLoopKnobs - dsp::kLoopColumns + loopCrispyCount; ++slot) Value(0.3f);
         const std::size_t selected = std::count_if(counts.begin(), counts.end(), [](auto c) { return c > 0; });
         // Counts are specified in target-pick order; zeroes are unselected.
         constexpr std::size_t kOutcomes = kRandomizedTargets + 1;
@@ -1276,14 +1277,11 @@ TEST_CASE(crunchy_is_never_randomized_by_either_button_in_any_view) {
     REQUIRE_TRUE(crunchy.SceneCenter(0) == before);
 }
 
-// Randomize All's Crispy draw is bounded by kMaxRandomizedCrispy: the
-// aggregate of all six banks' Crispy is what reproduces global Crunchy
-// (which this app deliberately never randomizes), so randomizing all six at
-// once would land in the same place as randomizing Crunchy directly, and the
-// count Randomize All draws must stay bounded below six -- kMaxRandomizedCrispy
-// is that bound. Randomize Page keeps randomizing one page's own Crispy,
-// which is that page's own business.
-TEST_CASE(randomize_all_moves_at_most_two_of_six_banks_crispy_but_randomize_page_moves_only_its_own) {
+// Randomize All moves about two of the six banks' Crispy and, drawn separately,
+// about two of the four loops': two is the likeliest count, each step from it
+// halves the odds, and none is ruled out. Randomize Page keeps randomizing one
+// page's own Crispy.
+TEST_CASE(randomize_all_moves_about_two_crispy_and_about_two_of_the_loops) {
     Fixture fx;
     fx.StepOnce(/*externalConnected=*/true);
 
@@ -1292,44 +1290,65 @@ TEST_CASE(randomize_all_moves_at_most_two_of_six_banks_crispy_but_randomize_page
     auto crispyOf = [&](std::size_t bankIx) -> synth::Parameter& {
         return fx.model.Crispy(static_cast<FroggersBankId>(bankIx));
     };
+    auto loopCrispyOf = [&](std::size_t column) -> synth::Parameter& {
+        return fx.model.LoopParameter(dsp::LoopRow::Crispy, column);
+    };
 
-    constexpr int kTrials = 600;
-    std::array<int, kFroggersPageCount + 1> countHistogram{};
-    std::array<bool, kFroggersPageCount> bankEverChanged{};
-    for (int trial = 0; trial < kTrials; ++trial) {
-        std::array<float, kFroggersPageCount> before{};
-        for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
-            before[bankIx] = crispyOf(bankIx).SceneCenter(0);
-        }
-
-        RandomizeAll(fx.manager, drillIn, fx.model, fx.slate);
-
-        int changedCount = 0;
-        for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
-            if (crispyOf(bankIx).SceneCenter(0) != before[bankIx]) {
-                ++changedCount;
-                bankEverChanged[bankIx] = true;
+    constexpr int kTrials = 2000;
+    const auto tally = [&](std::vector<int>& histogram, std::vector<int>& reached, const auto& knobOf,
+                           const std::vector<float>& before) {
+        std::size_t changed = 0;
+        for (std::size_t ix = 0; ix < reached.size(); ++ix) {
+            if (knobOf(ix).SceneCenter(0) != before[ix]) {
+                ++changed;
+                ++reached[ix];
             }
         }
-        REQUIRE_TRUE(changedCount <= static_cast<int>(detail::kMaxRandomizedCrispy));
-        ++countHistogram[static_cast<std::size_t>(changedCount)];
+        ++histogram[changed];
+    };
+    const auto settings = [](std::size_t count, const auto& knobOf) {
+        std::vector<float> values;
+        for (std::size_t ix = 0; ix < count; ++ix) values.push_back(knobOf(ix).SceneCenter(0));
+        return values;
+    };
+    std::vector<int> banks(kFroggersPageCount + 1), banksReached(kFroggersPageCount);
+    std::vector<int> loops(dsp::kLoopColumns + 1), loopsReached(dsp::kLoopColumns);
+    std::vector<std::vector<int>> together(banks.size(), std::vector<int>(loops.size()));
+    for (int trial = 0; trial < kTrials; ++trial) {
+        const std::vector<float> banksBefore = settings(kFroggersPageCount, crispyOf);
+        const std::vector<float> loopsBefore = settings(dsp::kLoopColumns, loopCrispyOf);
+        const std::vector<int> banksWere = banks, loopsWere = loops;
+        RandomizeAll(fx.manager, drillIn, fx.model, fx.slate);
+        tally(banks, banksReached, crispyOf, banksBefore);
+        tally(loops, loopsReached, loopCrispyOf, loopsBefore);
+        for (std::size_t b = 0; b < banks.size(); ++b)
+            for (std::size_t l = 0; l < loops.size(); ++l)
+                together[b][l] += banks[b] != banksWere[b] && loops[l] != loopsWere[l];
     }
 
-    // The count is 0 on roughly half of presses -- the common case, not a
-    // rare one. A [38%, 62%] band is the same sample-size-appropriate margin
-    // the geometric source-count draw uses.
-    REQUIRE_TRUE(countHistogram[0] > kTrials * 0.38);
-    REQUIRE_TRUE(countHistogram[0] < kTrials * 0.62);
-
-    // Every one of the six banks must be reachable across the run.
-    for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
-        REQUIRE_TRUE(bankEverChanged[bankIx]);
-    }
-
-    std::cout << "[OBSERVED] randomize-all-crispy-count histogram over " << kTrials << " trials:"
-              << " P(0)=" << (100.0 * countHistogram[0] / kTrials) << "%"
-              << " P(1)=" << (100.0 * countHistogram[1] / kTrials) << "%"
-              << " P(2)=" << (100.0 * countHistogram[2] / kTrials) << "%\n";
+    // 2^(-|count - 2|) over 0 to 6 and 0 to 4, within five standard errors.
+    const auto requireLaw = [&](const char* name, const std::vector<int>& histogram, const std::vector<double>& weights) {
+        double total = 0.0, mean = 0.0;
+        for (const double weight : weights) total += weight;
+        REQUIRE_TRUE(histogram.size() == weights.size());
+        for (std::size_t count = 0; count < weights.size(); ++count) {
+            const double p = weights[count] / total;
+            const double seen = static_cast<double>(histogram[count]) / kTrials;
+            std::cout << "  " << name << " " << count << ": " << 100.0 * seen << "% (law " << 100.0 * p << "%)\n";
+            REQUIRE_TRUE(std::fabs(seen - p) < 5.0 * std::sqrt(p * (1.0 - p) / kTrials));
+            mean += static_cast<double>(count) * seen;
+        }
+        std::cout << "  " << name << " mean " << mean << "\n";
+    };
+    requireLaw("banks", banks, {4, 8, 16, 8, 4, 2, 1});
+    requireLaw("loops", loops, {1, 2, 4, 2, 1});
+    for (const int reached : banksReached) REQUIRE_TRUE(reached > kTrials / 4);
+    for (const int reached : loopsReached) REQUIRE_TRUE(reached > kTrials / 4);
+    // Two draws, not one shared by both: two and two is no likelier than the
+    // two chances multiplied.
+    const double both = 16.0 / 43.0 * 0.4;
+    REQUIRE_TRUE(std::fabs(static_cast<double>(together[2][2]) / kTrials - both) <
+                 5.0 * std::sqrt(both * (1.0 - both) / kTrials));
 
     // Randomize Page on a parameter page still moves only that page's own
     // Crispy, and no other bank's.
@@ -1790,8 +1809,9 @@ TEST_CASE(geometric_depth_sampling_excludes_page_depths_and_top_level_values) {
     FroggersModulationDrillIn topView(top.model.BankAt(FroggersBankId::Reverb));
     RandomEvents values;
     values.Index(4, 2);
-    values.Coin(0.1f); // no Crispy banks
-    for (std::size_t target = 0; target < 84 + kLoopKnobs; ++target) values.Value(0.37f);
+    values.Count(0, kFroggersPageCount, 0); // no page's Crispy
+    values.Count(0, dsp::kLoopColumns, 0); // no loop's Crispy
+    for (std::size_t target = 0; target < 84 + kLoopKnobs - dsp::kLoopColumns; ++target) values.Value(0.37f);
     values.Index(kRandomizedTargets + 1, 0);
     // Face 2 with the lowest draw selects half the outcomes, rounded down.
     for (std::size_t i = 0; i < 2 * (kRandomizedTargets + 1) / 4; ++i) values.Index(kRandomizedTargets - i, 0);
@@ -1857,7 +1877,7 @@ TEST_CASE(modal_source_count_has_exact_geometric_ticket_weights) {
             fx.manager.SetRandomSource({}, {}, [&, ticket](std::size_t bound) {
                 REQUIRE_TRUE(bound == total); return ticket;
             });
-            auto c = detail::DrawModalSourceCount(fx.manager, 1, maximum);
+            auto c = detail::DrawModalCount(fx.manager, 1, maximum);
             REQUIRE_TRUE(c >= 1 && c <= maximum);
             ++histogram[c];
         }
@@ -1978,6 +1998,37 @@ TEST_CASE(randomize_page_retains_geometric_counts_without_a_quartile_draw) {
         REQUIRE_TRUE(CountModulatingSources(selected) == desired);
         REQUIRE_TRUE(picks == desired);
     }
+}
+
+// Randomize All in a knob's modulation view also draws the level below it.
+// Reset Page in that view clears that level again and leaves the knob's own
+// value alone.
+TEST_CASE(reset_page_in_a_view_clears_the_level_below_it) {
+    Fixture fx;
+    fx.StepOnce(true);
+    synth::Parameter& knob = fx.model.PageParameter(FroggersBankId::Reverb, 0);
+    const auto secondLevel = [&] {
+        std::vector<float> set;
+        for (std::size_t ix = 0; ix < 15 * 15; ++ix) {
+            const synth::Parameter* depth = knob.ModulationDepthParameter(ix / 15);
+            const synth::Parameter* below = depth == nullptr ? nullptr : depth->ModulationDepthParameter(ix % 15);
+            for (std::size_t scene = 0; below != nullptr && scene < 2; ++scene) {
+                if (below->SceneCenter(scene) != detail::kNeutralModulationDepthCenter)
+                    set.push_back(below->SceneCenter(scene));
+            }
+        }
+        return set;
+    };
+    FroggersModulationDrillIn view(fx.model.BankAt(FroggersBankId::Reverb));
+    view.PressEncoder(0);
+    for (int press = 0; press < 50 && secondLevel().empty(); ++press) RandomizeAll(fx.manager, view, fx.model, fx.slate);
+    REQUIRE_TRUE(!secondLevel().empty());
+
+    for (const synth::SceneState& pole : detail::kScenePoles) knob.HandleSetAbsolute(pole, 0.37f);
+    ResetPage(fx.manager, view, fx.model);
+    REQUIRE_TRUE(CountModulatingSources(knob) == 0);
+    REQUIRE_TRUE(secondLevel().empty());
+    REQUIRE_TRUE(knob.SceneCenter(0) == 0.37f && knob.SceneCenter(1) == 0.37f);
 }
 
 TEST_CASE(randomize_all_does_not_override_a_held_gestures_scene_centers) {

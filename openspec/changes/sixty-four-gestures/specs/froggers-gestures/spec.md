@@ -35,12 +35,31 @@ A knob in a gesture SHALL show a square with that gesture's number, counted from
 - Check: `External/Sheaf/projects/synth/tests/portable_ui_tests.cpp`, `TestCrowdedGestureBadgesStayInTheirHalf`.
 
 ### Requirement: Randomize is recorded in one press
-While a gesture records, one press of Randomize All or Randomize Page SHALL put every knob and modulation depth it changes into that gesture at the value it drew, and SHALL leave the settings of the patch, its modulation depths included, as they were.
+While a gesture records, one press of Randomize All or Randomize Page SHALL put every knob and modulation depth it changes into that gesture at the value it drew, and SHALL leave the settings of the patch, its modulation depths included, as they were. A further press in the same recording SHALL replace the modulation the last one drew, not add to it. A further Randomize All SHALL also take out of the gesture what an earlier press recorded at the levels below. Randomize All with nothing recording SHALL keep the depths the patch has set at those levels.
 
 #### Scenario: A randomized patch as a gesture
 - **WHEN** an empty pad is held, Randomize All is pressed once, and the pad is released
 - **THEN** every knob and depth has its own setting again, and pressing the pad brings the randomized ones
 - Check: `app/FroggersMidiCatalogTests.cpp`, `randomize_all_while_recording_is_captured_in_one_press`.
+
+#### Scenario: Several rounds in one recording
+- **WHEN** Randomize All is pressed several times while a gesture records, and again after the recording ends
+- **THEN** the gesture holds the depths of its last round only, plus a neutral setting for each other depth that the patch or another gesture sets
+- Check: `app/FroggersMidiCatalogTests.cpp`, `randomize_rounds_while_recording_do_not_pile_up`.
+
+#### Scenario: Modulation drawn a level down is replaced too
+- **WHEN** Randomize All is pressed in a knob's modulation view and then on the page, in one recording
+- **THEN** the gesture holds nothing at the second level afterwards, and the same two presses with nothing recording leave the second level as the first press drew it
+- Check: `app/FroggersMidiCatalogTests.cpp`, `randomize_all_replaces_what_the_recording_drew_a_level_down`.
+
+### Requirement: Modulation badges show the modulation at work
+A knob SHALL show a modulation badge for a source when, in either scene, the source's depth is away from neutral where the raised gestures take it, or that depth has modulation of its own at work. A depth set only by a gesture SHALL show its badge while that gesture records or is raised at all, and SHALL NOT while it is off. A depth of the patch's own that a gesture silences SHALL NOT show one while that gesture is fully on.
+
+#### Scenario: A gesture's modulation comes and goes
+- **WHEN** Randomize All is recorded into a gesture, and the gesture is off, then on
+- **THEN** the badges are the patch's own depths while it is off, and the recorded ones, with the patch's own wherever the gesture leaves them alone, while it is on
+- Check: `app/FroggersMidiCatalogTests.cpp`, `randomize_rounds_while_recording_do_not_pile_up`.
+- Check: `External/Sheaf/projects/synth/tests/parameter_modulation_tests.cpp`, `a_gestures_depth_lights_its_modulator_badge_only_while_the_gesture_is_up`.
 
 ### Requirement: The Launchpad Mini MK3 plays gestures on its grid
 The Launchpad Mini MK3 preset SHALL give its 64 pads gestures 0 to 63 from the top left. Holding an empty pad SHALL record: every knob moved while it is held, on a controller or on screen, joins the gesture at the setting it is moved to, and releasing the pad SHALL leave the gesture written and off. Pressing a written pad SHALL turn its gesture fully on, or off again. While Stop/Solo/Mute is held, pressing a pad SHALL delete its gesture. The arrow at the end of each of the first seven rows SHALL turn on the next written gesture in that row and turn off the others, returning to the first after the last. An empty pad SHALL be dark.

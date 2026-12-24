@@ -242,22 +242,24 @@ further — a hard floor, not a dead zone that merely stops having an effect onc
 Two randomize controls with different scopes.
 
 **Randomize All** randomizes every page parameter in every page, plus their first-level modulation
-depths, and randomizes the Crispy value of zero, one or two of the six pages per press — never all six
-at once, because scrambling all six together lands where randomizing Crunchy would. It never touches
+depths, and randomizes the Crispy value of about two of the six pages: two is the likeliest number, each
+step up or down from two is half as likely, and all six together come up about once in 43 presses. It never touches
 Crunchy, and it does not descend into a depth's own sub-depths. Pressed while a modulation view is
 open, it instead randomizes that parameter's depths and, where another level is available, the
 depths inside those that are nonzero. In this view, each reached parameter draws at least one source when any source is connected.
 Holding a gesture's Hold Gesture Select button gives the randomization to that gesture (see Gestures).
 While a Gesture Pad or Record Gesture button is recording, one press of either Randomize button records the
-whole result in the gesture, and the patch's own settings return when recording ends. The held steps of the
+whole result in the gesture, and the patch's own settings return when recording ends. Another press in the
+same recording replaces what the last one drew. The depths a gesture recorded show their modulation badges
+only while the gesture is on, even partway, and a Randomize pressed while it is off leaves them as they are. The held steps of the
 stepped random sources are not part of it: Randomize All still changes those for good.
 
 **Randomize Page** randomizes exactly what is on screen: on a parameter page, that page's values
 including its own Crispy and no depths; in a modulation view, that view's depths only.
 
 On the LooP page, Randomize Page randomizes all sixteen LooP knobs and no depths. Randomize All
-randomizes them too, along with first-level depths on Speed, Crispy and Pull; the Loop knobs take no
-modulation. Neither ever touches recorded loop audio or a take in progress.
+randomizes them too, except that it draws separately how many of the four Crispy knobs move, again about two,
+along with first-level depths on Speed, Crispy and Pull; the Loop knobs take no modulation. Neither ever touches recorded loop audio or a take in progress.
 
 Each press replaces the previous draw rather than adding to it — existing depths are cleared first, so
 pressing twice does not accumulate more modulation than pressing once.
@@ -330,11 +332,12 @@ view is open, it instead returns that parameter's depths to their launch values 
 depths one level below them, where that level exists. Nothing outside that parameter changes.
 
 **Reset Page** on a parameter page returns that page's values and its own Crispy to their
-launch state and leaves every other page and Crunchy alone. In a modulation view, it returns
-that view's depths to their launch values.
+launch state and leaves every other page and Crunchy alone. In a modulation view, it does
+what Reset All does there.
 
-Reset All, and Reset Page on the LooP page, return the LooP knobs to their defaults. Neither erases
-recorded loop audio.
+Reset All on a parameter page or the LooP page, and Reset Page on the LooP page, return the LooP knobs to their defaults, and stop every
+recorded loop by putting its Speed knob in the stop band. Turn Speed out of the band to start the loop
+again. Neither erases recorded loop audio, and a take in progress keeps recording.
 
 ---
 

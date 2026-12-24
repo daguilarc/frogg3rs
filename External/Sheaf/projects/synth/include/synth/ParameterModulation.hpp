@@ -589,6 +589,9 @@ public:
     ParameterGroup& Group() { return group_; }
     const ParameterGroup& Group() const { return group_; }
 
+    // Where the knob stands: its scenes blended, taken where the raised
+    // gestures take it, before any modulation.
+    float ComputeRawCenter(const SceneState& scene) const;
     float GetRaw(std::size_t voiceIx) const;
     float CachedKnobValue(std::size_t voiceIx) const;
     float UIDisplayCenter(std::size_t voiceIx) const;
@@ -712,7 +715,6 @@ private:
     // a no-op for every other parameter. Called once at the end of every
     // write path that can set sceneCenters_ directly.
     void EnforceOneWayAmountFloor(std::size_t sceneIx);
-    float ComputeRawCenter(const SceneState& scene) const;
     void ComputeAtDepth(const SceneState& scene, std::size_t recursionDepth, bool smoothTargetCenter);
     // spm-97: the connected and restsAtZero flags of the active routes'
     // sources, one bit per source: everything about modulator metadata that

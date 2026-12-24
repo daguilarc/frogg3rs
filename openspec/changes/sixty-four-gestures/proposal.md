@@ -19,12 +19,19 @@ A player gets eight gestures, reached only by building rows by hand. The Launchp
 | R9 | 2026-12-22 | "Don't commit or push without my yes" and "Install nothing without asking" |
 | R10 | 2026-12-22 | "a standard fresh context omni audit of a plan or code is not shit from your own butt" |
 | R11 | 2026-12-22 | On one press of Randomize while a gesture records capturing the whole result: "then yes, i agree", then "very helpful, as long as this is explained clearly in the comments then i approve" (said in a side chat and relayed by that session). Hold Gesture Select keeps its two-press rule, which was not discussed |
+| R12 | 2026-12-23 | On a knob keeping modulation badges for depths only a gesture sets: "shouldnt they only show up WHEN THAT GESTURE IS INVOKED?" |
+| R13 | 2026-12-23 | "two crispy knobs per press should be the geometric mean, not a hard limit i think, separately that should be the geometric mean for the loop page" |
+| R14 | 2026-12-23 | "reset should stop loops if they're playing but not delete them", then, on how a stopped loop starts again, "the speed knob, why would this be different at all from before?" and "it also has to move the speed knob into the stop notch" |
+| R15 | 2026-12-24 | "if i rolled the dice a level down, i should be resetting that at the level above it", then, naming the button, "i meant reset page": Reset Page in a modulation view also clears the level below. On rerolls from the page keeping second-level depths: "yes that makes sense" |
 
 R1 rules out the original brief's first step, loading 8-gesture patches with their gestures, and its fixture.
 
 ## What Changes
 
 - 64 gestures.
+- A knob's modulation badges show the modulation at work now: a gesture's while it is up, not while it is off.
+- Randomize All moves about two of the six pages' Crispy and, drawn separately, about two of the four loops', with no fixed limit.
+- Reset stops recorded loops by moving their Speed into the stop band, and keeps the recordings.
 - A patch stores a gesture on a knob only when the knob has something in it. Loading a patch clears every gesture it does not contain.
 - The plugin's starting state grows its buffer until the patch fits, instead of silently leaving the host with none.
 - Knob squares are one colour, numbered from 0. A knob in more than 16 gestures shows 15 and a count.

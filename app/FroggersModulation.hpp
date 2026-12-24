@@ -1058,8 +1058,8 @@ inline constexpr float kNeutralModulationDepthCenter = 0.5f;
 // (External/Sheaf/projects/synth/src/ParameterModulation.cpp), which is
 // the tolerance `Parameter::HasNonZeroState()` -- and therefore the badge
 // criterion `ModulatorsAffectingMask()` -- uses to decide neutrality. Pinned
-// to the same value deliberately: `DepthIsModulating` below has to agree with
-// what the UI will actually draw, and that constant is file-local to Sheaf's
+// to the same value deliberately: `DepthIsModulating` below has to call neutral
+// what the UI calls neutral, and that constant is file-local to Sheaf's
 // .cpp so it cannot be referenced directly. If Sheaf's value ever moves, this
 // one moves with it.
 inline constexpr float kModulationNeutralEpsilon = 0.000001f;
@@ -1112,8 +1112,10 @@ inline constexpr float kModulationNeutralEpsilon = 0.000001f;
 // Per-scene form: is this depth non-neutral in ONE specific scene? Separate
 // from the any-scene form below because two distinct properties are asserted
 // across this codebase's tests and they must not be conflated:
-//   - "is this source modulating at all" (any pole) -- what the badge shows,
-//     and what RandomizeAll's descent gates on;
+//   - "is this source modulating at all" (any pole) -- what RandomizeAll's
+//     descent gates on. The badge asks the same of the settings in force, so it
+//     also shows a depth only a raised gesture sets, which Randomize leaves to
+//     that gesture;
 //   - "is this source modulating in scene N" (this one) -- used to compare the
 //     two poles against each other, to assert the badge/depth symmetry
 //     property ("randomizing only scene 0 lights the badge in both scenes
@@ -1144,6 +1146,38 @@ inline bool DepthIsModulating(const synth::Parameter& depth) {
     return false;
 }
 
+// Does the patch, or a gesture that is not recording, set this depth?
+inline bool DepthIsSetOutsideRecording(const synth::Parameter& depth) {
+    const synth::GestureMask recording = depth.Group().Manager().RecordingGestures();
+    for (const synth::SceneState& pole : kScenePoles) {
+        if (std::fabs(depth.SceneCenter(pole.leftScene) - kNeutralModulationDepthCenter) >
+            kModulationNeutralEpsilon) {
+            return true;
+        }
+        for (std::size_t gestureIx = 0; gestureIx < depth.Group().GestureCount(); ++gestureIx) {
+            if ((recording & (synth::GestureMask{1} << gestureIx)) == 0 &&
+                depth.GestureActive(pole.leftScene, gestureIx) &&
+                std::fabs(depth.GestureValue(pole.leftScene, gestureIx) - kNeutralModulationDepthCenter) >
+                    kModulationNeutralEpsilon) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// The setting goes back to neutral with the membership: a patch stores a
+// gesture on a depth for either one, and either one keeps the depth's storage.
+inline void LeaveRecording(synth::Parameter& depth, std::size_t sceneIx) {
+    const synth::GestureMask recording = depth.Group().Manager().RecordingGestures();
+    for (std::size_t gestureIx = 0; gestureIx < depth.Group().GestureCount(); ++gestureIx) {
+        if ((recording & (synth::GestureMask{1} << gestureIx)) != 0) {
+            depth.GestureValue(sceneIx, gestureIx) = kNeutralModulationDepthCenter;
+            depth.SetGestureActive(sceneIx, gestureIx, false);
+        }
+    }
+}
+
 // `clearGestures` is Reset's own addition to Randomize's plain zero: Sheaf's
 // own reset of a parameter (`Parameter::RevertAllToDefault`, which
 // ResetBankToDefaultPatch/ResetGlobalCrunchyToDefaultPatch below call) clears
@@ -1155,9 +1189,11 @@ inline bool DepthIsModulating(const synth::Parameter& depth) {
 // clear leave it at its default: Sheaf's randomize leaves gesture membership
 // alone.
 //
-// While a gesture records, Randomize's zero goes into the recording: the
-// depth joins at neutral and its own setting is still there afterwards. Reset
-// is never recorded.
+// While a gesture records, Randomize's zero goes into the recording, and the
+// depth's own setting is still there afterwards. A depth that the patch or
+// another gesture sets joins at neutral, so that the recording silences it. Any
+// other depth leaves the recording: it is silent without it, and staying would
+// pile up every depth that earlier presses drew. Reset is never recorded.
 inline void ZeroExistingModulationDepths(synth::Parameter& parameter, bool clearGestures = false) {
     const bool intoRecording = !clearGestures && parameter.Group().Manager().RecordingGestures() != 0;
     for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
@@ -1166,9 +1202,12 @@ inline void ZeroExistingModulationDepths(synth::Parameter& parameter, bool clear
             continue;
         }
         if (intoRecording) {
-            if (DepthIsModulating(*depth) || depth->GesturesInUse() != 0) {
-                for (const synth::SceneState& pole : kScenePoles) {
+            const bool setElsewhere = DepthIsSetOutsideRecording(*depth);
+            for (const synth::SceneState& pole : kScenePoles) {
+                if (setElsewhere) {
                     depth->HandleSetAbsolute(pole, kNeutralModulationDepthCenter);
+                } else {
+                    LeaveRecording(*depth, pole.leftScene);
                 }
             }
             continue;
@@ -1184,8 +1223,30 @@ inline void ZeroExistingModulationDepths(synth::Parameter& parameter, bool clear
     }
 }
 
-// Page's source count and All's separate Crispy-bank count use this
-// geometric draw. Their independently supplied bounds preserve each scope.
+// Takes every level below `parameter`'s own depths out of the recording. Those
+// levels keep the settings the patch and other gestures give them.
+inline void LeaveRecordingBelowDepths(synth::Parameter& parameter) {
+    for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
+        synth::Parameter* depth = parameter.ModulationDepthParameter(modIx);
+        if (depth == nullptr) continue;
+        for (std::size_t subIx = 0; subIx < FroggersParameterModel::kNumModulators; ++subIx) {
+            if (synth::Parameter* sub = depth->ModulationDepthParameter(subIx)) {
+                for (const synth::SceneState& pole : kScenePoles) LeaveRecording(*sub, pole.leftScene);
+            }
+        }
+        LeaveRecordingBelowDepths(*depth);
+    }
+}
+
+// What Randomize All clears before it draws. Depths a level down stay in the
+// patch, so that a reroll keeps them. What an earlier press of this recording
+// drew there goes: it belongs to the draw this press replaces.
+inline void ClearForRandomizeAll(synth::Parameter& parameter) {
+    ZeroExistingModulationDepths(parameter);
+    LeaveRecordingBelowDepths(parameter);
+}
+
+// Page's source count uses this geometric draw.
 inline std::size_t DrawGeometricCount(synth::ParameterManager& manager, std::size_t minimum,
                                        std::size_t maximum) {
     std::size_t count = minimum;
@@ -1207,22 +1268,22 @@ inline std::size_t DrawQuartileCount(synth::ParameterManager& manager, std::size
 // Conditional on a parameter receiving modulation, count weights are
 // 2^(-abs(count-2)), restricted to connected sources. Integer tickets keep
 // the two-sided geometric law exact and require one independent RNG draw.
-inline std::size_t SourceCountWeight(std::size_t minimum, std::size_t maximum, std::size_t count) {
+inline std::size_t ModalCountWeight(std::size_t minimum, std::size_t maximum, std::size_t count) {
     const std::size_t mode = std::clamp(std::size_t{2}, minimum, maximum);
     const std::size_t radius = std::max(mode - minimum, maximum - mode);
     const std::size_t distance = count < mode ? mode - count : count - mode;
     return std::size_t{1} << (radius - distance);
 }
 
-inline std::size_t DrawModalSourceCount(synth::ParameterManager& manager,
+inline std::size_t DrawModalCount(synth::ParameterManager& manager,
                                         std::size_t minimum, std::size_t maximum) {
     assert(minimum <= maximum && maximum <= FroggersParameterModel::kNumModulators);
     std::size_t total = 0;
     for (std::size_t count = minimum; count <= maximum; ++count)
-        total += SourceCountWeight(minimum, maximum, count);
+        total += ModalCountWeight(minimum, maximum, count);
     std::size_t ticket = manager.NextRandomIndex(total);
     for (std::size_t count = minimum; count < maximum; ++count) {
-        const std::size_t weight = SourceCountWeight(minimum, maximum, count);
+        const std::size_t weight = ModalCountWeight(minimum, maximum, count);
         if (ticket < weight) return count;
         ticket -= weight;
     }
@@ -1300,7 +1361,12 @@ inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager,
     // branch calls this exactly once, on the one selected parameter) -- no
     // separate wide "zero everything up front" pass is needed, since one
     // parameter's depths never affect another's.
-    ZeroExistingModulationDepths(parameter);
+    // Randomize Page clears only the depths on screen.
+    if (randomizeAll) {
+        ClearForRandomizeAll(parameter);
+    } else {
+        ZeroExistingModulationDepths(parameter);
+    }
 
     // Built once per call (not cached across calls: `connected` changes at
     // runtime, e.g. external-audio cabling) and reserved to the modulator
@@ -1321,7 +1387,7 @@ inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager,
     // quartile; Page/direct callers retain their sparse geometric draw.
     const std::size_t minimum = std::min(minimumSources, eligible.size());
     const std::size_t count = randomizeAll
-        ? DrawModalSourceCount(manager, minimum, eligible.size())
+        ? DrawModalCount(manager, minimum, eligible.size())
         : DrawGeometricCount(manager, minimum, eligible.size());
 
     // Partial Fisher-Yates over `eligible`: draws `count` DISTINCT source
@@ -1432,13 +1498,20 @@ inline void PressBankWithRandomValue(synth::ParameterManager& manager, synth::Ba
     }
 }
 
-// Randomize All draws 0 to this many of the six banks' Crispy per press --
-// the operator's own bound, not derived. Randomizing all six banks' Crispy at
-// once is what reproduces randomizing global Crunchy directly (which this app
-// deliberately never randomizes), so the count Randomize All draws must stay
-// bounded below six; two is the chosen bound. Read by RandomizeAll's level-0
-// branch and by the test that pins this shape.
-inline constexpr std::size_t kMaxRandomizedCrispy = 2;
+// Which of N Crispy knobs one Randomize All moves: two is the likeliest count,
+// and each count further from it is half as likely, the same law a parameter's
+// source count follows. Drawn once for the six banks' Crispy (2.2 on average)
+// and once more for the four loops' (2.0). Nothing caps the count, so all six
+// banks move together on about one press in 43.
+template <std::size_t N>
+inline std::array<bool, N> DrawCrispyPicks(synth::ParameterManager& manager) {
+    std::array<std::size_t, N> pool{};
+    for (std::size_t ix = 0; ix < N; ++ix) pool[ix] = ix;
+    std::array<bool, N> picked{};
+    const std::size_t count = DrawModalCount(manager, 0, N);
+    for (std::size_t i = 0; i < count; ++i) picked[SwapInRandomPick(manager, pool, i)] = true;
+    return picked;
+}
 
 // Randomizes one bank's 14 page-parameter values, and its Crispy (encoder 14)
 // when `includeCrispy` says so -- NEVER Crunchy (encoder 15). Presses `bank`
@@ -1449,12 +1522,7 @@ inline constexpr std::size_t kMaxRandomizedCrispy = 2;
 //
 //   Randomize Page -> always TRUE.  One page's local Crispy is that page's
 //                      own business.
-//   Randomize All  -> TRUE for at most kMaxRandomizedCrispy of the six banks,
-//                      drawn fresh per press (see that constant's own
-//                      comment). Randomizing all six at once would land in
-//                      the same place as randomizing global Crunchy, which
-//                      this app deliberately never randomizes, so the count
-//                      stays bounded below six.
+//   Randomize All  -> TRUE for the banks DrawCrispyPicks drew for this press.
 inline void RandomizeBankValues(synth::ParameterManager& manager, synth::Bank& bank,
                                 bool includeCrispy) {
     for (synth::PhysicalEncoderId e = 0; e < kFroggersParamsPerBank; ++e) {
@@ -1471,7 +1539,7 @@ inline void RandomizeBankValues(synth::ParameterManager& manager, synth::Bank& b
 inline bool RandomizeDepthTargets(synth::ParameterManager& manager,
                                  std::vector<synth::Parameter*> targets, std::size_t quartile) {
     bool partial = false;
-    for (auto* target : targets) ZeroExistingModulationDepths(*target);
+    for (auto* target : targets) ClearForRandomizeAll(*target);
     if (targets.empty()) return partial;
     const std::size_t count = DrawQuartileCount(manager, 0, targets.size(), quartile);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1650,6 +1718,8 @@ inline void ResetGlobalCrunchyToDefaultPatch(FroggersParameterModel& model) {
     ApplyCrunchyDefaultPatch(model);
 }
 
+using RecordedLoops = std::array<bool, dsp::kLoopColumns>;
+
 // The LooP page's 16 knobs to their row defaults. Loop audio is not part of
 // a patch, so nothing here touches a recording.
 inline void ApplyLoopDefaultPatch(FroggersParameterModel& model) {
@@ -1660,9 +1730,19 @@ inline void ApplyLoopDefaultPatch(FroggersParameterModel& model) {
     }
 }
 
-inline void ResetLoopToDefaultPatch(FroggersParameterModel& model) {
+// `recorded` marks the loops that hold a recording. Reset stops those by moving
+// their Speed into the stop band, where a hand would stop them: turning it out
+// starts the loop again. An empty loop's Speed goes to its default, so that the
+// next take plays.
+inline void ResetLoopToDefaultPatch(FroggersParameterModel& model, const RecordedLoops& recorded) {
     for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) model.LoopParameterAtSlot(slot).RevertAllToDefault();
     ApplyLoopDefaultPatch(model);
+    for (std::size_t column = 0; column < dsp::kLoopColumns; ++column) {
+        if (!recorded[column]) continue;
+        for (const synth::SceneState& pole : kScenePoles) {
+            model.LoopParameter(dsp::LoopRow::Speed, column).HandleSetAbsolute(pole, dsp::kSpeedStopped);
+        }
+    }
 }
 
 // ResetPage/ResetAll below both write the default patch (through
@@ -1728,9 +1808,7 @@ inline FroggersRandomizeResult RandomizePage(synth::ParameterManager& manager, F
 // Randomize All -- context-sensitive by view, "wider and deeper."
 //   - parameter page (Level()==0): every top-level parameter ACROSS ALL SIX
 //     BANKS -- value + level-1 depths, Crunchy excluded. Also randomizes the
-//     Crispy VALUE of at most kMaxRandomizedCrispy of the six banks (0 to 2,
-//     drawn fresh each press -- see that constant's own comment for why not
-//     all six).
+//     Crispy VALUE of about two of the six banks (DrawCrispyPicks).
 //     Never descends to level 2. Each bank is pressed directly via its own
 //     `Bank&` (PressBankWithRandomValue), independent of which bank the
 //     BankSlot currently displays, so the active/displayed bank is left
@@ -1761,23 +1839,10 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
     const std::size_t densityQuartile = manager.NextRandomIndex(detail::kDensityQuartileCount);
     if (drillIn.Level() == 0) {
         bool partial = false;
-        // Draw how many of the six banks' Crispy this press randomizes (0 to
-        // kMaxRandomizedCrispy -- see that constant's own comment for why 2,
-        // not all 6), then which banks: a partial Fisher-Yates over a 0..5
-        // pool of bank indices, the same distinct-pick idiom
-        // RandomizeParameterModulationDepths' own source draw uses, reused
-        // here via the same SwapInRandomPick step rather than reimplemented.
-        // Choose the Crispy banks before traversing page parameters. Its
-        // geometric count is independent of the density face.
-        const std::size_t crispyCount = detail::DrawGeometricCount(manager, 0, detail::kMaxRandomizedCrispy);
-        std::array<std::size_t, kFroggersPageCount> crispyPool{};
-        for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
-            crispyPool[bankIx] = bankIx;
-        }
-        std::array<bool, kFroggersPageCount> crispyDrawn{};
-        for (std::size_t i = 0; i < crispyCount; ++i) {
-            crispyDrawn[detail::SwapInRandomPick(manager, crispyPool, i)] = true;
-        }
+        // Chosen before traversing page parameters, and independent of the
+        // density face.
+        const auto crispyDrawn = detail::DrawCrispyPicks<kFroggersPageCount>(manager);
+        const auto loopCrispyDrawn = detail::DrawCrispyPicks<dsp::kLoopColumns>(manager);
 
         // Randomize all ordinary values, then select modulation coverage
         // across the complete population, excluding Crispy/Crunchy depths.
@@ -1792,12 +1857,13 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
             for (std::size_t slot = 0; slot < kFroggersParamsPerBank; ++slot)
                 targets.push_back(&model.PageParameter(bankId, slot));
         }
-        // LooP's four knobs on every loop, recorded or empty (R17, R18), and
-        // the first level of modulation on Speed, Crispy and Pull; the Loop
-        // row takes none. The two-Crispy limit above counts the six page
-        // banks only.
+        // LooP's Loop, Speed and Pull on every loop, recorded or empty (R17,
+        // R18), the Crispy of the loops drawn above, and the first level of
+        // modulation on Speed, Crispy and Pull; the Loop row takes none.
+        constexpr std::size_t kCrispyRow = static_cast<std::size_t>(dsp::LoopRow::Crispy);
         for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) {
-            detail::PressBankWithRandomValue(manager, model.LoopBank(), static_cast<synth::PhysicalEncoderId>(slot));
+            if (slot / dsp::kLoopColumns != kCrispyRow || loopCrispyDrawn[slot % dsp::kLoopColumns])
+                detail::PressBankWithRandomValue(manager, model.LoopBank(), static_cast<synth::PhysicalEncoderId>(slot));
             if (slot >= dsp::kLoopColumns) targets.push_back(&model.LoopParameterAtSlot(slot));
         }
         partial = detail::RandomizeDepthTargets(manager, std::move(targets), densityQuartile);
@@ -1864,6 +1930,32 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
 
 }
 
+namespace detail {
+
+// Both Reset buttons in a modulation view: the selected parameter's own depths
+// return to their default-patch value (neutral, except the depths
+// RestoreAudioPitchDetentsFor restores) and the depths one level below each of
+// them to neutral, all of them taken out of every gesture. No default-patch
+// override reaches the level below. Unlike RandomizeAll's descent, this does
+// not skip a depth that modulates nothing: that gate is there to avoid
+// meaningless random draws, and a deterministic clear has none.
+inline void ResetSelectedDepths(FroggersModulationDrillIn& drillIn, FroggersParameterModel& model) {
+    synth::Parameter& selectedParam = *drillIn.BankRef().SelectedParameter();
+    ZeroExistingModulationDepths(selectedParam, /*clearGestures=*/true);
+    RestoreAudioPitchDetentsFor(model, selectedParam);
+    if (drillIn.Level() < FroggersModulationDrillIn::kMaxDrillLevel) {
+        for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
+            synth::Parameter* depthParam = selectedParam.ModulationDepthParameter(modIx);
+            if (depthParam == nullptr) {
+                continue;  // not connected, or never materialized.
+            }
+            ZeroExistingModulationDepths(*depthParam, /*clearGestures=*/true);
+        }
+    }
+}
+
+}  // namespace detail
+
 // ============================================================================
 // Reset Page/Reset All: siblings of RandomizePage/RandomizeAll above,
 // mirroring their own drillIn.Level() branching and enumeration -- except
@@ -1880,25 +1972,19 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
 //     (on the Audio bank) its shape/pitch-detent overlay -- via
 //     ResetBankToDefaultPatch. Crunchy belongs to no one bank, so Reset Page
 //     leaves it untouched.
-//   - level-1/level-2 grid (Level()==1 or 2): the SAME set
-//     RandomizeParameterModulationDepths would act on from that view -- the
-//     selected parameter's own depth children -- reset to their default-
-//     patch value: neutral, except the depths RestoreAudioPitchDetentsFor
-//     restores when `selected` is one of the Audio bank's pitch parameters.
-//     `selected`'s own value is deliberately left untouched here, matching
-//     Randomize exactly: RandomizeParameterModulationDepths never writes to
-//     `parameter` itself, only to its depth children. This also matters at
-//     level 2, where `selected` IS itself a depth parameter -- forcing it to
-//     a value directly here would reintroduce the "0.0 is not off" trap
-//     through a different call site.
+//   - ANY drilled-in grid (Level() >= 1): the selected parameter's own depths
+//     and the level below each of them, which is the level Randomize All in
+//     this view also draws -- see detail::ResetSelectedDepths. The selected
+//     parameter's own value is left alone, as Randomize leaves it.
 //   - A held gesture button does not change any of the above: see
 //     DeselectGesturesInMask's own comment.
 inline void ResetPage(synth::ParameterManager& manager, FroggersModulationDrillIn& drillIn,
-                       FroggersParameterModel& model) {
+                       FroggersParameterModel& model,
+                       const detail::RecordedLoops& recordedLoops = {}) {
     const synth::GestureMask selectedGestures = manager.SelectedGestureMask();
     detail::DeselectGesturesInMask(manager, selectedGestures);
     if (drillIn.Level() == 0) {
-        if (&model.LoopBank() == &drillIn.BankRef()) detail::ResetLoopToDefaultPatch(model);
+        if (&model.LoopBank() == &drillIn.BankRef()) detail::ResetLoopToDefaultPatch(model, recordedLoops);
         for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
             if (&model.BankAt(bankIx) == &drillIn.BankRef()) {
                 detail::ResetBankToDefaultPatch(model, static_cast<FroggersBankId>(bankIx));
@@ -1906,9 +1992,7 @@ inline void ResetPage(synth::ParameterManager& manager, FroggersModulationDrillI
             }
         }
     } else {
-        synth::Parameter& selected = *drillIn.BankRef().SelectedParameter();
-        detail::ZeroExistingModulationDepths(selected, /*clearGestures=*/true);
-        detail::RestoreAudioPitchDetentsFor(model, selected);
+        detail::ResetSelectedDepths(drillIn, model);
     }
     detail::ReselectGesturesInMask(manager, selectedGestures);
 }
@@ -1933,21 +2017,11 @@ inline void ResetPage(synth::ParameterManager& manager, FroggersModulationDrillI
 //     RevertAllToDefault`, which reaches every depth at every level below
 //     each parameter it touches and clears that depth's gesture membership
 //     along with its value.
-//   - ANY drilled-in grid (Level() >= 1): the selected parameter's own depth
-//     children reset to their default-patch value and taken out of every
-//     gesture (ZeroExistingModulationDepths, RestoreAudioPitchDetentsFor,
-//     as above), PLUS -- mirroring RandomizeAll's own recursive one-level
-//     descent, gated the same way by kMaxDrillLevel -- each of THOSE depths'
-//     own depth children reset to neutral too and taken out of every gesture
-//     too (no default-patch override ever reaches a second level deep, so
-//     grandchildren are always plain neutral). Unlike RandomizeAll, this does
-//     NOT gate the descent on detail::DepthIsModulating first: that gate
-//     exists to skip meaningless RANDOM draws on a depth that modulates
-//     nothing, which does not apply to a deterministic clear --
-//     ZeroExistingModulationDepths is already a safe no-op on a depth that
-//     has no materialized children of its own.
+//   - ANY drilled-in grid (Level() >= 1): the same as Reset Page there, see
+//     detail::ResetSelectedDepths.
 inline void ResetAll(synth::ParameterManager& manager, FroggersModulationDrillIn& drillIn,
-                      FroggersParameterModel& model) {
+                      FroggersParameterModel& model,
+                      const detail::RecordedLoops& recordedLoops = {}) {
     const synth::GestureMask selectedGestures = manager.SelectedGestureMask();
     detail::DeselectGesturesInMask(manager, selectedGestures);
     if (drillIn.Level() == 0) {
@@ -1955,23 +2029,12 @@ inline void ResetAll(synth::ParameterManager& manager, FroggersModulationDrillIn
             detail::ResetBankToDefaultPatch(model, static_cast<FroggersBankId>(bankIx));
         }
         detail::ResetGlobalCrunchyToDefaultPatch(model);
-        detail::ResetLoopToDefaultPatch(model);
+        detail::ResetLoopToDefaultPatch(model, recordedLoops);
         detail::ReselectGesturesInMask(manager, selectedGestures);
         return;
     }
 
-    synth::Parameter& selectedParam = *drillIn.BankRef().SelectedParameter();
-    detail::ZeroExistingModulationDepths(selectedParam, /*clearGestures=*/true);
-    detail::RestoreAudioPitchDetentsFor(model, selectedParam);
-    if (drillIn.Level() < FroggersModulationDrillIn::kMaxDrillLevel) {
-        for (std::size_t modIx = 0; modIx < FroggersParameterModel::kNumModulators; ++modIx) {
-            synth::Parameter* depthParam = selectedParam.ModulationDepthParameter(modIx);
-            if (depthParam == nullptr) {
-                continue;  // not connected, or never materialized.
-            }
-            detail::ZeroExistingModulationDepths(*depthParam, /*clearGestures=*/true);
-        }
-    }
+    detail::ResetSelectedDepths(drillIn, model);
     detail::ReselectGesturesInMask(manager, selectedGestures);
 }
 

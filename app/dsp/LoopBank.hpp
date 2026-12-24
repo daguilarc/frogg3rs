@@ -59,6 +59,7 @@ struct LoopKnobs {
 // is set by feel on screen and on a controller; design.md records it.
 inline constexpr float kSpeedStopBandLow = 0.21f;
 inline constexpr float kSpeedStopBandHigh = 0.29f;
+inline constexpr float kSpeedStopped = 0.5f * (kSpeedStopBandLow + kSpeedStopBandHigh);
 inline constexpr float kSpeedBandWidth = kSpeedStopBandHigh - kSpeedStopBandLow;
 
 // True while a Speed knob, as set by hand and scene blend, sits in the band
@@ -87,11 +88,11 @@ inline float SpeedFromKnob(float knob) {
 // removed, then mapped back, so a sweep passes through the stop without
 // dwelling there.
 inline float SpeedKnobAfterBand(float base, float modulated) {
-    if (base >= kSpeedStopBandLow && base <= kSpeedStopBandHigh) return 0.5f * (kSpeedStopBandLow + kSpeedStopBandHigh);
+    if (base >= kSpeedStopBandLow && base <= kSpeedStopBandHigh) return kSpeedStopped;
     const auto collapse = [](float k) { return k < kSpeedStopBandLow ? k : k - kSpeedBandWidth; };
     const float c = std::clamp(collapse(base) + (modulated - base), 0.0f, 1.0f - kSpeedBandWidth);
     if (c < kSpeedStopBandLow) return c;
-    if (c == kSpeedStopBandLow) return 0.5f * (kSpeedStopBandLow + kSpeedStopBandHigh);
+    if (c == kSpeedStopBandLow) return kSpeedStopped;
     return c + kSpeedBandWidth;
 }
 

@@ -1912,6 +1912,153 @@ TEST_CASE(randomize_all_while_recording_is_captured_in_one_press) {
     REQUIRE_TRUE(t.Knob(1).GestureValue(0, 7) == recorded);
 }
 
+// Pressing Randomize All again while a gesture records replaces what the last
+// press drew instead of adding to it, and a knob's modulation badges are the
+// depths at work now: a gesture's show while it records or is on, and go when
+// it is off.
+TEST_CASE(randomize_rounds_while_recording_do_not_pile_up) {
+    GestureRig t("randomize_rounds", kMiniOnly);
+    synth_froggers::FroggersParameterModel& model = t.rig.Application().Parameters();
+    const auto randomize = [&] {
+        t.rig.Application().PortableSurface().DispatchAction(
+            synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomizeAll));
+        t.rig.RunBlocks(kSettleBlocks);
+    };
+    const auto set = [](float value) { return !NearlyEqual(value, 0.5f); };
+    const auto setIn = [&](const synth::Parameter& depth, std::size_t gestureIx) {
+        return (depth.GestureActive(0, gestureIx) && set(depth.GestureValue(0, gestureIx))) ||
+               (depth.GestureActive(1, gestureIx) && set(depth.GestureValue(1, gestureIx)));
+    };
+    const auto forEachDepth = [&](auto&& visit) {
+        for (std::size_t bankIx = 0; bankIx < synth_froggers::kFroggersPageCount; ++bankIx) {
+            for (std::size_t slotIx = 0; slotIx < synth_froggers::kFroggersParamsPerBank; ++slotIx) {
+                synth::Parameter& knob = model.PageParameter(bankIx, slotIx);
+                for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+                    if (synth::Parameter* depth = knob.ModulationDepthParameter(modIx)) {
+                        visit(knob, modIx, *depth);
+                    }
+                }
+            }
+        }
+    };
+    // `gesture` is the one recording or fully on, if any: it decides every depth
+    // in it, and the patch decides the rest.
+    const auto requireBadgesAreDepthsAtWork = [&](const char* when, std::optional<std::size_t> gesture) {
+        std::size_t badges = 0;
+        std::size_t atWork = 0;
+        forEachDepth([&](synth::Parameter& knob, std::size_t modIx, synth::Parameter& depth) {
+            synth::Parameter::UIState ui(knob.Group().Config().numVoices);
+            knob.PopulateUIState(ui);
+            const bool badge = ((ui.modulatorsAffectingMask.load() >> modIx) & 1u) != 0;
+            bool works = false;
+            for (const std::size_t sceneIx : {std::size_t{0}, std::size_t{1}}) {
+                works = works || set(gesture.has_value() && depth.GestureActive(sceneIx, *gesture)
+                                         ? depth.GestureValue(sceneIx, *gesture)
+                                         : depth.SceneCenter(sceneIx));
+            }
+            badges += badge;
+            atWork += works;
+            REQUIRE_TRUE(badge == works);
+        });
+        std::cout << "  " << when << ": " << badges << " badges\n";
+        REQUIRE_TRUE(badges > 0 && badges == atWork);
+        return badges;
+    };
+
+    // Depths of the patch's own, which the gesture has to silence.
+    randomize();
+    requireBadgesAreDepthsAtWork("patch", std::nullopt);
+
+    t.Send(0, MiniPad(7, true));
+    for (int round = 0; round < 6; ++round) {
+        randomize();
+        requireBadgesAreDepthsAtWork("recording", 7);
+        // A depth no longer drawn stays in the gesture only to silence one the
+        // patch has set.
+        std::size_t leftOver = 0;
+        forEachDepth([&](synth::Parameter&, std::size_t, synth::Parameter& depth) {
+            leftOver += depth.GestureActive(0, 7) && !setIn(depth, 7) && !set(depth.SceneCenter(0)) &&
+                        !set(depth.SceneCenter(1));
+        });
+        REQUIRE_TRUE(leftOver == 0);
+    }
+    t.Send(0, MiniPad(7, false));
+
+    std::vector<std::pair<synth::Parameter*, std::array<float, 2>>> recorded;
+    forEachDepth([&](synth::Parameter&, std::size_t, synth::Parameter& depth) {
+        if (setIn(depth, 7)) {
+            recorded.push_back({&depth, {depth.GestureValue(0, 7), depth.GestureValue(1, 7)}});
+        }
+    });
+    REQUIRE_TRUE(!recorded.empty());
+
+    // Ordinary rounds replace the patch's own depths and leave the gesture's.
+    for (int round = 0; round < 6; ++round) {
+        randomize();
+        requireBadgesAreDepthsAtWork("gesture off", std::nullopt);
+    }
+
+    // Recorded over a gesture that is on, what the new one did not draw is
+    // silent in it, not left to the other gesture.
+    t.Send(0, MiniPad(7, true));
+    t.Send(0, MiniPad(7, false));
+    REQUIRE_TRUE(t.Manager().GestureValue(7) == 1.0f);
+    requireBadgesAreDepthsAtWork("gesture on", 7);
+    t.Send(0, MiniPad(9, true));
+    randomize();
+    randomize();
+    requireBadgesAreDepthsAtWork("recording a second gesture", 9);
+    for (const auto& [depth, values] : recorded) {
+        REQUIRE_TRUE(depth->GestureActive(0, 9) && depth->GestureActive(1, 9));
+        REQUIRE_TRUE(depth->GestureValue(0, 7) == values[0]);
+        REQUIRE_TRUE(depth->GestureValue(1, 7) == values[1]);
+    }
+}
+
+// The same for modulation drawn a level down, inside a knob's modulation view:
+// the next Randomize All from the page leaves none of it in the gesture that
+// recorded it. With nothing recording, a reroll keeps what is set there.
+TEST_CASE(randomize_all_replaces_what_the_recording_drew_a_level_down) {
+    for (const bool recording : {true, false}) {
+        GestureRig t("randomize_level_down", kMiniOnly);
+        const auto dispatch = [&](synth::ui::Action action) {
+            t.rig.Application().PortableSurface().DispatchAction(std::move(action));
+            t.rig.RunBlocks(kSettleBlocks);
+        };
+        const auto secondLevelSet = [&] {
+            std::size_t count = 0;
+            constexpr std::size_t kSources = synth_froggers::FroggersParameterModel::kNumModulators;
+            for (std::size_t ix = 0; ix < synth_froggers::kFroggersPageCount * kSources; ++ix) {
+                synth::Parameter* depth = t.rig.Application().Parameters().PageParameter(ix / kSources, 0)
+                                              .ModulationDepthParameter(ix % kSources);
+                for (std::size_t subIx = 0; depth != nullptr && subIx < kSources; ++subIx) {
+                    const synth::Parameter* sub = depth->ModulationDepthParameter(subIx);
+                    for (const std::size_t sceneIx : {std::size_t{0}, std::size_t{1}}) {
+                        count += sub != nullptr && (!NearlyEqual(sub->SceneCenter(sceneIx), 0.5f) ||
+                                                    sub->GestureActive(sceneIx, 7));
+                    }
+                }
+            }
+            return count;
+        };
+        if (recording) {
+            t.Send(0, MiniPad(7, true));
+        }
+        std::size_t drawn = 0;
+        for (int round = 0; round < 20 && drawn == 0; ++round) {
+            dispatch(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kEncoderPress, "0"));
+            dispatch(synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomizeAll));
+            drawn = secondLevelSet();
+            dispatch(synth::ui::Action::WithValue(synth_froggers::FroggersActions::kEncoderPress, "15"));
+        }
+        REQUIRE_TRUE(drawn > 0);
+        dispatch(synth::ui::Action::Named(synth_froggers::FroggersActions::kRandomizeAll));
+        std::cout << "  " << (recording ? "recording" : "not recording") << ": " << drawn << " settings a level down, then "
+                  << secondLevelSet() << "\n";
+        REQUIRE_TRUE(secondLevelSet() == (recording ? 0 : drawn));
+    }
+}
+
 // Reset All empties a gesture whose pad was on. Recorded again, it is off when
 // the pad is let go.
 TEST_CASE(a_pad_recorded_again_after_reset_all_is_off_when_released) {

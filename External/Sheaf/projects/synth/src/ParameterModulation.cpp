@@ -2765,13 +2765,13 @@ bool Parameter::HasNonZeroState() const {
         std::fabs(targetCenter_ - kNeutralModulationDepthCenter) > kModulationNeutralTolerance) {
         return true;
     }
-    for (const float center : sceneCenters_) {
+    // Each scene where the raised gestures take it: a gesture that is off adds
+    // nothing, and one fully on hides the setting it replaces. What is stored
+    // but not at work is HasNonDefaultState's to count, which is what keeps
+    // such a depth's storage.
+    for (std::size_t sceneIx = 0; sceneIx < sceneCenters_.size(); ++sceneIx) {
+        const float center = ComputeRawCenter({.leftScene = sceneIx, .rightScene = sceneIx, .blend = 0.0f});
         if (std::fabs(center - kNeutralModulationDepthCenter) > kModulationNeutralTolerance) {
-            return true;
-        }
-    }
-    for (const GestureMask activeMask : gestureActiveMasks_) {
-        if (activeMask != 0) {
             return true;
         }
     }

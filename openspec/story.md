@@ -514,8 +514,8 @@ the tests `fourth_level_drill_in_is_refused` and
   **Action:** press Randomize All. **Result:** every page parameter on all six pages is redrawn
   uniformly. Level-1 depths are cleared, then redrawn from a floor of 0: 0 sources 50%, 1 25%, 2 12.5%,
   3 6.25%, 4 3.125%, 5 or more 3.125%. The sources are distinct and connected only, and no level-2
-  depths are drawn. Parameters with no depth carry no badge. The Crispy of 0, 1 or 2 pages changes
-  (`kMaxRandomizedCrispy = 2`), and Crunchy never does. The five stepped S&H sources reseed.
+  depths are drawn. Parameters with no depth carry no badge. The Crispy of about two of the six pages
+  changes, and of about two of the four loops, drawn apart (`DrawCrispyPicks`), and Crunchy never does. The five stepped S&H sources reseed.
   **Caps:** see section 4, depth storage.
 - **RND-02** `[SWEEP]` (A:RND-02) **Start:** RND-01. **Action:** press it again. **Result:** the new
   draw replaces the old; nothing accumulates.
@@ -537,14 +537,15 @@ the tests `fourth_level_drill_in_is_refused` and
   times. **Result:** the External sources are never drawn.
 - **RST-01** `[SWEEP]` (A:RST-01; B:R-03) **Start:** after RND-01 and edits to depths, Crispy and
   Crunchy. **Action:** press Reset All on a parameter page. **Result:** the whole state equals LCH-02
-  and LCH-03 in both scenes, including which depths exist, with every Crispy and Crunchy at 0.
+  and LCH-03 in both scenes, including which depths exist, with every Crispy and Crunchy at 0. A loop
+  with a recording keeps it and stops, its Speed in the stop band.
   **RULED** (HR, "Reset All is global").
 - **RST-02** `[SWEEP]` (A:RST-02; B:R-04) **Start:** every page edited. **Action:** press Reset Page on
   Audio. **Result:** the Audio page returns to its default patch, including shapes, the six detents
   and its Crispy. No other page changes.
 - **RST-03** `[SWEEP]` (A:RST-03; B:R-05) **Start:** a view with depths set. **Action:** press Reset
   Page. **Result:** the selected parameter's depths return to default: neutral, except the Audio
-  pitch detents.
+  pitch detents. The next level down under each of them is zeroed, as RST-04.
 - **RST-04** `[SWEEP]` (A:RST-04; B:R-05) **Start:** a view at level 1. **Action:** press Reset All.
   **Result:** the selected parameter's depths return to default, and the next level down under each
   of them is zeroed. Nothing outside that parameter changes. **RULED** (SR R1, option a: keep main).
@@ -1329,7 +1330,7 @@ noise is dropped. A cost between the two is reported as numbers.
 | PPQN | 1–960 | 1–960 | n/a (no Sync page) | `SyncConfig::IsValid` |
 | Modulation levels | 3 | 3 | 3 | `kMaxDrillLevel` |
 | Sources per view | 15 (13 until an input connects) | 15 | 15 | `kNumModulators` |
-| Crispy pages per Randomize All | 0–2 | 0–2 | 0–2 | `kMaxRandomizedCrispy` |
+| Crispy pages per Randomize All | 0–6, likeliest 2 | 0–6, likeliest 2 | 0–6, likeliest 2 | `DrawCrispyPicks` |
 | Scenes | 2 | 2 | 2 | `kNumScenes` |
 | Gestures | 64, reached over MIDI only | 64 | 64 | `kNumGestures` |
 | Host parameters | n/a | n/a | 92 | PLG-08 |
