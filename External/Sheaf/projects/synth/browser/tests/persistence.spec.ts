@@ -15,17 +15,22 @@ test("syncs IDBFS before runtime initialization and flushes patch/config updates
     const emitted: unknown[] = [];
     let flushCount = 0;
     let persistence: InstanceType<typeof BrowserPersistence>;
+    // As IDBFS does, loading removes every folder that the stored copy lacks.
+    // Here nothing is stored yet, as on a first visit.
+    const folders = new Set<string>();
+    let foldersAtInitialize: string[] = [];
     const filesystem = {
       filesystems: { IDBFS: "idbfs" },
-      mkdir(path: string) { calls.push(`mkdir:${path}`); },
+      mkdir(path: string) { calls.push(`mkdir:${path}`); folders.add(path); },
       mount(type: unknown, _options: object, path: string) { calls.push(`mount:${type}:${path}`); },
       syncfs(populate: boolean, complete: (error?: Error) => void) {
         calls.push(`sync:${populate}`);
-        if (populate) complete();
-        else {
+        if (populate) {
+          for (const folder of folders) if (folder !== "/data") folders.delete(folder);
+        } else {
           flushCount += 1;
-          complete();
         }
+        complete();
       },
     };
     const worker = new BrowserRuntimeWorker(async () => ({
@@ -37,6 +42,7 @@ test("syncs IDBFS before runtime initialization and flushes patch/config updates
       audioOutputChannels: () => 2,
       initialize: (_handle: number, identity: { publisherId: string; appId: string; runtimeConfigVersion: number }) => {
         calls.push(`initialize:${identity.publisherId}/${identity.appId}:v${identity.runtimeConfigVersion}`);
+        foldersAtInitialize = [...folders];
         return 0;
       },
       prepare: () => 0,
@@ -71,6 +77,7 @@ test("syncs IDBFS before runtime initialization and flushes patch/config updates
     const settled = await worker.handle({ type: "persistence-status" });
     return {
       calls,
+      foldersAtInitialize,
       emitted,
       initialized,
       pending,
@@ -92,9 +99,11 @@ test("syncs IDBFS before runtime initialization and flushes patch/config updates
 
   expect(result.initialized).toEqual({ type: "ok" });
   expect(result.calls).toEqual([
-    "mkdir:/data", "mount:idbfs:/data", "mkdir:/data/patches", "mkdir:/data/patches/sheaf",
-    "mkdir:/data/patches/sheaf/miniapp", "mkdir:/data/logs", "sync:true", "initialize:sheaf/miniapp:v1", "sync:false",
+    "mkdir:/data", "mount:idbfs:/data", "sync:true", "mkdir:/data/patches", "mkdir:/data/patches/sheaf",
+    "mkdir:/data/patches/sheaf/miniapp", "mkdir:/data/logs", "initialize:sheaf/miniapp:v1", "sync:false",
   ]);
+  expect(result.foldersAtInitialize).toContain("/data/patches/sheaf/miniapp");
+  expect(result.foldersAtInitialize).toContain("/data/logs");
   expect(result.emitted).toEqual([
     { type: "page-status", path: "runtime.file.status", status: "persistence pending" },
     { type: "page-status", path: "runtime.file.status", status: "persistence succeeded" },
@@ -113,6 +122,33 @@ test("syncs IDBFS before runtime initialization and flushes patch/config updates
   });
   expect(result.patchPath).toBe("/data/patches/sheaf/miniapp/presets/bright.json");
   expect(result.rejectsEscape).toBe(true);
+});
+
+test("starts again on storage that already holds the patch folders", async ({ page }) => {
+  await page.goto("http://127.0.0.1:4173/public/index.html");
+  const statuses = await page.evaluate(async () => {
+    const { BrowserPersistence } = await (new Function("return import('/dist/src/persistence.js')")() as Promise<{
+      BrowserPersistence: new (filesystem: unknown, identity: unknown, options: unknown) => { start(): Promise<void>; status(): string };
+    }>);
+    const start = async (thrown: object) => {
+      const folders = new Set<string>();
+      const persistence = new BrowserPersistence({
+        filesystems: { IDBFS: "idbfs" },
+        // Emscripten's ErrnoError is not an Error and carries only a number.
+        mkdir(path: string) { if (folders.has(path)) throw thrown; folders.add(path); },
+        mount() {},
+        syncfs(_populate: boolean, complete: (error?: Error) => void) {
+          for (const path of ["/data/patches", "/data/patches/sheaf", "/data/patches/sheaf/miniapp", "/data/logs"]) folders.add(path);
+          complete();
+        },
+      }, { publisherId: "sheaf", appId: "miniapp", runtimeConfigVersion: 1 }, {});
+      await persistence.start().catch(() => {});
+      return persistence.status();
+    };
+    const exists = 20, readOnly = 69;
+    return [await start({ name: "ErrnoError", errno: exists }), await start({ name: "ErrnoError", errno: readOnly })];
+  });
+  expect(statuses).toEqual(["persistence succeeded", "persistence failed"]);
 });
 
 test("flushes runtime-reported persistence changes after actions and ticks", async ({ page }) => {

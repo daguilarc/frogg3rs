@@ -39,7 +39,11 @@ export function deriveBrowserPersistencePaths(identity: unknown): BrowserPersist
   });
 }
 
+// Emscripten throws an ErrnoError, which is not an Error and has no message.
+const ERRNO_EXISTS = 20;
+
 function isAlreadyPresent(error: unknown): boolean {
+  if ((error as { errno?: unknown } | null)?.errno === ERRNO_EXISTS) return true;
   return error instanceof Error && /exist|busy/i.test(error.message);
 }
 
@@ -79,12 +83,14 @@ export class BrowserPersistence {
     try {
       this.ensureDirectory(this.paths.dataRoot);
       this.filesystem.mount(this.filesystem.filesystems.IDBFS, {}, this.paths.dataRoot);
+      this.setStatus("persistence pending");
+      await this.sync(true);
+      // After the load, not before it: loading removes every folder that the
+      // stored copy lacks, which on a first visit is all of them.
       this.ensureDirectory(BROWSER_PATCHES_ROOT);
       this.ensureDirectory(`${BROWSER_PATCHES_ROOT}/${this.identity.publisherId}`);
       this.ensureDirectory(this.paths.patchesRoot);
       this.ensureDirectory(this.paths.logsRoot);
-      this.setStatus("persistence pending");
-      await this.sync(true);
       this.started = true;
       this.setStatus("persistence succeeded");
     } catch (error) {
