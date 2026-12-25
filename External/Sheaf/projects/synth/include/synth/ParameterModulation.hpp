@@ -1134,6 +1134,12 @@ public:
     bool NavigateBankForSlot(std::size_t slotIx, BankDirection direction);
 
     Modifier GetCurrentModifier() const;
+    // Whether an operator's knob turn is dropped. Reset and Random Mod drop it;
+    // Random does not, since an app may leave it switched on.
+    bool ModifierDropsTurns() const {
+        const Modifier modifier = GetCurrentModifier();
+        return modifier == Modifier::Reset || modifier == Modifier::RandomMod;
+    }
 
     bool ResetHeld() const { return resetHeld_; }
     void SetResetHeld(bool held) { resetHeld_ = held; }

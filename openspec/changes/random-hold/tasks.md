@@ -11,6 +11,7 @@ The consumer is a player at the screen or The DiegoStack. Rulings are in `propos
 - [x] 1.7 With every knob rerolled, blocks still finish inside the time allowed and no press comes up short of storage. Being heavier than Randomize All is fine (R10). Measured on three seeds at 48 kHz, 256 frames, with all 112 knobs pressed: none short of storage, 1,052 depths, mean load 68 to 69%, slowest block 77%, slowest press block 85%.
 - [x] 1.8 `MANUAL.md`, `QUICK_DICT.md`, `README.md`, `openspec/story.md`, the Twister diagrams.
 - [x] 1.9 Rebase on main, all suites, the button seen working in a fresh build, one fresh-context review and its findings fixed.
+- [x] 1.10 Knobs turn while it is on (R13). Check: turns from the Twister move a page knob and Crunchy as far as with it off.
 
 ## Found by the review and by looking, and fixed
 

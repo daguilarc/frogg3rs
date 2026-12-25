@@ -1894,6 +1894,31 @@ TEST_CASE(twister_shift_and_crispys_push_switch_random_hold) {
     REQUIRE_TRUE(t.rig.Application().DrillLevel() == 0);
 }
 
+// Switched on from the Twister, Random Hold leaves its knobs turning, Crunchy's
+// among them. A turn moves the knob as it does with the switch off.
+TEST_CASE(knobs_turn_while_random_hold_is_on) {
+    GestureRig t("random_hold_turns", {"froggers.twister"});
+    t.ShowKnobPage();
+    t.Send(0, synth::BasicMidi::CC(0, 3, 13, 127));  // Shift down
+    PushTwisterEncoder(t.rig, 0, synth_froggers::kFroggersCrispySlot);
+    t.Send(0, synth::BasicMidi::CC(0, 3, 13, 0));  // Shift up
+    synth::Parameter& crunchy = t.rig.Application().Parameters().Crunchy();
+    for (const std::uint8_t position : {std::uint8_t{0}, static_cast<std::uint8_t>(synth_froggers::kFroggersCrunchySlot)}) {
+        const synth::Parameter& knob = position == 0 ? t.Knob(0) : crunchy;
+        const auto turnUp = [&] {
+            const float was = knob.SceneCenter(0);
+            t.Send(0, synth::BasicMidi::CC(0, 0, position, 65));
+            return knob.SceneCenter(0) - was;
+        };
+        REQUIRE_TRUE(t.Manager().RandomHeld());
+        const float on = turnUp();
+        REQUIRE_TRUE(on > 0.0f);
+        t.Manager().SetRandomHeld(false);
+        REQUIRE_TRUE(NearlyEqual(turnUp(), on));
+        t.Manager().SetRandomHeld(true);
+    }
+}
+
 // One press during a recording goes into the gesture, modulation included, and
 // the knob's own settings are back when the recording stops. The button itself
 // is not part of it: playing the gesture leaves Random Hold off.

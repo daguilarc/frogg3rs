@@ -191,8 +191,8 @@
   ],
   "sources": {
     "include/synth/RateSeparatedParameters.hpp": "c9042338e0a6e1fbc4f0eac0a41028d2c83a86bbbaf3e45a55bac74ae07c9f2e",
-    "include/synth/ParameterModulation.hpp": "9d009d8e4e7453a3118bb210e6133ca03d989741241df7ccf2e1fa351b93f583",
-    "src/ParameterModulation.cpp": "a4ef19fb5a8325117e8db9bfc64ace9edb3cd01df7cf79b1abf241a0db17fbc1",
+    "include/synth/ParameterModulation.hpp": "0dfc4238880e9951f262e57e0278167a54382b5f579463fdfbae1cb2f20961ef",
+    "src/ParameterModulation.cpp": "c11299771a11e4fdfb462f2f98fc2a07639568e0b30e318a06bde472ae5df771",
     "include/synth/DspFilters.hpp": "0a9a508f2106150d633bbad2fd7dfc93f5df2c8b77108d06b196016e6f1cf829",
     "../../../../app/FroggersModulation.hpp": "d804bb5705c57ab55429d52726f87dbb376300f25c17fdf0a57fd80c027ef1bd",
     "include/synth/DspMath.hpp": "ea9bd21b615ae5b6d87f7d41a543eac589a9666690a27c3930c7b2ad1598b031",

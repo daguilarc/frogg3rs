@@ -7107,7 +7107,7 @@ TEST_CASE(reset_modifier_collects_each_affected_group_once_after_resetting_the_b
     REQUIRE_TRUE(work.neutralCollectionPasses == 1);
 }
 
-TEST_CASE(message_bus_param_inc_dec_ignores_ticks_while_any_modifier_is_active) {
+TEST_CASE(param_inc_dec_is_blocked_by_reset_and_random_mod_and_not_by_random) {
     synth::ParameterManager manager;
     auto& group = manager.CreateGroup({.numVoices = 1, .numScenes = 1, .maxParameters = 1});
     auto& parameter = manager.CreateParameter(group, {.name = "Stable", .defaultValue = 0.25f});
@@ -7117,17 +7117,22 @@ TEST_CASE(message_bus_param_inc_dec_ignores_ticks_while_any_modifier_is_active) 
     slot.AddPhysicalEncoder(10);
     slot.SelectBank(&bank);
     synth::MessageInBus bus(&manager, 8);
+    const synth::MessageIn turn = synth::MessageIn::ParamIncDec(0, 0, 0, 0.25f);
 
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::SetRandom(0, true)));
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::ParamIncDec(0, 0, 0, 0.25f)));
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::SetRandom(0, false)));
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::SetRandomMod(0, true)));
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::ParamIncDec(0, 0, 0, 0.25f)));
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::SetRandomMod(0, false)));
-    REQUIRE_TRUE(bus.Push(synth::MessageIn::ParamIncDec(0, 0, 0, 0.25f)));
-    bus.Process(0);
+    bus.Apply(synth::MessageIn::SetReset(0, true));
+    bus.Apply(turn);
+    bus.Apply(synth::MessageIn::SetReset(0, false));
+    bus.Apply(synth::MessageIn::SetRandomMod(0, true));
+    bus.Apply(turn);
+    bus.Apply(synth::MessageIn::SetRandomMod(0, false));
+    REQUIRE_NEAR(parameter.SceneCenter(0), 0.25f, 0.0001f);
 
+    bus.Apply(synth::MessageIn::SetRandom(0, true));
+    bus.Apply(turn);
     REQUIRE_NEAR(parameter.SceneCenter(0), 0.5f, 0.0001f);
+    bus.Apply(synth::MessageIn::SetRandom(0, false));
+    bus.Apply(turn);
+    REQUIRE_NEAR(parameter.SceneCenter(0), 0.75f, 0.0001f);
 }
 
 TEST_CASE(param_set_absolute_message_constructs_and_round_trips_exact_payload) {
@@ -7249,7 +7254,8 @@ TEST_CASE(param_set_absolute_acknowledges_apply_modifier_rejection_and_disconnec
     bus.Apply(synth::MessageIn::ParamSetAbsolute(0, 0, 0, 0.3f, 13));
     manager.SetRandomModHeld(false);
     manager.PopulateUIState(*ui);
-    REQUIRE_NEAR(parameter.SceneCenter(0), 0.75f, 0.00001f);
+    // Reset and Random Mod drop the edit and Random lets it through. All three acknowledge it.
+    REQUIRE_NEAR(parameter.SceneCenter(0), 0.2f, 0.00001f);
     REQUIRE_TRUE(ui->slots[0].cells[0].processedAbsoluteEpoch.load() == 13);
 
     bus.Apply(synth::MessageIn::ParamSetAbsolute(0, 0, 0, 0.5f, 9));
@@ -7475,7 +7481,7 @@ TEST_CASE(param_set_absolute_edits_visible_modulation_depth_not_hidden_parent) {
     REQUIRE_NEAR(parent.SceneCenter(0), 0.2f, 0.00001f);
 }
 
-TEST_CASE(param_set_absolute_is_blocked_by_every_effective_modifier) {
+TEST_CASE(param_set_absolute_is_blocked_by_reset_and_random_mod_and_not_by_random) {
     synth::ParameterManager manager;
     auto& group = manager.CreateGroup({.numVoices = 1, .numScenes = 1, .maxParameters = 1});
     auto& parameter = manager.CreateParameter(group, {.name = "Stable absolute", .defaultValue = 0.25f});
@@ -7490,14 +7496,12 @@ TEST_CASE(param_set_absolute_is_blocked_by_every_effective_modifier) {
     manager.SetResetHeld(true);
     bus.Apply(edit);
     manager.SetResetHeld(false);
-    manager.SetRandomHeld(true);
-    bus.Apply(edit);
-    manager.SetRandomHeld(false);
     manager.SetRandomModHeld(true);
     bus.Apply(edit);
     manager.SetRandomModHeld(false);
 
     REQUIRE_NEAR(parameter.SceneCenter(0), 0.25f, 0.00001f);
+    manager.SetRandomHeld(true);
     bus.Apply(edit);
     REQUIRE_NEAR(parameter.SceneCenter(0), 0.9f, 0.00001f);
 }
@@ -13659,7 +13663,8 @@ TEST_CASE(randomized_message_bus_ui_state_simulation) {
                 action = "bus turn position " + std::to_string(position);
                 REQUIRE_TRUE(bus.Push(synth::MessageIn::ParamIncDec(timestamp, 0, position, delta)));
                 bus.Process(timestamp);
-                if (SimCurrentModifier(oracle) == synth::Modifier::None) {
+                const synth::Modifier modifier = SimCurrentModifier(oracle);
+                if (modifier == synth::Modifier::None || modifier == synth::Modifier::Random) {
                     SimHandleTick(oracle, encoders[position], delta);
                 }
                 break;

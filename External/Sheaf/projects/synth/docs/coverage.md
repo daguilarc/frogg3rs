@@ -797,7 +797,7 @@ colour table are gone, and `check-ui-boundary` fails if any of them reappears.
   `param_set_absolute_survives_controller_system_association_round_trip`,
   `param_set_absolute_routes_by_selected_bank_slot_position_and_physical_encoder`,
   `param_set_absolute_edits_visible_modulation_depth_not_hidden_parent`,
-  `param_set_absolute_is_blocked_by_every_effective_modifier`, and
+  `param_set_absolute_is_blocked_by_reset_and_random_mod_and_not_by_random`, and
   `param_set_absolute_unmapped_boundaries_are_no_ops` cover construction,
   serialization, owning-scene routing, selected-bank and physical addressing,
   visible modulation depths, every modifier, and all no-op lookups.

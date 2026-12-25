@@ -269,7 +269,7 @@ it is on. While it is on:
 - A Loop knob on the LooP page gets only a new value, and pressing it does not record.
 - Pressing a page's own button does what Randomize Page does on that page, without going to it. L∞P does this
   for the LooP page. The page arrows still change pages.
-- Turning a knob does nothing, except while Hold Drill is held: then a turn counts as a press.
+- Turning a knob still turns it. While Hold Drill is held, a turn counts as a press, so it randomizes the knob.
 
 While a Gesture Pad or Record Gesture button is recording, what a press randomizes goes into the gesture.
 Whether Random Hold is on does not, and patches do not save it. With no recording in progress, a press changes the knob

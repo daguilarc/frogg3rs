@@ -3967,7 +3967,7 @@ void ParameterManager::HandleSetAbsolute(std::size_t slotIx, std::size_t positio
     BankSlot* slot = BankSlotAt(slotIx);
     PhysicalEncoderId encoderId = 0;
     if (slot != nullptr && slot->ResolvePosition(position, encoderId)) {
-        if (GetCurrentModifier() == Modifier::None) {
+        if (!ModifierDropsTurns()) {
             slot->HandleSetAbsolute(encoderId, scene_, normalizedTarget);
         }
         slot->RecordProcessedAbsoluteEpoch(position, absoluteEpoch);
@@ -4766,7 +4766,7 @@ bool MessageInBus::Pop(MessageIn& message, std::uint64_t timestamp) {
 void MessageInBus::Apply(const MessageIn& message) {
     switch (message.type) {
     case MessageIn::Type::ParamIncDec:
-        if (manager_ != nullptr && manager_->GetCurrentModifier() == Modifier::None) {
+        if (manager_ != nullptr && !manager_->ModifierDropsTurns()) {
             manager_->HandleTick(message.slotIx, message.position, message.delta);
         }
         break;

@@ -23,6 +23,14 @@ While Random Hold is on, pressing an encoder SHALL give its knob a new random va
 - **THEN** the view stays open through the first and goes up one level at the second, and no value changes
 - Check: `app/FroggersModulationTests.cpp`, `views_reopen_and_go_back_while_random_hold_is_on`; `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
 
+### Requirement: Knobs turn while Random Hold is on
+While Random Hold is on, turning a knob, from the screen or a controller, SHALL move it as it does with Random Hold off.
+
+#### Scenario: Switched on from the Twister
+- **WHEN** Crispy's push switches Random Hold on under Shift, Shift is let go, and a page knob and Crunchy are turned
+- **THEN** each moves as far as the same turn moves it with Random Hold off
+- Check: `app/FroggersMidiCatalogTests.cpp`, `knobs_turn_while_random_hold_is_on`.
+
 ### Requirement: Two levels of modulation are the most likely
 The number of modulation levels a press leaves with non-zero depths SHALL be 1, 2 or 3, with 2 the most likely and a geometric mean of 2. Depth sizes SHALL follow the law Randomize All uses.
 

@@ -25,7 +25,7 @@ Tickets 7, 19 and 12 of 38 for 1, 2 and 3 levels: 18.4%, 50%, 31.6%. The geometr
 
 - Page buttons: Froggers selects banks through `BankSlot::SelectBank`, which ignores the state, so R9 is handled in `ApplyAppCommand`, at `kPageSelect` and `kLoopPage`. It uses Randomize Page's own `RandomizePageKnobs` on the named bank and not Sheaf's `ApplyModifierToTopLevel`, which would reach Crunchy and has the pile-up described in D2. The arrows keep calling `SelectPage`.
 - `FroggersModulationDrillIn::Back` and `Refresh` replay presses through `Bank::HandlePress`, which applies the state to each. With it on, connecting an input while a view is open would close the view and move the knob. `PressEncoder` therefore switches the state off around the press it hands to Sheaf and puts it back, which covers both replays and the last cell.
-- `ParamIncDec` and `ParamSetAbsolute` are dropped while it is on (P5).
+- `ParamIncDec` and `ParamSetAbsolute` go through while it is on (R13): `ParameterManager::ModifierDropsTurns` drops them only under Reset and Random Mod.
 
 A controller's press goes to the message thread and back before it is applied, up to 33 ms later, and the state may have changed by then. So Sheaf stamps the press with the state when it is made, and the app applies it by the stamp. Rebuilding the controller rows lets go of the state, since the release of a held button may never come. Restoring a session in the plugin does too, because it ends by selecting the saved page.
 

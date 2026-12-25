@@ -539,7 +539,8 @@ the tests `fourth_level_drill_in_is_refused` and
 - **RND-08** `[SWEEP]` (random-hold) **Start:** a parameter page. **Action:** press Random Hold, then press one
   knob several times, then press Random Hold again and press the knob. **Result:** the button's colours are
   swapped while it is on. Each press gives the knob a new value and new modulation 1 to 3 levels deep, 2 the
-  likeliest, and opens nothing. No other knob changes. Once it is off, the press opens the knob's view.
+  likeliest, and opens nothing. No other knob changes. Turning a knob still turns it. Once it is off, the press
+  opens the knob's view.
 - **RND-09** `[SWEEP]` (random-hold) **Start:** Random Hold on, a view open. **Action:** press a depth, connect
   or drop an input, then press the last cell. **Result:** the depth and the levels under it are redrawn, the
   view stays open through the input change, and the last cell goes up one level.
