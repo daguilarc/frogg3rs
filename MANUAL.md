@@ -267,8 +267,10 @@ it is on. While it is on:
   the knob, so a depth on the first level gets up to two more under it, and one on the third gets only a new
   amount. The last cell still goes back.
 - A Loop knob on the LooP page gets only a new value, and pressing it does not record.
-- Pressing a page's own button does what Randomize Page does on that page, without going to it. L∞P does this
-  for the LooP page. The page arrows still change pages.
+- Pressing a page's own button is Randomize All for that page alone, without going to it: its knobs and its
+  Crispy get new values, and new first-level modulation on some of its knobs replaces all the modulation they had.
+  L∞P does this for the LooP page, where the Loop knobs take no modulation. Crunchy stays as it is, and so does any
+  modulation on the page's Crispy. The page arrows still change pages.
 - Turning a knob still turns it. While Hold Drill is held, a turn counts as a press, so it randomizes the knob.
 
 While a Gesture Pad or Record Gesture button is recording, what a press randomizes goes into the gesture.
@@ -296,6 +298,9 @@ It does not increase the number of sources attached to each selected parameter.
 Integer boundary counts can belong to adjacent densities. The exact count is
 `floor((quartile * 97 + r) / 4)`, with independent uniform `r` from 0 through 96.
 Targets are selected without replacement; unselected targets' previous depths are cleared.
+
+A page button pressed with **Random Hold** on rolls the same die over that page's knobs alone: 14 on a page,
+or Speed, Crispy and Pull of the four loops, 12 in all, on the LooP page.
 
 For each selected parameter, **two connected sources is the most likely outcome**.
 Counts on either side have geometric falloff: one or three sources has half the
@@ -1282,7 +1287,7 @@ default.
 ## LooP page
 
 The LooP page records the instrument into four loops and plays them back in time with it. Open it with
-the **L∞P** button beside Record (beside Freeze in the plugin). Press L∞P again to return to the page you came from (with Random Hold off; while it is on, L∞P randomizes the LooP knobs). The page arrows
+the **L∞P** button beside Record (beside Freeze in the plugin). Press L∞P again to return to the page you came from (with Random Hold off; while it is on, L∞P randomizes the LooP page). The page arrows
 never visit it. Loops keep playing, recording and following the tempo whichever page is on screen.
 
 The page has four columns, one per loop. Top to bottom each column holds **Loop**, **Speed**,

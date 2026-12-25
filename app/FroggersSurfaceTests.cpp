@@ -4305,8 +4305,9 @@ TEST_CASE(random_hold_button_sits_with_randomize_and_swaps_its_colours) {
 }
 
 // While Random Hold is on, a page's button randomizes that page's knobs and
-// Crispy, and leaves the page and view on screen, the other pages, Crunchy and
-// all modulation alone. The arrows change the page and randomize nothing.
+// Crispy and replaces its knobs' modulation with a first level on some of them.
+// It leaves the page and view on screen, the other pages and Crunchy alone. The
+// arrows change the page and randomize nothing.
 TEST_CASE(page_buttons_randomize_their_page_while_random_hold_is_on) {
     LoopRig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("random_hold_pages"));
     rig.RunBlocks(4);
@@ -4323,37 +4324,89 @@ TEST_CASE(page_buttons_randomize_their_page_while_random_hold_is_on) {
             pages.back().push_back(model.LoopParameterAtSlot(slot).SceneCenter(0));
         return pages;
     };
-    const auto depthsOf = [](const synth::Parameter& knob) {
-        std::vector<float> set;
-        for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
-            const synth::Parameter* depth = knob.ModulationDepthParameter(modIx);
-            if (depth != nullptr && synth_froggers::detail::DepthIsModulating(*depth)) set.push_back(depth->SceneCenter(0));
+    // Every depth under a knob that is not neutral, by its place, and how many
+    // levels they reach.
+    using Depths = std::vector<std::pair<std::string, float>>;
+    const std::function<void(const synth::Parameter&, const std::string&, Depths&)> collect =
+        [&](const synth::Parameter& above, const std::string& path, Depths& set) {
+            for (std::size_t modIx = 0; modIx < synth_froggers::FroggersParameterModel::kNumModulators; ++modIx) {
+                const synth::Parameter* depth = above.ModulationDepthParameter(modIx);
+                if (depth == nullptr) continue;
+                const std::string at = path + "/" + std::to_string(modIx);
+                if (synth_froggers::detail::DepthIsModulating(*depth)) set.emplace_back(at, depth->SceneCenter(0));
+                collect(*depth, at, set);
+            }
+        };
+    const auto depths = [&] {
+        std::vector<std::vector<Depths>> pages(synth_froggers::kFroggersPageCount + 1);
+        for (std::size_t page = 0; page < pages.size(); ++page) {
+            const bool loop = page == synth_froggers::kFroggersPageCount;
+            for (std::size_t slot = 0; slot < (loop ? synth_froggers::kFroggersSlotsPerBank : synth_froggers::kFroggersParamsPerBank); ++slot)
+                collect(loop ? model.LoopParameterAtSlot(slot) : model.PageParameter(page, slot), "", pages[page].emplace_back());
         }
-        return set;
+        return pages;
     };
-    Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");  // a view open on the first page
-    REQUIRE_TRUE(app.DrillLevel() == 1);
-    const std::vector<float> depthsWere = depthsOf(model.PageParameter(0, 0));
-    REQUIRE_TRUE(!depthsWere.empty());
+    const auto setDeep = [](synth::Parameter& knob) {
+        synth::Parameter* depth = &knob;
+        for (const std::size_t source : {std::size_t{0}, std::size_t{1}, std::size_t{2}}) {
+            depth = depth->EnsureModulationDepth(source);
+            REQUIRE_TRUE(depth != nullptr);
+            depth->SceneCenter(0) = depth->SceneCenter(1) = 0.8f;
+        }
+    };
+    // Every page starts with modulation three levels deep, and so does Crunchy.
+    for (std::size_t page = 0; page < synth_froggers::kFroggersPageCount; ++page) setDeep(model.PageParameter(page, 1));
+    setDeep(model.LoopParameterAtSlot(synth_froggers::dsp::kLoopColumns));
+    setDeep(model.Crunchy());
+    // A view open on the first page, as deep as they go.
+    for (const char* cell : {"1", "0", "1"}) Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, cell);
+    REQUIRE_TRUE(app.DrillLevel() == 3);
+    const synth::Parameter* const shown = app.ActiveDrillIn().BankRef().SelectedParameter();
     const float crunchyWas = model.Crunchy().SceneCenter(0);
+    Depths crunchyDepthsWere;
+    collect(model.Crunchy(), "", crunchyDepthsWere);
+    REQUIRE_EQ(crunchyDepthsWere.size(), std::size_t{3});
     Dispatch(rig, synth_froggers::FroggersActions::kRandomHold);
     for (std::size_t target = 0; target <= synth_froggers::kFroggersPageCount; ++target) {
-        const auto before = knobs();
-        if (target < synth_froggers::kFroggersPageCount) {
-            Dispatch(rig, synth_froggers::FroggersActions::kPageSelect, std::to_string(target));
-        } else {
-            Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+        std::set<std::size_t> modulatedCounts;
+        for (int press = 0; press < 12; ++press) {
+            const auto before = knobs();
+            const auto depthsBefore = depths();
+            if (target < synth_froggers::kFroggersPageCount) {
+                Dispatch(rig, synth_froggers::FroggersActions::kPageSelect, std::to_string(target));
+            } else {
+                Dispatch(rig, synth_froggers::FroggersActions::kLoopPage);
+            }
+            const auto after = knobs();
+            const auto depthsAfter = depths();
+            for (std::size_t page = 0; page < after.size(); ++page) {
+                for (std::size_t knob = 0; knob < after[page].size(); ++knob)
+                    REQUIRE_TRUE((after[page][knob] != before[page][knob]) == (page == target));
+                if (page != target) REQUIRE_TRUE(depthsAfter[page] == depthsBefore[page]);
+            }
+            // The first level only, and nothing left from before below it.
+            std::size_t modulated = 0;
+            for (const Depths& knob : depthsAfter[target]) {
+                modulated += !knob.empty();
+                for (const auto& [path, value] : knob) REQUIRE_TRUE(path.rfind('/') == 0);
+            }
+            modulatedCounts.insert(modulated);
+            if (target == synth_froggers::kFroggersPageCount) {
+                for (std::size_t slot = 0; slot < synth_froggers::dsp::kLoopColumns; ++slot) REQUIRE_TRUE(depthsAfter[target][slot].empty());
+            }
+            REQUIRE_EQ(VisiblePage(rig), std::size_t{0});
+            REQUIRE_TRUE(app.DrillLevel() == 3 && app.ActiveDrillIn().BankRef().SelectedParameter() == shown);
         }
-        const auto after = knobs();
-        for (std::size_t page = 0; page < after.size(); ++page) {
-            for (std::size_t knob = 0; knob < after[page].size(); ++knob)
-                REQUIRE_TRUE((after[page][knob] != before[page][knob]) == (page == target));
-        }
-        REQUIRE_EQ(VisiblePage(rig), std::size_t{0});
-        REQUIRE_TRUE(app.DrillLevel() == 1);
+        REQUIRE_TRUE(modulatedCounts.size() > 2);  // a random share, not a fixed one
     }
-    REQUIRE_TRUE(depthsOf(model.PageParameter(0, 0)) == depthsWere);
     REQUIRE_TRUE(model.Crunchy().SceneCenter(0) == crunchyWas);
+    Depths crunchyDepths;
+    collect(model.Crunchy(), "", crunchyDepths);
+    REQUIRE_TRUE(crunchyDepths == crunchyDepthsWere);
+    for (int level = 3; level > 1; --level) {
+        Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "15");
+        REQUIRE_TRUE(app.DrillLevel() == static_cast<std::size_t>(level - 1));
+    }
 
     // A depth pressed in the view is redrawn, and no view opens under it.
     Dispatch(rig, synth_froggers::FroggersActions::kEncoderPress, "0");

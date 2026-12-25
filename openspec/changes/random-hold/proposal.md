@@ -22,6 +22,7 @@ A player can reroll a page or the whole patch, but not one knob. Rerolling one k
 | R12 | 2026-12-24 | On a knob's older recorded gesture still sounding, while its fader is up, over a new press: "if you turn the gesture fader down, all of its modulations go away, so whatever. that's not a bug" |
 | R13 | 2026-12-24 | "why not just let the knobs turn when the button is on?"; when told a turn while pushing would move the new value slightly: "that's not even a real cost. yes, do it" |
 | R14 | 2026-12-24 | On the UC4's encoder 7: "it shouldnt be a push and hold, it should work like shift+crispy" |
+| R15 | 2026-12-25 | On a page button under Random Hold also redrawing the page's modulation (P7): "i like random hold plus page button being like randomize all but only for that page, it fills the one big hole in randomization we had" |
 
 ## Approved with the plan (R11)
 
@@ -32,11 +33,17 @@ A player can reroll a page or the whole patch, but not one knob. Rerolling one k
 | P3 | Crunchy is rerolled when it is the knob pressed. The other Randomize buttons still never touch it. |
 | P4 | In a modulation view, the last cell still goes back. |
 | P5 | Knobs do not turn while Random Hold is on, as Sheaf already has it. Replaced by R13. |
-| P6 | A page button pressed while it is on does what Randomize Page does on that page: knob values and Crispy, not Crunchy, and no modulation. The page on screen does not change. L∞P does the same for the LooP page. |
+| P6 | A page button pressed while it is on does what Randomize Page does on that page: knob values and Crispy, not Crunchy, and no modulation. The page on screen does not change. L∞P does the same for the LooP page. "No modulation" is replaced by P7. |
+
+## Approved after it was built (R15)
+
+| Id | Decision |
+|---|---|
+| P7 | A page button pressed while it is on also redraws that page's modulation as Randomize All does: a random share of the page's knobs get modulation, on the first level only, and the old modulation on the page is cleared. All page buttons do it, L∞P included, and Loop knobs take none (R4). Crunchy, the page shown and the ordinary Randomize Page button are unchanged. |
 
 ## What Changes
 
 - A Random Hold button beside Randomize Page and Randomize All, on Sheaf's existing Hold Random state.
 - A press on a knob while it is on rerolls that knob and its modulation.
-- A press on a page's button while it is on randomizes that page. The arrows still change pages.
+- A press on a page's button while it is on randomizes that page's knobs and modulation. The arrows still change pages.
 - Hold Random is offered as a job on the Controllers page, and the presets get P1 and P2.

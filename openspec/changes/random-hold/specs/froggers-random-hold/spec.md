@@ -61,12 +61,22 @@ The surface SHALL have one Random Hold button beside Randomize Page and Randomiz
 - Check: `app/FroggersSurfaceTests.cpp`, `random_hold_button_sits_with_randomize_and_swaps_its_colours`.
 
 ### Requirement: A page button randomizes its page while Random Hold is on
-While Random Hold is on, pressing a page's own button SHALL randomize that page as Randomize Page does and SHALL NOT change the page shown. Page Previous and Page Next SHALL change pages as they do with it off.
+While Random Hold is on, pressing a page's own button SHALL randomize that page's values as Randomize Page does, SHALL replace the modulation of its knobs with a first level drawn as Randomize All draws it, over that page alone, and SHALL NOT change the page or view shown. A Loop knob SHALL get no modulation, and Crunchy SHALL stay as it is. Page Previous and Page Next SHALL change pages as they do with it off.
 
 #### Scenario: Another page's button
 - **WHEN** Random Hold is on and the button of a page that is not shown is pressed
-- **THEN** that page's knob values change, and the page shown stays
+- **THEN** that page's knob values change, a random share of its knobs have modulation on the first level only, none from before the press remains, and the page shown, the other pages and Crunchy stay
 - Check: `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
+
+#### Scenario: A view open on the page
+- **WHEN** Random Hold is on, a view three levels deep is open, and its page's button is pressed
+- **THEN** the view stays open at that level, and its last cell still goes up one level
+- Check: `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
+
+#### Scenario: While a gesture records
+- **WHEN** a gesture records and the button of a page whose knob has modulation three levels deep is pressed
+- **THEN** the gesture silences every depth the knob had, at every level
+- Check: `app/FroggersMidiCatalogTests.cpp`, `a_recorded_random_hold_press_silences_the_patchs_deeper_modulation`.
 
 #### Scenario: An arrow
 - **WHEN** Random Hold is on and Page Next is pressed

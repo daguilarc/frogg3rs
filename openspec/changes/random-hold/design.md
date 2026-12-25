@@ -23,7 +23,7 @@ Tickets 7, 19 and 12 of 38 for 1, 2 and 3 levels: 18.4%, 50%, 31.6%. The geometr
 
 ## D4. What Sheaf's state does elsewhere
 
-- Page buttons: Froggers selects banks through `BankSlot::SelectBank`, which ignores the state, so R9 is handled in `ApplyAppCommand`, at `kPageSelect` and `kLoopPage`. It uses Randomize Page's own `RandomizePageKnobs` on the named bank and not Sheaf's `ApplyModifierToTopLevel`, which would reach Crunchy and has the pile-up described in D2. The arrows keep calling `SelectPage`.
+- Page buttons: Froggers selects banks through `BankSlot::SelectBank`, which ignores the state, so R9 is handled in `ApplyAppCommand`, at `kPageSelect` and `kLoopPage`. Values come from Randomize Page's own `RandomizePageKnobs` on the named bank and not Sheaf's `ApplyModifierToTopLevel`, which would reach Crunchy and has the pile-up described in D2. Modulation is D8. The arrows keep calling `SelectPage`.
 - `FroggersModulationDrillIn::Back` and `Refresh` replay presses through `Bank::HandlePress`, which applies the state to each. With it on, connecting an input while a view is open would close the view and move the knob. `PressEncoder` therefore switches the state off around the press it hands to Sheaf and puts it back, which covers both replays and the last cell.
 - `ParamIncDec` and `ParamSetAbsolute` go through while it is on (R13): `ParameterManager::ModifierDropsTurns` drops them only under Reset and Random Mod.
 
@@ -46,3 +46,11 @@ Push 7 is by push 8, which records. Push 6 is by push 5, which deletes.
 ## D7. Colours
 
 The button swaps its background and text colours while on. Sheaf's `selected` only brightens a button, so the swap uses the colours a control may carry itself.
+
+## D8. A page button's modulation
+
+`RandomHoldPage` (P7) draws which of the page's knobs get modulation with Randomize All's own draw: one roll of the density die, then that many knobs, each with Randomize All's source count and depth sizes. It covers what Randomize All covers on that page, so the 14 knobs, or Speed, Crispy and Pull on the LooP page. A page's Crispy gets a new value and keeps the modulation it has.
+
+It clears as a pressed knob does (D2), every level, and not as Randomize All does. Randomize All leaves second-level depths in the patch, where they would sound again under a newly drawn first level, and takes them out of a recording.
+
+An open view stays open, on its page or another. Sheaf keeps the depths a view shows when it recycles neutral ones.

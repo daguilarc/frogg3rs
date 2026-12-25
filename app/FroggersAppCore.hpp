@@ -855,7 +855,7 @@ public:
                 break;
             }
             if (randomHold) {
-                HandlePageButtonUnderRandomHold(parameters_.BankAt(bankIx));
+                HandlePageButtonUnderRandomHold(static_cast<FroggersBankId>(bankIx));
             } else {
                 SelectPage(bankIx);
             }
@@ -932,7 +932,7 @@ public:
             break;
         case FroggersCommand::kLoopPage:
             if (randomHold) {
-                HandlePageButtonUnderRandomHold(parameters_.LoopBank());
+                HandlePageButtonUnderRandomHold(std::nullopt);
             } else {
                 SelectLoopPage();
             }
@@ -2892,11 +2892,10 @@ private:
     int stopDiagBlocks_ = 0;
     float stopDiagPeak_ = 0.0f;
 
-    // A page's own button, the LooP button included, randomizes that page while
-    // Random Hold is on. The page shown stays.
-    void HandlePageButtonUnderRandomHold(synth::Bank& bank) {
-        RandomizePageKnobs(*context_->parameterManager, bank, &parameters_.LoopBank());
-        NoteRandomized(/*partial=*/false);
+    // A page's own button, or the LooP button (no `page`), randomizes that page
+    // while Random Hold is on. The page shown stays.
+    void HandlePageButtonUnderRandomHold(std::optional<FroggersBankId> page) {
+        NoteRandomized(RandomHoldPage(*context_->parameterManager, parameters_, page).partial);
     }
 
     // What every randomizing command leaves for ProcessFrame() to do once.

@@ -58,7 +58,7 @@ A randomized patch comes out with some parameters moving and some holding still.
 
 Randomize All goes one modulation level deep at a time. To randomize the level below, open a
 modulation view and press Randomize All again there. **Random Hold** can go all the way down for one knob: while it is on, each
-knob you press gets a new value and new modulation one to three levels deep, two being the most likely. Because each modulation depth is a real parameter that has to be
+knob you press gets a new value and new modulation one to three levels deep, two being the most likely, and each page button you press does what Randomize All does, for that page alone. Because each modulation depth is a real parameter that has to be
 materialized before it can hold a value, and the instrument provisions a pool of
 1,440 of them (96 parameter slots times 15 sources) that every level draws on,
 randomizing every level everywhere would mean materializing thousands of depths

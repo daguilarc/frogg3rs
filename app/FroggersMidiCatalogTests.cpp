@@ -2003,26 +2003,30 @@ std::size_t PatchDepthsLeftSounding(const synth::Parameter& parameter, std::size
     return left;
 }
 
-// However many levels a recorded press draws, the gesture replaces all the
-// modulation the patch gave the knob, down to the third level.
+// However many levels a recorded press on the knob or on its page's button draws,
+// the gesture replaces all the modulation the patch gave the knob, down to the
+// third level.
 TEST_CASE(a_recorded_random_hold_press_silences_the_patchs_deeper_modulation) {
-    GestureRig t("random_hold_recorded_deep", kUc4Only);
-    t.ShowKnobPage();
-    synth::Parameter& knob = t.Knob(0);
-    synth::Parameter* depth = &knob;
-    for (const std::size_t source : {std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
-        depth = depth->EnsureModulationDepth(source);
-        REQUIRE_TRUE(depth != nullptr);
-        depth->SceneCenter(0) = depth->SceneCenter(1) = 0.8f;
-    }
-    t.rig.RunBlocks(kSettleBlocks);
-    REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 3);
-    t.Send(0, Uc4Green(1, true));
-    t.Send(0, Uc4Green(1, false));
-    TapUc4Encoder7(t, 0);
-    for (int press = 0; press < 40; ++press) {
-        t.Press(synth_froggers::FroggersActions::kEncoderPress, "0");
-        REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 0);
+    namespace FroggersActions = synth_froggers::FroggersActions;
+    for (const char* action : {FroggersActions::kEncoderPress, FroggersActions::kPageSelect}) {
+        GestureRig t("random_hold_recorded_deep", kUc4Only);
+        t.ShowKnobPage();
+        synth::Parameter& knob = t.Knob(0);
+        synth::Parameter* depth = &knob;
+        for (const std::size_t source : {std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
+            depth = depth->EnsureModulationDepth(source);
+            REQUIRE_TRUE(depth != nullptr);
+            depth->SceneCenter(0) = depth->SceneCenter(1) = 0.8f;
+        }
+        t.rig.RunBlocks(kSettleBlocks);
+        REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 3);
+        t.Send(0, Uc4Green(1, true));
+        t.Send(0, Uc4Green(1, false));
+        TapUc4Encoder7(t, 0);
+        for (int press = 0; press < 40; ++press) {
+            t.Press(action, action == FroggersActions::kEncoderPress ? "0" : "1");
+            REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 0);
+        }
     }
 }
 

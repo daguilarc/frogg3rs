@@ -1446,11 +1446,11 @@ inline bool RandomizeParameterModulationDepths(synth::ParameterManager& manager,
     // depths, BOTH scene poles, before drawing the fresh set below, so each
     // randomize draws fresh depths rather than accumulating on top of the
     // previous draw.
-    // Scope note: this function is the single call site every RandomizeAll/
-    // RandomizePage branch below routes through per parameter, so "zero in
+    // Scope note: this function is what RandomizePage's and RandomizeAll's
+    // modulation-view branches route the selected parameter through, so "zero in
     // scope, then draw" naturally becomes "zero ALL depths this operation
-    // touches" for Randomize All (RandomizeDepthTargets calls this once
-    // per selected target, after clearing the full coverage scope) and "zero only that page's
+    // touches" for Randomize All (RandomizeDepthTargets clears its full
+    // coverage scope itself, then draws) and "zero only that page's
     // parameter's depths" for Randomize Page (RandomizePage's level-1/2
     // branch calls this exactly once, on the one selected parameter) -- no
     // separate wide "zero everything up front" pass is needed, since one
@@ -1536,21 +1536,40 @@ inline void RandomizeBankValues(synth::ParameterManager& manager, synth::Bank& b
 }
 
 // Density applies to the number of target parameters receiving routes.
-// Clear the entire scope, select distinct targets, then independently draw
-// a mode-two source count and geometric magnitudes for each selected target.
-inline bool RandomizeDepthTargets(synth::ParameterManager& manager,
-                                 std::vector<synth::Parameter*> targets, std::size_t quartile) {
+// Select distinct targets, then independently draw a mode-two source count and
+// geometric magnitudes for each. The caller has cleared every target.
+inline bool DrawDepthTargets(synth::ParameterManager& manager, std::vector<synth::Parameter*> targets,
+                             std::size_t quartile) {
     bool partial = false;
-    for (auto* target : targets) ClearForRandomizeAll(*target);
     if (targets.empty()) return partial;
     const std::size_t count = DrawQuartileCount(manager, 0, targets.size(), quartile);
     for (std::size_t i = 0; i < count; ++i) {
         const std::size_t pick = i + manager.NextRandomIndex(targets.size() - i);
         std::swap(targets[i], targets[pick]);
-        const bool targetPartial = RandomizeParameterModulationDepths(manager, *targets[i], 1, true);
+        const bool targetPartial = DrawModulationDepths(manager, *targets[i], /*minimumSources=*/1, /*randomizeAll=*/true);
         partial = partial || targetPartial;
     }
     return partial;
+}
+
+inline bool RandomizeDepthTargets(synth::ParameterManager& manager, std::vector<synth::Parameter*> targets,
+                                  std::size_t quartile) {
+    for (auto* target : targets) ClearForRandomizeAll(*target);
+    return DrawDepthTargets(manager, std::move(targets), quartile);
+}
+
+// The parameters of one page that a randomize may give modulation: a page's 14,
+// or on the LooP page (no `page`) Speed, Crispy and Pull of every loop. The Loop
+// row takes none.
+inline void AppendModulationTargets(std::vector<synth::Parameter*>& targets, FroggersParameterModel& model,
+                                    std::optional<FroggersBankId> page) {
+    if (page) {
+        for (std::size_t slot = 0; slot < kFroggersParamsPerBank; ++slot)
+            targets.push_back(&model.PageParameter(*page, slot));
+        return;
+    }
+    for (std::size_t slot = dsp::kLoopColumns; slot < kFroggersSlotsPerBank; ++slot)
+        targets.push_back(&model.LoopParameterAtSlot(slot));
 }
 
 // ----------------------------------------------------------------------------
@@ -1776,7 +1795,7 @@ inline void ReselectGesturesInMask(synth::ParameterManager& manager, synth::Gest
 }  // namespace detail
 
 // One page's knob values, with no depths. `bank` need not be the page shown, and
-// a view open on it is left alone: a page button uses this under Random Hold.
+// a view open on it is left alone, which RandomHoldPage relies on.
 inline void RandomizePageKnobs(synth::ParameterManager& manager, synth::Bank& bank, const synth::Bank* loopBank) {
     if (&bank == loopBank) {
         // The LooP page: all 16 knobs.
@@ -1887,6 +1906,22 @@ inline FroggersRandomizeResult RandomHoldPress(synth::ParameterManager& manager,
     return {levels > level && detail::FillModulationLevels(manager, *pressed, levels - level)};
 }
 
+// The button of `page` (the LooP page's when there is none) while Random Hold is
+// on: Randomize Page's values, and Randomize All's draw of which knobs get a first
+// level of modulation, over this page alone. As with a pressed knob, no
+// modulation from before is left at any level, and while a gesture records the
+// clear goes into it. The page's Crispy and Crunchy keep their modulation, as
+// they do under Randomize All. A view open on the page stays open.
+inline FroggersRandomizeResult RandomHoldPage(synth::ParameterManager& manager, FroggersParameterModel& model,
+                                              std::optional<FroggersBankId> page) {
+    RandomizePageKnobs(manager, page ? model.BankAt(*page) : model.LoopBank(), &model.LoopBank());
+    std::vector<synth::Parameter*> targets;
+    detail::AppendModulationTargets(targets, model, page);
+    for (synth::Parameter* target : targets) detail::ZeroEveryLevelBelow(*target);
+    const std::size_t quartile = manager.NextRandomIndex(detail::kDensityQuartileCount);
+    return {detail::DrawDepthTargets(manager, std::move(targets), quartile)};
+}
+
 // Randomize All -- context-sensitive by view, "wider and deeper."
 //   - parameter page (Level()==0): every top-level parameter ACROSS ALL SIX
 //     BANKS -- value + level-1 depths, Crunchy excluded. Also randomizes the
@@ -1936,8 +1971,7 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
             // Randomize All: this bank's Crispy VALUE is randomized only if
             // this press drew it above; Crunchy stays excluded regardless.
             detail::RandomizeBankValues(manager, bank, /*includeCrispy=*/crispyDrawn[bankIx]);
-            for (std::size_t slot = 0; slot < kFroggersParamsPerBank; ++slot)
-                targets.push_back(&model.PageParameter(bankId, slot));
+            detail::AppendModulationTargets(targets, model, bankId);
         }
         // LooP's Loop, Speed and Pull on every loop, recorded or empty (R17,
         // R18), the Crispy of the loops drawn above, and the first level of
@@ -1946,8 +1980,8 @@ inline FroggersRandomizeResult RandomizeAll(synth::ParameterManager& manager, Fr
         for (std::size_t slot = 0; slot < kFroggersSlotsPerBank; ++slot) {
             if (slot / dsp::kLoopColumns != kCrispyRow || loopCrispyDrawn[slot % dsp::kLoopColumns])
                 detail::PressBankWithRandomValue(manager, model.LoopBank(), static_cast<synth::PhysicalEncoderId>(slot));
-            if (slot >= dsp::kLoopColumns) targets.push_back(&model.LoopParameterAtSlot(slot));
         }
+        detail::AppendModulationTargets(targets, model, std::nullopt);
         partial = detail::RandomizeDepthTargets(manager, std::move(targets), densityQuartile);
         // The gesture that re-rolls the whole patch also re-rolls the five
         // stepped sources' held values, so a locked phrase is a new phrase
