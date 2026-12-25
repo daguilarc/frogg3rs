@@ -4777,18 +4777,160 @@ TEST_CASE(pass_puts_the_input_through_the_chain_with_the_transport_stopped) {
     }
 }
 
+// The gate (openspec/specs/froggers-external-pass-through/spec.md): with the transport running and nothing
+// coming in, Pass is Mod sample for sample. An input that opens the gate takes
+// the plain VCOs' place, and they are back once it stops.
+TEST_CASE(pass_plays_the_vcos_until_an_input_opens_the_gate) {
+    using synth_froggers::ExternalInputMode;
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    const std::size_t second = 48000 / blockFrames;
+    // A second of silence, two of a quiet tone, two of silence.
+    const auto render = [&](ExternalInputMode mode, float level) {
+        Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_gate"));
+        rig.Application().TestQueueExternalAudioRouted(true);
+        rig.Application().SetExternalInputMode(mode);
+        const auto set = [&](synth_froggers::FroggersBankId bank, std::size_t slot, float value) {
+            synth::Parameter& knob = rig.Application().Parameters().PageParameter(bank, slot);
+            knob.SceneCenter(0) = knob.SceneCenter(1) = value;
+        };
+        // Low Sustain and Drive's Wet/Dry and Gain full up: Drive raises the
+        // plain VCOs past the limit that Pass puts on an input.
+        for (const std::size_t sustain : {std::size_t{2}, std::size_t{6}, std::size_t{10}})
+            set(synth_froggers::FroggersBankId::Envelope, sustain, 0.1f);
+        for (const std::size_t slot : {std::size_t{0}, std::size_t{1}})
+            set(synth_froggers::FroggersBankId::Drive, slot, 1.0f);
+        // Delay and Reverb would carry the VCOs' tail into the tone.
+        for (const auto bank : {synth_froggers::FroggersBankId::Delay, synth_froggers::FroggersBankId::Reverb}) {
+            for (const std::size_t slot : {std::size_t{0}, std::size_t{1}}) set(bank, slot, 0.0f);  // Wet/dry and Send
+        }
+        ApplyPatchNow(rig);
+        std::vector<float> input(blockFrames);
+        rig.StartAt(0);
+        for (std::size_t block = 0; block < 5 * second; ++block) {
+            const bool playing = block >= second && block < 3 * second;
+            for (std::size_t i = 0; i < blockFrames; ++i) {
+                const float t = static_cast<float>(block * blockFrames + i) / 48000.0f;
+                input[i] = playing ? level * std::sin(2.0f * 3.14159265f * 375.0f * t) : 0.0f;
+            }
+            REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
+            rig.RunBlocks(1);
+        }
+        REQUIRE_TRUE(!rig.SawNaN());
+        return rig.Output();
+    };
+    const auto peakInSecond = [&](const std::vector<Rig::OutputFrame>& out, std::size_t ix) {
+        float peak = 0.0f;
+        for (std::size_t i = ix * second * blockFrames; i < (ix + 1) * second * blockFrames; ++i)
+            peak = std::max(peak, std::fabs(out.at(i).channels[0]));
+        return peak;
+    };
+    const auto mod = render(ExternalInputMode::Mod, 0.0f);
+    input_isolation::RequireSameOutput(render(ExternalInputMode::Pass, 0.0f), mod);
+    const auto played = render(ExternalInputMode::Pass, 0.01f);
+    const float before = peakInSecond(played, 0), during = peakInSecond(played, 2),
+                after = peakInSecond(played, 4);
+    std::cout << "  pass gate: peak before the tone " << before << ", during " << during << ", after " << after << "\n";
+    REQUIRE_TRUE(before > 0.1f && after > 0.1f);
+    REQUIRE_TRUE(during > 0.001f && during < 0.04f);
+}
+
+// Neither an interface's constant offset nor one broken sample may cost the
+// player the VCOs or the input.
+TEST_CASE(pass_gate_survives_an_offset_and_a_broken_sample) {
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    const auto peakOfLastBlocks = [&](Rig& rig, const std::vector<float>& input, int blocks) {
+        REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
+        rig.RunBlocks(blocks);
+        rig.ClearOutput();
+        rig.RunBlocks(200);
+        return PeakAbs(rig.Output());
+    };
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_gate_offset"));
+    rig.Application().TestQueueExternalAudioRouted(true);
+    rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+    ApplyPatchNow(rig);
+    rig.StartAt(0);
+    REQUIRE_TRUE(peakOfLastBlocks(rig, std::vector<float>(blockFrames, 0.05f), 400) > 0.1f);
+
+    std::vector<float> broken(blockFrames, 0.0f);
+    broken[0] = std::numeric_limits<float>::quiet_NaN();
+    REQUIRE_TRUE(peakOfLastBlocks(rig, broken, 400) > 0.1f);
+    rig.StopAt(0);
+    std::vector<float> tone(blockFrames);
+    for (std::size_t i = 0; i < blockFrames; ++i)
+        tone[i] = 0.1f * std::sin(2.0f * 3.14159265f * 375.0f * static_cast<float>(i) / 48000.0f);
+    REQUIRE_TRUE(peakOfLastBlocks(rig, tone, 400) > 0.01f);
+}
+
+// Drive and Filter at random, Delay and Reverb dry: those two pages hold what
+// they amplified after the gate has moved, the Comb for up to 100 ms. Neither a
+// note dying away with the transport stopped, nor a soft one starting over the
+// VCOs, may come out louder than the limit allows it once settled.
+TEST_CASE(pass_gate_lets_no_burst_out_when_a_note_starts_or_ends) {
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    for (const bool running : {false, true}) {
+        float worst = 0.0f;
+        for (unsigned seed = 30; seed < 46; ++seed) {
+            Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_gate_bursts"));
+            rig.Application().TestQueueExternalAudioRouted(true);
+            rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+            std::mt19937 rng(seed);
+            std::uniform_real_distribution<float> random(0.0f, 1.0f);
+            const auto set = [&](synth_froggers::FroggersBankId bank, std::size_t slot, float value) {
+                synth::Parameter& knob = rig.Application().Parameters().PageParameter(bank, slot);
+                knob.SceneCenter(0) = knob.SceneCenter(1) = value;
+            };
+            for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot) {
+                set(synth_froggers::FroggersBankId::Drive, slot, random(rng));
+                set(synth_froggers::FroggersBankId::Filter, slot, random(rng));
+            }
+            for (const auto bank : {synth_froggers::FroggersBankId::Delay, synth_froggers::FroggersBankId::Reverb})
+                for (const std::size_t slot : {std::size_t{0}, std::size_t{1}}) set(bank, slot, 0.0f);
+            ApplyPatchNow(rig);
+            if (running) rig.StartAt(0);
+            // Stopped: half a second of a note that then dies away in another.
+            // Running: half a second of VCOs, then a soft steady tone.
+            std::vector<float> input(blockFrames);
+            const auto levelAt = [&](float t) {
+                if (running) return t < 0.5f ? 0.0f : 0.01f;
+                return t < 0.5f ? 0.1f : 0.1f * std::exp(-(t - 0.5f) * 14.0f);
+            };
+            for (std::size_t block = 0; block * blockFrames < 72000; ++block) {
+                for (std::size_t i = 0; i < blockFrames; ++i) {
+                    const float t = static_cast<float>(block * blockFrames + i) / 48000.0f;
+                    input[i] = levelAt(t) * std::sin(2.0f * 3.14159265f * 375.0f * t);
+                }
+                REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
+                rig.RunBlocks(1);
+            }
+            // From the soft tone's first 50 ms on, and from 0.9 s on the dying note, as the gate shuts.
+            float peak = 0.0f;
+            for (std::size_t i = running ? 26400 : 43200; i < 72000; ++i)
+                peak = std::max(peak, std::fabs(rig.Output().at(i).channels[0]));
+            worst = std::max(worst, peak);
+        }
+        std::cout << "  pass gate, random Drive/Filter, " << (running ? "soft tone over the VCOs" : "note dying away")
+                  << ": loudest " << worst << "\n";
+        // Measured with no gate, where the limit never lets go: 0.038 and 0.010.
+        REQUIRE_TRUE(worst < (running ? 0.05f : 0.012f));
+    }
+}
+
 // The page gain limit (D8, R22): the Drive and Filter pages shape the input in
 // Pass but cannot turn it up past dsp::PassLevelLimit::kMaxGain. Every Drive
-// and Filter knob is drawn at random and held; a quiet hiss and a strum-level
-// input both come out within 12 dB of the level they went in at, in either
-// direction. Without the limit the Drive page alone lifts the hiss by 40 to
-// 59 dB (measured). Delay and Reverb stay at their defaults, so nothing but
+// and Filter knob is drawn at random and held; a quiet noise that opens the
+// gate and a strum-level input both come out within 12 dB of the level they went in at, in either
+// direction. Without the limit the Drive page alone lifts a hiss by 40 to
+// 59 dB (measured). A hiss too quiet to open the gate is not heard at all. Delay and Reverb stay at their defaults, so nothing but
 // those two pages is being measured.
 TEST_CASE(pass_drive_and_filter_pages_do_not_turn_the_input_up) {
     const std::size_t blockFrames =
         static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
     for (unsigned seed = 100; seed < 106; ++seed) {
-        for (const float level : {0.0005f, 0.06f}) {
+        for (const float level : {0.004f, 0.06f}) {
             Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_level_limit"));
             rig.Application().TestQueueExternalAudioRouted(true);
             rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
@@ -4831,6 +4973,9 @@ TEST_CASE(pass_drive_and_filter_pages_do_not_turn_the_input_up) {
             REQUIRE_TRUE(gainDb > -12.0);
         }
     }
+    using synth_froggers::ExternalInputMode;
+    input_isolation::RequireSameOutput(pass_through::RenderStopped("pass_hiss", ExternalInputMode::Pass, 0.0005f),
+                                       pass_through::RenderStopped("pass_no_hiss", ExternalInputMode::Pass, 0.0f));
 }
 
 // The feedback guard (D7, R18): a mic -> speaker -> mic loop in Pass. Each

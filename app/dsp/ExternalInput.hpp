@@ -148,35 +148,86 @@ private:
     bool ducked_ = false, tripped_ = false;
 };
 
+// Froggers Guitar's input gate (src/core/FroggersEngine.hpp, m_extGate): while
+// nothing is coming in, Pass plays the plain VCO mix. Runs once per host frame
+// on the conditioned input, before the feedback guard's gain.
+class InputGate {
+public:
+    static constexpr float kOpenLevel = 0.002f;
+    static constexpr float kCloseLevel = 0.001f;
+    static constexpr float kLevelHz = 5.0f;
+    static constexpr float kFadeSeconds = 0.005f;
+
+    void Prepare(float hostSampleRate) {
+        levelCoeff_ = 1.0f - std::exp(-2.0f * 3.14159265358979f * kLevelHz / hostSampleRate);
+        fadeStep_ = 1.0f / (kFadeSeconds * hostSampleRate);
+        Reset();
+    }
+
+    void Reset() {
+        level_ = openness_ = 0.0f;
+        open_ = false;
+    }
+
+    // How much of the input's mix to use in place of the VCO mix, 0 to 1. A
+    // ducked howl is not silence: closing on it would bring the VCOs in, the
+    // microphone would hear them, and the two would take turns.
+    float Process(float conditionedInput, bool guardDucked) {
+        level_ += (std::fabs(conditionedInput) - level_) * levelCoeff_;
+        if (level_ > kOpenLevel) {
+            open_ = true;
+        } else if (level_ < kCloseLevel && !guardDucked) {
+            open_ = false;
+        }
+        openness_ = open_ ? std::min(1.0f, openness_ + fadeStep_) : std::max(0.0f, openness_ - fadeStep_);
+        return openness_;
+    }
+
+private:
+    float levelCoeff_ = 1.0f, fadeStep_ = 1.0f, level_ = 0.0f, openness_ = 0.0f;
+    bool open_ = false;
+};
+
 // D8, R22: in Pass, the Drive and Filter pages shape the input without turning
 // it up. The VCOs reach those pages already loud, so their gain mostly meets a
 // ceiling; the same gain lifts a quiet input, a room's hiss or a microphone by
-// tens of dB. Follows the level of the chain input and of the Filter page's
-// output, and scales that output down so it stays within kMaxGain of the
-// input; it never turns anything up. Both followers share their times, so a
-// page that leaves the level alone is left alone. Runs once per engine frame.
+// tens of dB. Follows the level of the input's share of the chain and of the
+// Filter page's output, and scales that output down so it stays within kMaxGain
+// of the input; it never turns anything up. Both followers share their times, so
+// a page that leaves the level alone is left alone. Runs once per engine frame.
+//
+// The plain VCOs are not limited, but Drive and the Filter page go on holding
+// what they made of the input after the gate shuts. So the limit takes hold with
+// the gate and lets go only as the VCOs sound: with none sounding it stays, and
+// what those pages still hold dies away unheard.
 struct PassLevelLimit {
     static constexpr float kMaxGain = 2.0f;  // +6 dB
     static constexpr float kAttackSeconds = 0.002f;
     static constexpr float kReleaseSeconds = 0.1f;
+    static constexpr float kLetGoSeconds = 0.02f;  // of VCOs at full scale
 
     void Prepare(float engineSampleRate) {
+        letGoStep_ = 1.0f / (kLetGoSeconds * engineSampleRate);
         attackCoeff_ = 1.0f - std::exp(-1.0f / (kAttackSeconds * engineSampleRate));
         releaseCoeff_ = 1.0f - std::exp(-1.0f / (kReleaseSeconds * engineSampleRate));
         Reset();
     }
 
-    void Reset() { inputLevel_ = outputLevel_ = 0.0f; }
+    void Reset() { inputLevel_ = outputLevel_ = hold_ = 0.0f; }
 
-    float Process(float chainInput, float shaped) {
-        Follow(inputLevel_, chainInput);
+    // `inputShare` is what the input puts into the chain, and `openness` how far
+    // the gate is open.
+    float Process(float inputShare, float vcoMix, float openness, float shaped) {
+        Follow(inputLevel_, inputShare);
         Follow(outputLevel_, shaped);
+        hold_ = std::max(openness, hold_ - std::fabs(vcoMix) * letGoStep_);
         if (!std::isfinite(inputLevel_) || !std::isfinite(outputLevel_)) {
-            Reset();
+            inputLevel_ = outputLevel_ = 0.0f;
             return 0.0f;
         }
         const float allowed = kMaxGain * inputLevel_;
-        return outputLevel_ > allowed ? shaped * (allowed / outputLevel_) : shaped;
+        const float limited = outputLevel_ > allowed ? shaped * (allowed / outputLevel_) : shaped;
+        return shaped + hold_ * (limited - shaped);
     }
 
 private:
@@ -185,7 +236,8 @@ private:
         level += (target - level) * (target > level ? attackCoeff_ : releaseCoeff_);
     }
 
-    float attackCoeff_ = 1.0f, releaseCoeff_ = 1.0f, inputLevel_ = 0.0f, outputLevel_ = 0.0f;
+    float attackCoeff_ = 1.0f, releaseCoeff_ = 1.0f, letGoStep_ = 1.0f;
+    float inputLevel_ = 0.0f, outputLevel_ = 0.0f, hold_ = 0.0f;
 };
 
 // D2: Pass mode's chain input, as Froggers Guitar mixes it

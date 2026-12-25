@@ -604,6 +604,9 @@ the tests `fourth_level_drill_in_is_refused` and
   **Result:** the default device runs, and the status names the missing device.
 - **IO-09** `[SWEEP]` (B:Q-09) **Start:** a configuration from before No Input existed, naming an
   input. **Action:** launch. **Result:** Input reads No Input, and the output choice is kept.
+- **IO-10** `[SWEEP]` (pass-gate) **Start:** Pass, an instrument plugged in, Play on. **Action:** stay quiet, play,
+  then let it ring out. **Result:** the VCOs sound as in None, give way to the input when it starts, and come
+  back when it has died away, with no click either way. With Stop pressed, quiet is silence.
 
 ## 1.11 Sync page (S, B)
 

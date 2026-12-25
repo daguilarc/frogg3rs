@@ -11584,6 +11584,38 @@ TEST_CASE(pass_input_conditioner_keeps_the_input_level_and_blocks_dc) {
     REQUIRE_TRUE(std::fabs(last) < 1.0e-3f);
 }
 
+// Pass mode's gate, at Froggers Guitar's levels: open above 0.002, closed below
+// 0.001, and where it was in between. It fades, so it never jumps.
+TEST_CASE(pass_input_gate_opens_and_closes_at_guitars_levels) {
+    synth_froggers::dsp::InputGate gate;
+    gate.Prepare(48000.0f);
+    float last = 0.0f;
+    // One second of a square wave, whose size is its level.
+    const auto play = [&](float level, bool ducked) {
+        for (int n = 0; n < 48000; ++n) {
+            const float now = gate.Process(n % 100 < 50 ? level : -level, ducked);
+            REQUIRE_TRUE(std::fabs(now - last) < 1.01f / (0.005f * 48000.0f));
+            last = now;
+        }
+        return last;
+    };
+    REQUIRE_TRUE(play(0.0019f, false) == 0.0f);
+    REQUIRE_TRUE(play(0.0021f, false) == 1.0f);
+    REQUIRE_TRUE(play(0.0011f, false) == 1.0f);
+    REQUIRE_TRUE(play(0.0009f, false) == 0.0f);
+    REQUIRE_TRUE(play(0.0019f, false) == 0.0f);
+    // A howl the feedback guard is ducking leaves no input, and is not silence.
+    REQUIRE_TRUE(play(0.5f, false) == 1.0f);
+    REQUIRE_TRUE(play(0.0f, true) == 1.0f);
+    REQUIRE_TRUE(play(0.0f, false) == 0.0f);
+
+    // An interface's offset does not hold it open: it reads the conditioned input.
+    synth_froggers::dsp::ExternalInputConditioner conditioner;
+    conditioner.Prepare(48000.0f);
+    for (int n = 0; n < 2 * 48000; ++n) last = gate.Process(conditioner.Process(0.25f), false);
+    REQUIRE_TRUE(last == 0.0f);
+}
+
 // The feedback guard (D7, R18) must not mistake playing for a howl:
 // Karplus-Strong plucks and six-string strums normalized to full-scale peaks
 // never hold the input level above its threshold long enough to duck.

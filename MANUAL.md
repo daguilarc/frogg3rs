@@ -375,7 +375,12 @@ You choose what Frogg3rs does with an audio input:
   External Audio EF modulation sources (Global controls, above), and nothing else.
 - **Pass** — the input is heard, played through the instrument the way Froggers Guitar does it: mostly
   the dry input, plus the input ring-modulated against the three VCOs, all through Drive, Filter, Delay
-  and Reverb. In Pass the VCOs are heard only in that ring mod, so with no input there is no sound; the
+  and Reverb. While you play, the VCOs are heard only in that ring mod. When the input goes quiet, the plain
+  VCOs come in instead, as in None, until you play again. With the transport stopped they are silent, unless
+  Freeze is holding them. The input takes over above about -54 dB and gives way below about -60 dB, so a
+  quieter input is not heard, and steady noise louder than -60 dB can keep the plain VCOs out once you have
+  played. A microphone that hears the speakers makes the VCOs cut in and out: use headphones, or stop the
+  transport. The
   Envelope page shapes how much ring you hear, and the Ringmod knobs still color the VCOs the input rings
   against. External Audio and External Audio EF show as disconnected and do nothing in Pass. Pass plays
   the input whether or not the transport is running, and Stop leaves Delay and Reverb tails ringing.

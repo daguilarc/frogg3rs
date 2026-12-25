@@ -457,6 +457,7 @@ public:
         modulation_.Prepare(sampleRate * kEngineFactor, kEngineFactor == kOversampledEngineFactor);
         inputConditioner_.Prepare(static_cast<float>(sampleRate));
         feedbackGuard_.Prepare(static_cast<float>(sampleRate));
+        inputGate_.Prepare(static_cast<float>(sampleRate));
         inputInterpolator_.Reset();
         if constexpr (kEngineFactor == kOversampledEngineFactor) {
             outputStage_.Reset();
@@ -1378,15 +1379,22 @@ public:
                 inputConditioner_.Reset();
                 inputInterpolator_.Reset();
                 feedbackGuard_.Reset();
+                inputGate_.Reset();
+                passOpenness_ = 0.0f;
                 passLevelLimit_.Reset();
                 wasPassActive_ = passActive;
             }
             // Read before this frame's output is written: a plugin host may
             // hand over the same buffers for both.
-            const float rawInput = externalAudioInputView.MonoSampleOrSilence(frame);
+            // A non-finite sample would stay in the filters below for good.
+            const float inputSample = externalAudioInputView.MonoSampleOrSilence(frame);
+            const float rawInput = std::isfinite(inputSample) ? inputSample : 0.0f;
             float conditionedInput = 0.0f;
             if (passActive) {
-                conditionedInput = feedbackGuard_.Process(rawInput) * inputConditioner_.Process(rawInput);
+                const float guardGain = feedbackGuard_.Process(rawInput);
+                const float conditioned = inputConditioner_.Process(rawInput);
+                passOpenness_ = inputGate_.Process(conditioned, feedbackGuard_.Ducked());
+                conditionedInput = guardGain * conditioned;
             }
             if constexpr (kEngineFactor == kOversampledEngineFactor) {
                 if (passActive) inputInterpolator_.Push(conditionedInput);
@@ -2213,14 +2221,15 @@ private:
         const std::array<float, 3> vcoOut = RouteAudioBank();
         const float vcoMix = RouteEnvelopeBank(vcoOut);
         // None and Mod feed the chain the VCO mix alone, unchanged; Pass mixes
-        // the input in as Froggers Guitar does (D2).
+        // the input in as Froggers Guitar does (D2), as far as its gate is open.
         const bool pass = PassActive();
-        const float chainIn = pass ? dsp::PassChainInput(passInputSample_, vcoMix) : vcoMix;
+        const float inputShare = pass ? passOpenness_ * dsp::PassChainInput(passInputSample_, vcoMix) : 0.0f;
+        const float chainIn = pass ? inputShare + (1.0f - passOpenness_) * vcoMix : vcoMix;
         const float driveOut = RouteDriveBank(chainIn);
         float filterOut = RouteFilterBank(driveOut);
         if (pass) {
             // Ahead of Delay and Reverb, so their tails ring out untouched (D8).
-            filterOut = passLevelLimit_.Process(chainIn, filterOut);
+            filterOut = passLevelLimit_.Process(inputShare, vcoMix, passOpenness_, filterOut);
             externalInputScopeHolder_.Write(passInputSample_);
         }
         const dsp::StereoSample delayOut = RouteDelayBank(filterOut);
@@ -2767,10 +2776,12 @@ private:
     // Pass mode's input path (dsp/ExternalInput.hpp), audio thread only.
     dsp::ExternalInputConditioner inputConditioner_;
     dsp::FeedbackGuard feedbackGuard_;
+    dsp::InputGate inputGate_;
     dsp::PassLevelLimit passLevelLimit_;
     dsp::FirInterpolator<kOversampledEngineFactor, synth::kFourToOneDecimatorTaps> inputInterpolator_{
         synth::kFourToOneDecimatorCoefficients};
     float passInputSample_ = 0.0f;
+    float passOpenness_ = 0.0f;  // inputGate_'s, 0 plays the VCOs and 1 the input
     bool wasPassActive_ = false;
 
     // ApplyAppCommand()/ProcessFrame() state: both run on the audio thread,
