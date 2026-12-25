@@ -768,7 +768,7 @@ Each fader moves a gesture, and the button below it records that gesture.
 | Green buttons 1 to 8 | Record the gesture of the fader above: hold, or tap to start and tap to stop |
 | Push encoder 8 | Record the horizontal fader's gesture, the same way |
 | Hold encoder 5 pushed | Delete: press a green button, or encoder 8, to empty its gesture |
-| Hold encoder 7 pushed | Random Hold: press knobs on screen or on another controller to randomize them |
+| Push encoder 7 | Switch Random Hold on, and again to switch it off. While it is on, press knobs on screen or on another controller to randomize them |
 
 To record, hold a green button, turn knobs on screen or on another controller, and let go. Or tap the button,
 turn the knobs, and tap it again. A row added before holding worked only taps; press its **Restore** button. The
@@ -779,8 +779,19 @@ settings of setup 01, with group 1 selected for the encoders and for the faders 
 pressing a green button picks another fader group, and the vertical faders and green buttons then do nothing here;
 holding Shift and pushing an encoder picks another encoder group, and pushes 5, 7 and 8 then do nothing here. Hold
 Shift and press the first green button, or push encoder 1, to return to group 1. A green button's light follows your finger with the factory setting; to have it stay lit while recording, set that
-button's display scale to **EXt** in the unit's edit mode. The preset was made from Faderfox's manual and has
-not been tried on a UC4: if its MIDI in or out reads "(none)" after adding it, bind the ports by hand.
+button's display scale to **EXt** in the unit's edit mode.
+
+If the row's dots are green but the buttons or faders do nothing, setup 01 has probably been changed from its factory
+settings. To reset it, which erases what was programmed in setup 01:
+
+1. Hold Shift and press Edit twice. The red setup light comes on.
+2. Turn encoder 1 until the display reads **SE01**.
+3. Turn encoder 5 until it reads **rESc** if it does not already, then hold encoder 5 pushed until the bars on the
+   display finish. Encoder 6 resets all 18 setups instead.
+4. Press Edit.
+
+The preset has been used on a real UC4 with setup 01 reset this way. If its MIDI in or out reads "(none)" after adding
+it, bind the ports by hand.
 
 ### The DiegoStack
 
@@ -793,8 +804,9 @@ Launchpad's bottom row are the same eight gestures, column for column, and the h
 of the row above. The pad switches such a gesture fully on or off, and the fader takes over again when it is
 next moved.
 
-Hold encoder 7 of the UC4 pushed and push the Twister's knobs to randomize them one at a time. To put that in a
-gesture, tap a green button first, and tap it again when you are done.
+Push encoder 7 of the UC4 to switch Random Hold on, push the Twister's knobs to randomize them one at a time, and push
+encoder 7 again to switch it off. To put that in a gesture, tap a green button first, and tap it again when you are
+done.
 
 ### Saving
 

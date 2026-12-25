@@ -2,7 +2,7 @@
 
 ## D1. State
 
-Sheaf's `ParameterManager` holds it (`RandomHeld`), and publishes it in the UI state. The screen button sends `ToggleRandom`. A controller button uses the library's Hold Random job, on while it is down. Nothing in Froggers keeps a second copy.
+Sheaf's `ParameterManager` holds it (`RandomHeld`), and publishes it in the UI state. The screen button sends `ToggleRandom`. The presets' controller buttons do what the screen button does (P2, R14). The library's Hold Random job, on while its button is down, can be mapped by hand. Nothing in Froggers keeps a second copy.
 
 ## D2. What a press does
 

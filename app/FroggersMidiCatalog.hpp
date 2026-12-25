@@ -395,8 +395,8 @@ inline synth::MidiAppDeviceDefault LaunchpadMiniMk3DeviceDefault() {
 // settings"): everything on channel 1, faders 1 to 8 on CC 32 to 39, the
 // horizontal fader 9 on CC 112, the green buttons on notes 64 to 71, encoder
 // pushes 1 to 8 on notes 0 to 7. The unit's Shift and Edit keys send no MIDI,
-// so encoder pushes 8 and 5, the two nearest them, do those jobs. Push 7 is
-// Random Hold: 6 is beside 5, which deletes.
+// so encoder pushes 8 and 5, the two nearest them, do those jobs. Push 7
+// switches Random Hold: 6 is beside 5, which deletes.
 //
 // The gesture numbers put each vertical fader on the Launchpad pad in the
 // same column of the bottom row, and the horizontal fader on the pad that ends
@@ -427,7 +427,9 @@ inline synth::MidiAppDeviceDefault FaderfoxUc4DeviceDefault() {
     faders.gestures.push_back({.control = {.channel = 0, .cc = 112}, .gestureIx = kHorizontalGesture});
     addButton(7, synth::UISystemMessage::GestureRecord, kHorizontalGesture);
     addButton(4, synth::UISystemMessage::HoldGestureClear);
-    addButton(6, synth::UISystemMessage::HoldRandom);
+    device.config.systemMessages.push_back(AppActionButton(
+        synth::MidiControlAddress{.channel = 0, .cc = 6, .type = synth::MidiControlType::Note},
+        FroggersActions::kRandomHold, ""));
     device.config.analogInput = std::move(faders);
     return device;
 }

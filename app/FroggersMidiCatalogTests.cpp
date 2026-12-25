@@ -1836,21 +1836,47 @@ void PushTwisterEncoder(Rig& rig, std::size_t controllerIx, std::uint8_t positio
     rig.RunBlocks(kSettleBlocks);
 }
 
-// Holding encoder 7 of the UC4 is Random Hold: a Twister push randomizes its
-// knob and opens nothing, until encoder 7 is let go.
-TEST_CASE(uc4_encoder_7_held_makes_a_twister_push_randomize) {
+void TapUc4Encoder7(GestureRig& t, std::size_t controllerIx) {
+    t.Send(controllerIx, Uc4EncoderPush(7, true));
+    t.Send(controllerIx, Uc4EncoderPush(7, false));
+}
+
+// The presets' rows, with encoder 7 of the UC4 mapped by hand to Hold Random:
+// on only while it is down.
+void MapUc4Encoder7ToHoldRandom(GestureRig& t, const std::vector<std::string>& ids, std::size_t controllerIx) {
+    const synth::MidiControlAddress encoder7{.channel = 0, .cc = 6, .type = synth::MidiControlType::Note};
+    synth::MidiInstrumentConfig instrument = InstrumentFromPresets(ids);
+    std::size_t mapped = 0;
+    for (synth::MidiControllerSystemMessageAssociation& button :
+         instrument.controllers[controllerIx].config.systemMessages) {
+        if (button.control == encoder7) {
+            button = synth::MakeUISystemMessageAssociation(
+                {.label = {}, .message = synth::UISystemMessage::HoldRandom}, 0);
+            button.control = encoder7;
+            ++mapped;
+        }
+    }
+    REQUIRE_TRUE(mapped == 1);
+    t.rig.InstallInstrumentForTest(instrument);
+    t.rig.RunBlocks(kSettleBlocks);
+}
+
+// A push of the UC4's encoder 7 switches Random Hold on, and it stays on when
+// the encoder is let go: a Twister push randomizes its knob and opens nothing,
+// until encoder 7 is pushed again.
+TEST_CASE(uc4_encoder_7_switches_random_hold) {
     GestureRig t("uc4_random_hold", {"froggers.twister", "froggers.faderfox.uc4"});
     t.ShowKnobPage();
     synth_froggers::FroggersApp& app = t.rig.Application();
     const auto pushKnob = [&] { PushTwisterEncoder(t.rig, 0, 0); };
     const float was = t.Knob(0).SceneCenter(0);
-    t.Send(1, Uc4EncoderPush(7, true));
+    TapUc4Encoder7(t, 1);
     REQUIRE_TRUE(t.Manager().RandomHeld());
     pushKnob();
     REQUIRE_TRUE(app.DrillLevel() == 0);
     const float drawn = t.Knob(0).SceneCenter(0);
     REQUIRE_TRUE(drawn != was);
-    t.Send(1, Uc4EncoderPush(7, false));
+    TapUc4Encoder7(t, 1);
     REQUIRE_TRUE(!t.Manager().RandomHeld());
     pushKnob();
     REQUIRE_TRUE(app.DrillLevel() == 1);
@@ -1858,10 +1884,12 @@ TEST_CASE(uc4_encoder_7_held_makes_a_twister_push_randomize) {
 }
 
 // What a push does is settled when it is made. The message thread gets to it some
-// blocks later, by when encoder 7 may have been let go, or first pressed.
+// blocks later, by when a Hold Random button may have been let go, or first pressed.
 TEST_CASE(a_push_does_what_random_hold_said_when_it_was_made) {
+    const std::vector<std::string> ids = {"froggers.twister", "froggers.faderfox.uc4"};
     for (const bool heldAtPush : {true, false}) {
-        GestureRig t(heldAtPush ? "push_then_let_go" : "push_then_hold", {"froggers.twister", "froggers.faderfox.uc4"});
+        GestureRig t(heldAtPush ? "push_then_let_go" : "push_then_hold", ids);
+        MapUc4Encoder7ToHoldRandom(t, ids, 1);
         t.ShowKnobPage();
         const float was = t.Knob(0).SceneCenter(0);
         if (heldAtPush) t.Send(1, Uc4EncoderPush(7, true));
@@ -1938,9 +1966,9 @@ TEST_CASE(a_random_hold_press_is_recorded_and_the_button_is_not) {
     t.Send(0, Uc4Green(1, true));
     t.Send(0, Uc4Green(1, false));
     REQUIRE_TRUE(t.Manager().GestureRecording(56));
-    t.Send(0, Uc4EncoderPush(7, true));
+    TapUc4Encoder7(t, 0);
     t.Press(synth_froggers::FroggersActions::kEncoderPress, "0");
-    t.Send(0, Uc4EncoderPush(7, false));
+    TapUc4Encoder7(t, 0);
     REQUIRE_TRUE(knob.SceneCenter(0) == base);
     const float recorded = knob.GestureValue(0, 56);
     REQUIRE_TRUE(knob.GestureActive(0, 56) && recorded != base);
@@ -1991,7 +2019,7 @@ TEST_CASE(a_recorded_random_hold_press_silences_the_patchs_deeper_modulation) {
     REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 3);
     t.Send(0, Uc4Green(1, true));
     t.Send(0, Uc4Green(1, false));
-    t.Send(0, Uc4EncoderPush(7, true));
+    TapUc4Encoder7(t, 0);
     for (int press = 0; press < 40; ++press) {
         t.Press(synth_froggers::FroggersActions::kEncoderPress, "0");
         REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 0);
@@ -2345,6 +2373,7 @@ TEST_CASE(held_buttons_cannot_stick) {
     }
 
     GestureRig t("gesture_buttons_stick", kUc4Only);
+    MapUc4Encoder7ToHoldRandom(t, kUc4Only, 0);
     t.Knob(0).SetGestureActive(0, 3, true);
     t.Send(0, Uc4Green(1, true));
     t.Send(0, Uc4EncoderPush(5, true));

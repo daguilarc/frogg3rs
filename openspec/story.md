@@ -900,8 +900,8 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
 - **UC4-04** `[SWEEP]` **Action:** hold encoder 5 pushed and press green button 1. **Result:** fader 1 moves
   nothing.
 
-- **UC4-05** `[SWEEP]` (random-hold) **Action:** hold encoder 7 pushed and press a knob on screen, then let go and
-  press it again. **Result:** the first press randomizes the knob, and the second opens its view.
+- **UC4-05** `[SWEEP]` (random-hold) **Action:** push encoder 7 and press a knob on screen, then push encoder 7
+  again and press the knob again. **Result:** the first press randomizes the knob, and the second opens its view.
 
 ### Branch BR-22: The DiegoStack (sixty-four-gestures)
 
@@ -910,8 +910,8 @@ Froggers addresses one Twister device-bank. Parameter-bank means a Froggers page
   Adding it again adds nothing and says so.
 - **STK-02** `[SWEEP]` **Action:** hold a pad in the bottom row and turn a Twister knob; release; raise the
   UC4 fader in the same column. **Result:** the fader moves the knob to the recorded setting.
-- **STK-03** `[SWEEP]` (random-hold) **Action:** tap green button 1, hold encoder 7 of the UC4 pushed and push a
-  Twister knob, let go, tap the green button again, then raise fader 1. **Result:** the knob and its modulation
+- **STK-03** `[SWEEP]` (random-hold) **Action:** tap green button 1, push encoder 7 of the UC4, push a Twister
+  knob, push encoder 7 again, tap the green button again, then raise fader 1. **Result:** the knob and its modulation
   return when recording stops, and the fader brings back the randomized ones. The same knob push works with
   Random Hold switched on by Shift and a push of the Twister's knob 15.
 

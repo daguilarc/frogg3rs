@@ -12,13 +12,14 @@ The consumer is a player at the screen or The DiegoStack. Rulings are in `propos
 - [x] 1.8 `MANUAL.md`, `QUICK_DICT.md`, `README.md`, `openspec/story.md`, the Twister diagrams.
 - [x] 1.9 Rebase on main, all suites, the button seen working in a fresh build, one fresh-context review and its findings fixed.
 - [x] 1.10 Knobs turn while it is on (R13). Check: turns from the Twister move a page knob and Crunchy as far as with it off.
+- [x] 1.11 The UC4's encoder 7 switches it, as Shift and Crispy's push do on the Twister (R14). Check: it stays on when the encoder is let go, and a second push switches it off.
 
 ## Found by the review and by looking, and fixed
 
 - A recorded press left the knob's own deeper modulation sounding in the gesture when it drew fewer levels.
-- Letting go of encoder 7 within 33 ms of a push gave the push its normal job, and on a Loop knob began a take.
+- Letting go of a Hold Random button within 33 ms of a push gave the push its normal job, and on a Loop knob began a take.
 - Random Hold stayed on when its button's row went while held.
 - A session restored into an open plugin with Random Hold on had its page randomized.
 - On a phone the button shrank while on and cut off its name.
 
-Not tried on a UC4 or a Twister. The Lean gate was not run here, because Lean is not installed; no proof or statement changed.
+Not tried on a UC4 or a Twister when it was first built. The Lean gate was not run here, because Lean is not installed; no proof or statement changed.

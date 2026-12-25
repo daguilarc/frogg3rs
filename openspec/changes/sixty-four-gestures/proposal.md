@@ -48,7 +48,7 @@ R1 rules out the original brief's first step, loading 8-gesture patches with the
 - Randomize All's new held steps for the stepped random sources are not knobs, so they are not recorded and stay.
 - How far each gesture is pushed, including which pads are on, is not in the patch, as before.
 - An 8-gesture patch opens with its sound and without its gestures (R1).
-- No UC4 was connected. Its addresses come from the manual's factory table.
+- No UC4 was connected when the preset was made. Its addresses come from the manual's factory table. On 2026-12-24 it worked on one, once setup 01 was reset to factory settings.
 - On-screen gesture controls stay out of scope.
 
 ## Impact

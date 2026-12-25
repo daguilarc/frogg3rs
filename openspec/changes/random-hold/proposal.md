@@ -21,12 +21,13 @@ A player can reroll a page or the whole patch, but not one knob. Rerolling one k
 | R11 | 2026-12-24 | After the plan, with its task order, P1 to P6 and the replay fix, was put to him: "ok. build it and follow omni rule, use fresh context subagents and lean as needed, do hygiene before committing and pushing to main" |
 | R12 | 2026-12-24 | On a knob's older recorded gesture still sounding, while its fader is up, over a new press: "if you turn the gesture fader down, all of its modulations go away, so whatever. that's not a bug" |
 | R13 | 2026-12-24 | "why not just let the knobs turn when the button is on?"; when told a turn while pushing would move the new value slightly: "that's not even a real cost. yes, do it" |
+| R14 | 2026-12-24 | On the UC4's encoder 7: "it shouldnt be a push and hold, it should work like shift+crispy" |
 
 ## Approved with the plan (R11)
 
 | Id | Decision |
 |---|---|
-| P1 | Faderfox UC4: hold encoder 7 pushed. |
+| P1 | Faderfox UC4: hold encoder 7 pushed. Replaced by R14. |
 | P2 | Twister: Shift and a push of Crispy's knob switches Random Hold on or off. |
 | P3 | Crunchy is rerolled when it is the knob pressed. The other Randomize buttons still never touch it. |
 | P4 | In a modulation view, the last cell still goes back. |

@@ -74,19 +74,19 @@ While Random Hold is on, pressing a page's own button SHALL randomize that page 
 - Check: `app/FroggersSurfaceTests.cpp`, `page_buttons_randomize_their_page_while_random_hold_is_on`.
 
 ### Requirement: A controller can hold or switch Random Hold
-Any button SHALL be mappable to hold it on while down, or to switch it. The Faderfox UC4 preset SHALL hold it with encoder 7's push.
+Any button SHALL be mappable to hold it on while down, or to switch it. In the Faderfox UC4 preset, pushing encoder 7 SHALL switch it on, and pushing it again SHALL switch it off; letting go SHALL change nothing.
 
 #### Scenario: Encoder 7 of the UC4
-- **WHEN** encoder 7 is held pushed and a Twister encoder is pushed, then encoder 7 is let go and the same encoder is pushed again
+- **WHEN** encoder 7 is pushed and let go and a Twister encoder is pushed, then encoder 7 is pushed again and the same Twister encoder is pushed again
 - **THEN** the first push randomizes the knob and opens nothing, and the second opens its view
-- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_encoder_7_held_makes_a_twister_push_randomize`.
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_encoder_7_switches_random_hold`.
 
 #### Scenario: Letting go right after a push
-- **WHEN** encoder 7 is let go just after a Twister encoder is pushed, or first pushed just after it
+- **WHEN** a button mapped to Hold Random is let go just after a Twister encoder is pushed, or first pressed just after it
 - **THEN** the first randomizes its knob and the second opens its view
 - Check: `app/FroggersMidiCatalogTests.cpp`, `a_push_does_what_random_hold_said_when_it_was_made`.
 
 #### Scenario: The row goes while the button is down
-- **WHEN** the UC4's row is removed with encoder 7 held
+- **WHEN** a row is removed while its button mapped to Hold Random is down
 - **THEN** Random Hold is off
 - Check: `app/FroggersMidiCatalogTests.cpp`, `held_buttons_cannot_stick`.
