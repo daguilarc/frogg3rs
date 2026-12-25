@@ -45,3 +45,6 @@ External/Sheaf/projects/synth/browser/node_modules/
 External/Sheaf/projects/synth/browser/test-results/
 External/Sheaf/projects/synth/browser/wasm-build/
 External/Sheaf/projects/synth/**/__pycache__/
+
+# Preserved scratch (delegate reports, evidence): kept locally, never published
+/archive/
