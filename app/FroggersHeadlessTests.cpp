@@ -339,6 +339,36 @@ TEST_CASE(external_audio_connected_follows_the_routed_signal_read_at_startup_and
     REQUIRE_TRUE(app.Modulation().Metadata(synth_froggers::kModSlotExternalAudioEf).connected);
 }
 
+// Pass turns up every input but a phone's own microphone. The page says that it
+// is a phone, and the host names the device, in either order.
+TEST_CASE(only_a_phones_own_microphone_is_not_boosted) {
+    synth::ParameterManager manager;
+    synth::InputRoutingSignal signal;
+    synth::AppContext context;
+    context.parameterManager = &manager;
+    context.inputRoutingSignal = &signal;
+    synth_froggers::FroggersAppCore app;
+    app.Init(&context);
+
+    signal.Publish(true, "MacBook Pro Microphone");
+    REQUIRE_TRUE(app.InputBoosted());
+    app.SetOnPhone(true);
+    for (const char* own : {"Speakerphone", "Headset earpiece", "iPhone Microphone", "Default", ""}) {
+        signal.Publish(true, own);
+        REQUIRE_TRUE(!app.InputBoosted());
+        signal.Publish(true, "USB audio");
+        REQUIRE_TRUE(app.InputBoosted());
+    }
+    for (const char* external : {"Wired headset", "Bluetooth headset"}) {
+        signal.Publish(true, external);
+        REQUIRE_TRUE(app.InputBoosted());
+    }
+    signal.Publish(false);
+    REQUIRE_TRUE(!app.InputBoosted());
+    app.SetOnPhone(false);
+    REQUIRE_TRUE(app.InputBoosted());
+}
+
 // The external-input mode (R3, D6): with an input
 // routed, the mode decides the two external sources' connected state. Mod
 // connects them; Pass and None leave them disconnected, which is what keeps

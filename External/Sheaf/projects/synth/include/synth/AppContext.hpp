@@ -268,7 +268,7 @@ public:
 
     // Message-thread only: registers (or, with an empty std::function,
     // clears) the callback invoked on the message thread whenever Routed()
-    // actually changes value. Mirrors Engine::
+    // or DeviceName() actually changes value. Mirrors Engine::
     // SetMidiProcessorsRebuiltCallback's Set<X>Callback(std::function<...>)
     // idiom (Engine.hpp) for host -> app change notification.
     void SetChangedCallback(std::function<void(bool)> callback) {
@@ -280,13 +280,20 @@ public:
     // be audio-thread-safe, but this method also synchronously invokes the
     // registered callback when the value actually changed, and that callback
     // must run on the message thread (see SetChangedCallback), so Publish
-    // itself must never be called from the audio thread.
-    void Publish(bool routed) {
+    // itself must never be called from the audio thread. `deviceName` is the
+    // open device's, empty where the host does not know it.
+    void Publish(bool routed, std::string deviceName = {}) {
         const bool previous = routed_.exchange(routed, std::memory_order_relaxed);
-        if (previous != routed && changedCallback_) {
+        const bool renamed = deviceName != deviceName_;
+        deviceName_ = std::move(deviceName);
+        if ((previous != routed || renamed) && changedCallback_) {
             changedCallback_(routed);
         }
     }
+
+    // Message-thread only: the routed input device's name as the host lists
+    // it, empty when nothing is routed or the host does not know.
+    const std::string& DeviceName() const { return deviceName_; }
 
     // The other direction, message thread only: whether the app has a use for
     // input at the moment. A host asks for, opens and offers an input device
@@ -307,6 +314,7 @@ public:
 
 private:
     std::atomic<bool> routed_{false};
+    std::string deviceName_;
     std::function<void(bool)> changedCallback_;
     bool wanted_ = true;
     std::function<void(bool)> wantedChangedCallback_;
@@ -384,9 +392,14 @@ struct AppContext {
         return inputRoutingSignal != nullptr && inputRoutingSignal->Routed();
     }
 
+    // Message-thread only; see InputRoutingSignal::DeviceName.
+    std::string InputDeviceName() const {
+        return inputRoutingSignal == nullptr ? std::string() : inputRoutingSignal->DeviceName();
+    }
+
     // Message-thread only: registers (or, with an empty std::function,
     // clears) the callback the host invokes on the message thread whenever
-    // InputRouted() actually changes value. See InputRoutingSignal::
+    // InputRouted() or InputDeviceName() actually changes value. See InputRoutingSignal::
     // SetChangedCallback for the idiom this matches. A no-op when
     // inputRoutingSignal is unset.
     void SetInputRoutedChangedCallback(std::function<void(bool)> callback) {

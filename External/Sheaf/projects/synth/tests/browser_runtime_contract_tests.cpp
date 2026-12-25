@@ -1979,6 +1979,31 @@ void TestBrowserRuntimeInputRoutedSignalTracksCaptureGrantAndRevoke()
             "the revoking-edge callback runs synchronously on the calling thread");
 }
 
+// The app is told which device a capture came from, also when one capture
+// replaces another without a gap.
+void TestBrowserRuntimeInputRoutedSignalNamesTheDevice()
+{
+    const auto online = static_cast<std::uint32_t>(synth_browser::BrowserAudioInputStatus::Online);
+    synth_browser::Runtime<InputCountApp<4>> runtime;
+    runtime.Start();
+    synth::AppContext& context = runtime.Engine().Context();
+    std::vector<std::string> names;
+    context.SetInputRoutedChangedCallback([&](bool) { names.push_back(context.InputDeviceName()); });
+    const auto capture = [&](const char* device) {
+        synth::AudioDeviceState state = runtime.Engine().AudioDeviceSnapshot();
+        state.inputDeviceName = device;
+        runtime.Engine().SetAudioDeviceFromHost(state);
+        Require(runtime.SetAudioInputSource(91, 4, online), "a granted capture source publishes");
+    };
+    capture("Speakerphone");
+    capture("USB audio");
+    capture("USB audio");
+    Require(runtime.ClearAudioInputSource(static_cast<std::uint32_t>(synth_browser::BrowserAudioInputStatus::StreamEnded)),
+            "revoking the granted capture clears it");
+    Require(names == std::vector<std::string>({"Speakerphone", "USB audio", ""}),
+            "each change of device is told once, with its name, and none is named once capture ends");
+}
+
 // The rule the runtime path depends on, asserted directly: a source that was
 // only ever pending is never handed to `disconnect`.
 void TestBrowserAudioInputPublicationNeverDisconnectsANeverAttachedSource()
@@ -2599,6 +2624,7 @@ int main()
     TestBrowserAudioInputPublicationRollsBackAFailedConnectWithoutBlocking();
     TestBrowserAudioInputPublicationNeverDisconnectsANeverAttachedSource();
     TestBrowserRuntimeInputRoutedSignalTracksCaptureGrantAndRevoke();
+    TestBrowserRuntimeInputRoutedSignalNamesTheDevice();
     TestBrowserRuntimeDefersPreWorkletInputConnectionAndRecoversFromItsFailure();
     TestBrowserRuntimeDeferredAttachFailureKeepsOutputUiAndMidiLive();
     TestBrowserRuntimeSuccessfulDeferredAttachStaysConnectedUntilClear();

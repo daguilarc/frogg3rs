@@ -679,7 +679,7 @@ private:
         const bool routed = selectedInputName.isNotEmpty() &&
                             deviceManager_.getCurrentAudioDevice() != nullptr &&
                             deviceManager_.getAudioDeviceSetup().inputDeviceName == selectedInputName;
-        inputRoutingSignal_.Publish(routed);
+        inputRoutingSignal_.Publish(routed, routed ? selectedInputName.toStdString() : std::string());
     }
 
     // The input device to have open: the chosen one while the app wants input.

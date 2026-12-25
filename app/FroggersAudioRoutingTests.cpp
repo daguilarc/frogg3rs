@@ -4832,7 +4832,8 @@ TEST_CASE(pass_plays_the_vcos_until_an_input_opens_the_gate) {
                 after = peakInSecond(played, 4);
     std::cout << "  pass gate: peak before the tone " << before << ", during " << during << ", after " << after << "\n";
     REQUIRE_TRUE(before > 0.1f && after > 0.1f);
-    REQUIRE_TRUE(during > 0.001f && during < 0.04f);
+    // As loud as the limit lets the boosted tone be.
+    REQUIRE_TRUE(during > 0.001f && during < 0.04f * dsp::InputCompressor::kMaxBoost);
 }
 
 // Neither an interface's constant offset nor one broken sample may cost the
@@ -4914,16 +4915,80 @@ TEST_CASE(pass_gate_lets_no_burst_out_when_a_note_starts_or_ends) {
         }
         std::cout << "  pass gate, random Drive/Filter, " << (running ? "soft tone over the VCOs" : "note dying away")
                   << ": loudest " << worst << "\n";
-        // Measured with no gate, where the limit never lets go: 0.038 and 0.010.
-        REQUIRE_TRUE(worst < (running ? 0.05f : 0.012f));
+        // Measured with no gate, where the limit never lets go, and no boost: 0.038 and 0.010.
+        REQUIRE_TRUE(worst < (running ? 0.05f : 0.012f) * dsp::InputCompressor::kMaxBoost);
     }
+}
+
+// Drive and Filter at random, as above, and a note out of silence: some of these
+// patches hold it back and let it out in one spike up to 25 ms later, which was
+// heard as a click on some plucks. Then the same note over the VCOs: the limit
+// must not go on holding it down for the VCOs' level.
+TEST_CASE(pass_note_starts_without_a_spike_and_is_not_held_down_by_the_vcos) {
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    constexpr float kLevel = 0.1f, kSoftLevel = 0.02f;
+    float worstSpike = 0.0f;
+    std::vector<double> lossDb;
+    for (unsigned seed = 30; seed < 46; ++seed) {
+        std::array<double, 2> energy{};
+        const auto play = [&](bool running, float level) {
+            Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_note_starts"));
+            rig.Application().TestQueueExternalAudioRouted(true);
+            rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+            std::mt19937 rng(seed);
+            std::uniform_real_distribution<float> random(0.0f, 1.0f);
+            const auto set = [&](synth_froggers::FroggersBankId bank, std::size_t slot, float value) {
+                synth::Parameter& knob = rig.Application().Parameters().PageParameter(bank, slot);
+                knob.SceneCenter(0) = knob.SceneCenter(1) = value;
+            };
+            for (std::size_t slot = 0; slot < synth_froggers::kFroggersParamsPerBank; ++slot) {
+                set(synth_froggers::FroggersBankId::Drive, slot, random(rng));
+                set(synth_froggers::FroggersBankId::Filter, slot, random(rng));
+            }
+            for (const auto bank : {synth_froggers::FroggersBankId::Delay, synth_froggers::FroggersBankId::Reverb})
+                for (const std::size_t slot : {std::size_t{0}, std::size_t{1}}) set(bank, slot, 0.0f);
+            ApplyPatchNow(rig);
+            if (running) rig.StartAt(0);
+            std::vector<float> input(blockFrames);
+            for (std::size_t block = 0; block * blockFrames < 36000; ++block) {
+                for (std::size_t i = 0; i < blockFrames; ++i) {
+                    const float t = static_cast<float>(block * blockFrames + i) / 48000.0f - 0.5f;
+                    input[i] = t < 0.0f ? 0.0f : level * std::sin(2.0f * 3.14159265f * 375.0f * t);
+                }
+                REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
+                rig.RunBlocks(1);
+            }
+            return rig.Output();
+        };
+        const auto loud = play(/*running=*/false, kLevel);
+        const auto outOfSilence = play(/*running=*/false, kSoftLevel), overVcos = play(/*running=*/true, kSoftLevel);
+        for (std::size_t i = 24000; i < 26400; ++i) {
+            worstSpike = std::max({worstSpike, std::fabs(loud.at(i).channels[0]) / kLevel,
+                                   std::fabs(outOfSilence.at(i).channels[0]) / kSoftLevel});
+        }
+        for (const bool running : {false, true}) {
+            const auto& soft = running ? overVcos : outOfSilence;
+            for (std::size_t i = 26400; i < 28800; ++i)  // 50 to 100 ms into the note
+                energy[running ? 1 : 0] += std::pow(soft.at(i).channels[0], 2);
+        }
+        lossDb.push_back(10.0 * std::log10((energy[0] + 1e-20) / (energy[1] + 1e-20)));
+    }
+    std::sort(lossDb.begin(), lossDb.end());
+    const double medianLoss = lossDb[lossDb.size() / 2];
+    std::cout << "  note starts, random Drive/Filter: loudest in 50 ms " << worstSpike << " times the input"
+              << "; over the VCOs, median " << medianLoss << " dB quieter than out of silence, worst " << lossDb.back() << "\n";
+    // The boost, the dry weight and the limit's 6 dB come to 4.7. Drive and the
+    // Filter page also bend the wave's shape, which moves its peak.
+    REQUIRE_TRUE(worstSpike < 7.5f);
+    REQUIRE_TRUE(lossDb.back() < 6.0);
 }
 
 // The page gain limit (D8, R22): the Drive and Filter pages shape the input in
 // Pass but cannot turn it up past dsp::PassLevelLimit::kMaxGain. Every Drive
 // and Filter knob is drawn at random and held; a quiet noise that opens the
-// gate and a strum-level input both come out within 12 dB of the level they went in at, in either
-// direction. Without the limit the Drive page alone lifts a hiss by 40 to
+// gate and a strum-level input both come out within 12 dB of the level they enter the chain at,
+// after the boost, in either direction. Without the limit the Drive page alone lifts a hiss by 40 to
 // 59 dB (measured). A hiss too quiet to open the gate is not heard at all. Delay and Reverb stay at their defaults, so nothing but
 // those two pages is being measured.
 TEST_CASE(pass_drive_and_filter_pages_do_not_turn_the_input_up) {
@@ -4954,14 +5019,20 @@ TEST_CASE(pass_drive_and_filter_pages_do_not_turn_the_input_up) {
             std::normal_distribution<float> noise(0.0f, 1.0f);
             std::vector<float> input(blockFrames);
             double in = 0.0, out = 0.0;
+            dsp::InputCompressor compressor;  // the app's own, so that the boost is not counted as the pages' gain
+            compressor.Prepare(48000.0f);
+            std::vector<float> boosted(blockFrames);
             for (int block = 0; block < 200; ++block) {
-                for (float& v : input) v = level * noise(rng);
+                for (std::size_t i = 0; i < blockFrames; ++i) {
+                    input[i] = level * noise(rng);
+                    boosted[i] = input[i] * compressor.Process(input[i]);
+                }
                 REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
                 rig.ClearOutput();
                 rig.RunBlocks(1);  // transport never started
                 if (block < 100) continue;
                 for (std::size_t i = 0; i < blockFrames; ++i) {
-                    in += input[i] * input[i];
+                    in += boosted[i] * boosted[i];
                     out += rig.Output()[i].channels[0] * rig.Output()[i].channels[0];
                 }
             }
@@ -5027,6 +5098,74 @@ TEST_CASE(feedback_guard_stops_a_closed_mic_to_speaker_loop_in_pass) {
               << levels.lastTenSecondsDb << " dBFS\n";
     REQUIRE_TRUE(levels.wholeDb <= -24.0);
     REQUIRE_TRUE(levels.lastTenSecondsDb <= -40.0);
+}
+
+// The compressor's target is the VCOs' own level where the input joins them, so
+// a well played note takes over from them about as loud.
+TEST_CASE(pass_note_is_about_as_loud_as_the_vcos_it_replaces) {
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_note_loudness"));
+    rig.Application().TestQueueExternalAudioRouted(true);
+    rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+    for (const auto bank : {synth_froggers::FroggersBankId::Delay, synth_froggers::FroggersBankId::Reverb}) {
+        for (const std::size_t slot : {std::size_t{0}, std::size_t{1}}) {
+            synth::Parameter& knob = rig.Application().Parameters().PageParameter(bank, slot);
+            knob.SceneCenter(0) = knob.SceneCenter(1) = 0.0f;
+        }
+    }
+    ApplyPatchNow(rig);
+    rig.StartAt(0);
+    std::vector<float> input(blockFrames);
+    for (std::size_t block = 0; block * blockFrames < 67200; ++block) {
+        for (std::size_t i = 0; i < blockFrames; ++i) {
+            const float t = static_cast<float>(block * blockFrames + i) / 48000.0f - 1.0f;
+            input[i] = 0.0f;
+            for (int harmonic = 1; t >= 0.0f && harmonic < 5; ++harmonic)
+                input[i] += 0.18f * std::min(1.0f, t / 0.002f) * std::exp(-3.0f * t) / static_cast<float>(harmonic) *
+                            std::sin(2.0f * 3.14159265f * 147.0f * static_cast<float>(harmonic) * t);
+        }
+        REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
+        rig.RunBlocks(1);
+    }
+    const auto levelDb = [&](std::size_t from, std::size_t to) {
+        double energy = 0.0;
+        for (std::size_t i = from; i < to; ++i) energy += std::pow(rig.Output().at(i).channels[0], 2);
+        return 10.0 * std::log10(energy / static_cast<double>(to - from) + 1e-20);
+    };
+    const double vcos = levelDb(14400, 47040), note = levelDb(50400, 62400);
+    std::cout << "  VCOs " << vcos << " dB, the note after them " << note << " dB\n";
+    REQUIRE_TRUE(std::fabs(note - vcos) < 4.0);
+}
+
+// On a phone with no other input named, the page's own report turns the boost
+// off, and a soft tone comes out 12 dB lower.
+TEST_CASE(pass_does_not_boost_a_phones_own_microphone) {
+    const std::size_t blockFrames =
+        static_cast<std::size_t>(synth_froggers::FroggersApp::Config().preferredBlockSize);
+    const auto levelDb = [&](const char* phone) {
+        Rig rig(/*patchPumpBudgetBlocks=*/64, UseScratchRuntimeDataPaths("pass_phone_mic"));
+        rig.Application().PortableSurface().DispatchAction(
+            synth::ui::Action::WithValue(synth_froggers::FroggersActions::kViewportMobileWeb, phone));
+        rig.Application().TestQueueExternalAudioRouted(true);
+        rig.Application().SetExternalInputMode(synth_froggers::ExternalInputMode::Pass);
+        ApplyPatchNow(rig);
+        std::vector<float> input(blockFrames);
+        double energy = 0.0;
+        for (std::size_t block = 0; block < 100; ++block) {
+            for (std::size_t i = 0; i < blockFrames; ++i)
+                input[i] = 0.02f * std::sin(2.0f * 3.14159265f * 375.0f * static_cast<float>(block * blockFrames + i) / 48000.0f);
+            REQUIRE_TRUE(rig.SetInputChannel(0, input) && rig.SetInputChannel(1, input));
+            rig.ClearOutput();
+            rig.RunBlocks(1);
+            if (block < 50) continue;
+            for (std::size_t i = 0; i < blockFrames; ++i) energy += std::pow(rig.Output()[i].channels[0], 2);
+        }
+        return 10.0 * std::log10(energy + 1e-20);
+    };
+    const double boost = levelDb("false") - levelDb("true");
+    std::cout << "  a soft tone is " << boost << " dB louder where it is not a phone's own microphone\n";
+    REQUIRE_TRUE(boost > 10.0 && boost < 14.0);
 }
 
 // openspec/specs/froggers-sheaf-parameter-model/spec.md, "Tone controls share one range, and it

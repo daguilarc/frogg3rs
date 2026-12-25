@@ -11564,7 +11564,7 @@ TEST_CASE(pass_input_interpolator_has_unity_gain_and_rejects_images) {
     }
 }
 
-// Pass mode's input conditioning (D3, R21): the input keeps its own level, at
+// Pass mode's input conditioning (D3): the DC blocker leaves the input's own level, at
 // any level -- nothing here makes a quiet input or a room's hiss louder -- and
 // a constant offset decays away.
 TEST_CASE(pass_input_conditioner_keeps_the_input_level_and_blocks_dc) {
@@ -11586,6 +11586,47 @@ TEST_CASE(pass_input_conditioner_keeps_the_input_level_and_blocks_dc) {
 
 // Pass mode's gate, at Froggers Guitar's levels: open above 0.002, closed below
 // 0.001, and where it was in between. It fades, so it never jumps.
+TEST_CASE(pass_boost_reaches_12_db_and_never_turns_the_input_down) {
+    synth_froggers::dsp::InputCompressor compressor;
+    compressor.Prepare(48000.0f);
+    // Settled gains for sines peaking at these levels, in dB. The VCOs' own level
+    // is a peak of 1.226 here.
+    for (const auto& [peak, wantedDb] : {std::pair{0.001f, 12.04f}, {0.1f, 12.04f}, {0.6f, 6.2f}, {1.0f, 1.77f}, {1.5f, 0.0f}}) {
+        compressor.Reset();
+        float lowest = 100.0f, highest = 0.0f;
+        for (int i = 0; i < 48000; ++i) {
+            const float gain = compressor.Process(peak * std::sin(2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 48000.0f));
+            if (i < 24000) continue;
+            lowest = std::min(lowest, 20.0f * std::log10(gain));
+            highest = std::max(highest, 20.0f * std::log10(gain));
+        }
+        std::cout << "  boost at peak " << peak << ": " << lowest << " to " << highest << " dB\n";
+        REQUIRE_TRUE(lowest >= 0.0f && highest <= 12.05f);
+        REQUIRE_TRUE(std::fabs(highest - wantedDb) < 0.6f);
+    }
+}
+
+// The limit's gain falls at once and comes back smoothly: following the levels'
+// every ripple roughens the start of a note.
+TEST_CASE(pass_limit_falls_at_once_and_comes_back_smoothly) {
+    synth_froggers::dsp::PassLevelLimit limit;
+    constexpr int kRate = 192000;
+    limit.Prepare(static_cast<float>(kRate));
+    // The page puts out 0.5 throughout. The input asks for a gain of 0.2, then 1, then 0.2.
+    const auto run = [&](float input, float shaped, int frames) {
+        float out = 0.0f;
+        for (int i = 0; i < frames; ++i) out = limit.Process(input, 0.0f, 1.0f, shaped);
+        return out / shaped;
+    };
+    REQUIRE_TRUE(std::fabs(run(0.05f, 0.5f, kRate) - 0.2f) < 0.001f);
+    const float soon = run(0.5f, 0.5f, kRate / 500), later = run(0.5f, 0.5f, kRate / 10);
+    const float louder = run(0.5f, 5.0f, 1);
+    std::cout << "  limit gain 2 ms after it may rise " << soon << ", 100 ms on " << later << ", on a tenfold peak " << louder << "\n";
+    REQUIRE_TRUE(soon < 0.4f);
+    REQUIRE_TRUE(later > 0.95f);
+    REQUIRE_TRUE(louder <= 0.2001f);
+}
+
 TEST_CASE(pass_input_gate_opens_and_closes_at_guitars_levels) {
     synth_froggers::dsp::InputGate gate;
     gate.Prepare(48000.0f);

@@ -12,8 +12,8 @@
 
 namespace synth_froggers::dsp {
 
-// D3, R21: a DC blocker and nothing else, so the input keeps the level its
-// interface gave it: a one-pole high-pass at kDcCutoffHz, so an interface's
+// D3: a DC blocker and nothing else, which leaves the input's level alone
+// (InputCompressor, below, raises it): a one-pole high-pass at kDcCutoffHz, so an interface's
 // offset does not push the chain's nonlinear stages off centre. Runs once per
 // host frame.
 struct ExternalInputConditioner {
@@ -196,48 +196,107 @@ private:
 // of the input; it never turns anything up. Both followers share their times, so
 // a page that leaves the level alone is left alone. Runs once per engine frame.
 //
+// Some patches hold a note back and let it out in one spike, so the followers
+// rise at once: any slower and the spike is heard as a click. The gain falls at
+// once too and comes back over kRecoverSeconds, since following every ripple of
+// the two levels roughens the start of a note.
+//
+// When the gate has just opened, what the output's level remembers is the VCOs,
+// far louder than most inputs. So it remembers no further back than a third of
+// the time the gate has been open, up to kReleaseSeconds.
+//
 // The plain VCOs are not limited, but Drive and the Filter page go on holding
 // what they made of the input after the gate shuts. So the limit takes hold with
 // the gate and lets go only as the VCOs sound: with none sounding it stays, and
-// what those pages still hold dies away unheard.
+// what those pages still hold dies away unheard. When the gate opens on silent
+// VCOs it takes hold whole, since a driven page is loud before the fade is over.
 struct PassLevelLimit {
     static constexpr float kMaxGain = 2.0f;  // +6 dB
-    static constexpr float kAttackSeconds = 0.002f;
     static constexpr float kReleaseSeconds = 0.1f;
+    static constexpr float kRecoverSeconds = 0.02f;
+    static constexpr float kFirstMemorySeconds = 0.005f;  // counted as open already when the gate has opened
     static constexpr float kLetGoSeconds = 0.02f;  // of VCOs at full scale
+    static constexpr float kSilentVcoLevel = 0.001f;
 
     void Prepare(float engineSampleRate) {
         letGoStep_ = 1.0f / (kLetGoSeconds * engineSampleRate);
-        attackCoeff_ = 1.0f - std::exp(-1.0f / (kAttackSeconds * engineSampleRate));
+        recoverCoeff_ = 1.0f - std::exp(-1.0f / (kRecoverSeconds * engineSampleRate));
+        firstMemoryFrames_ = kFirstMemorySeconds * engineSampleRate;
         releaseCoeff_ = 1.0f - std::exp(-1.0f / (kReleaseSeconds * engineSampleRate));
         Reset();
     }
 
-    void Reset() { inputLevel_ = outputLevel_ = hold_ = 0.0f; }
+    void Reset() { inputLevel_ = outputLevel_ = vcoLevel_ = hold_ = gain_ = openness_ = openFrames_ = 0.0f; }
 
     // `inputShare` is what the input puts into the chain, and `openness` how far
     // the gate is open.
     float Process(float inputShare, float vcoMix, float openness, float shaped) {
-        Follow(inputLevel_, inputShare);
-        Follow(outputLevel_, shaped);
+        openFrames_ = openness >= 1.0f ? openFrames_ + 1.0f : 0.0f;
+        const float forget = openFrames_ > 0.0f ? 3.0f / (openFrames_ + firstMemoryFrames_) : 0.0f;
+        Follow(inputLevel_, inputShare, releaseCoeff_);
+        Follow(outputLevel_, shaped, std::clamp(forget, releaseCoeff_, 1.0f));
+        Follow(vcoLevel_, vcoMix, releaseCoeff_);
         hold_ = std::max(openness, hold_ - std::fabs(vcoMix) * letGoStep_);
+        if (openness > 0.0f && openness_ == 0.0f && vcoLevel_ < kSilentVcoLevel) hold_ = 1.0f;
+        openness_ = openness;
         if (!std::isfinite(inputLevel_) || !std::isfinite(outputLevel_)) {
-            inputLevel_ = outputLevel_ = 0.0f;
+            inputLevel_ = outputLevel_ = gain_ = 0.0f;
             return 0.0f;
         }
         const float allowed = kMaxGain * inputLevel_;
-        const float limited = outputLevel_ > allowed ? shaped * (allowed / outputLevel_) : shaped;
-        return shaped + hold_ * (limited - shaped);
+        const float wanted = outputLevel_ > allowed ? allowed / outputLevel_ : 1.0f;
+        gain_ = std::min(wanted, gain_ + (wanted - gain_) * recoverCoeff_);
+        return shaped + hold_ * (shaped * gain_ - shaped);
     }
 
 private:
-    void Follow(float& level, float x) const {
+    static void Follow(float& level, float x, float releaseCoeff) {
         const float target = std::fabs(x);
-        level += (target - level) * (target > level ? attackCoeff_ : releaseCoeff_);
+        level = target > level ? target : level + (target - level) * releaseCoeff;
     }
 
-    float attackCoeff_ = 1.0f, releaseCoeff_ = 1.0f, letGoStep_ = 1.0f;
-    float inputLevel_ = 0.0f, outputLevel_ = 0.0f, hold_ = 0.0f;
+    float releaseCoeff_ = 1.0f, recoverCoeff_ = 1.0f, letGoStep_ = 1.0f, firstMemoryFrames_ = 0.0f;
+    float inputLevel_ = 0.0f, outputLevel_ = 0.0f, vcoLevel_ = 0.0f, hold_ = 0.0f, gain_ = 0.0f, openness_ = 0.0f;
+    // A float stops counting at 2^24, a minute and a half at 192 kHz, long after it matters.
+    float openFrames_ = 0.0f;
+};
+
+// The dry input's weight in Pass's chain input (PassChainInput, below).
+inline constexpr float kPassDryWeight = 7.0f / 12.0f;
+
+// Turns a quiet input up, so that a played note reaches Drive about as loud as the
+// VCOs do. It follows the input's peaks: one under kTargetPeak is raised towards
+// it, by no more than kMaxBoost, and nothing is turned down. A loud note passes
+// the target for the first millisecond or so, while the follower rises. Runs once
+// per host frame on the conditioned input, after the gate and the feedback guard
+// have read theirs: a boosted hiss must not open the gate.
+class InputCompressor {
+public:
+    // The enveloped VCO mix's peak on the default patch, measured where the
+    // input joins it, before Drive.
+    static constexpr float kVcoPeak = 0.715f;
+    static constexpr float kTargetPeak = kVcoPeak / kPassDryWeight;
+    static constexpr float kMaxBoost = 4.0f;  // +12 dB
+    static constexpr float kAttackSeconds = 0.001f;
+    static constexpr float kReleaseSeconds = 0.15f;
+
+    void Prepare(float hostSampleRate) {
+        attackCoeff_ = 1.0f - std::exp(-1.0f / (kAttackSeconds * hostSampleRate));
+        releaseCoeff_ = 1.0f - std::exp(-1.0f / (kReleaseSeconds * hostSampleRate));
+        Reset();
+    }
+
+    void Reset() { peak_ = 0.0f; }
+
+    // The gain for this frame, from 1 to kMaxBoost.
+    float Process(float conditionedInput) {
+        const float size = std::fabs(conditionedInput);
+        peak_ += (size - peak_) * (size > peak_ ? attackCoeff_ : releaseCoeff_);
+        return std::clamp(kTargetPeak / std::max(peak_, kTargetPeak / kMaxBoost), 1.0f, kMaxBoost);
+    }
+
+private:
+    float attackCoeff_ = 1.0f, releaseCoeff_ = 1.0f, peak_ = 0.0f;
 };
 
 // D2: Pass mode's chain input, as Froggers Guitar mixes it
@@ -247,9 +306,8 @@ private:
 // RouteEnvelopeBank), so the Envelope page shapes the ring term (R11 keeps
 // the Ringmod knobs as they are).
 inline float PassChainInput(float conditionedInput, float envelopedVcoMix) {
-    constexpr float kDryWeight = 7.0f / 12.0f;
     constexpr float kRingWeight = 5.0f / 12.0f;
-    return kDryWeight * conditionedInput + kRingWeight * conditionedInput * envelopedVcoMix;
+    return kPassDryWeight * conditionedInput + kRingWeight * conditionedInput * envelopedVcoMix;
 }
 
 }  // namespace synth_froggers::dsp

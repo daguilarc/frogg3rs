@@ -2516,6 +2516,7 @@ private:
         // check.
         if (action.name == FroggersActions::kViewportMobileWeb) {
             viewportMobileWeb_ = action.value == "true";
+            if (app_ != nullptr) app_->SetOnPhone(viewportMobileWeb_);
             return;
         }
         if (action.name == FroggersActions::kViewportWidth) {

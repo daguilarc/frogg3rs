@@ -85,6 +85,7 @@
 #include "synth/PortableUIBuilders.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -180,6 +181,20 @@ inline constexpr float kFroggersSwingPerDetent = 1.0f;
 // state, never a patch parameter (D1). Mod is the default so a host that never
 // sets a mode keeps today's behaviour: a routed input is a modulation source.
 enum class ExternalInputMode : int { None = 0, Mod = 1, Pass = 2 };
+
+// Whether an input chosen on a phone is its own microphone, by the name the
+// browser lists it under. Only names of something plugged in or paired count as
+// anything else: "Wired headset", "Bluetooth headset", "USB audio". A phone's own
+// are "Speakerphone" and "Headset earpiece" on Android and "iPhone Microphone" on
+// an iPhone, and an unnamed or unknown one is taken for its own too, because a
+// microphone beside the speaker is the one that howls.
+inline bool IsPhoneOwnMicrophone(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* external : {"usb", "wired", "bluetooth"}) {
+        if (name.find(external) != std::string::npos) return false;
+    }
+    return true;
+}
 
 // The modes as every host offers them: the Audio I/O page's "Use input as" row
 // and the plugin's IN: button. Listed in the enum's own order, because a saved
@@ -368,6 +383,7 @@ public:
         // race it.
         context_->SetInputRoutedChangedCallback([this](bool routed) {
             pendingExternalAudioRouted_.store(routed ? 1 : 0, std::memory_order_release);
+            UpdateInputBoost();
         });
         // Applied directly, not through the pending atomic above: nothing
         // else touches modulation_'s metadata until the audio thread starts
@@ -458,6 +474,7 @@ public:
         inputConditioner_.Prepare(static_cast<float>(sampleRate));
         feedbackGuard_.Prepare(static_cast<float>(sampleRate));
         inputGate_.Prepare(static_cast<float>(sampleRate));
+        inputCompressor_.Prepare(static_cast<float>(sampleRate));
         inputInterpolator_.Reset();
         if constexpr (kEngineFactor == kOversampledEngineFactor) {
             outputStage_.Reset();
@@ -1380,6 +1397,7 @@ public:
                 inputInterpolator_.Reset();
                 feedbackGuard_.Reset();
                 inputGate_.Reset();
+                inputCompressor_.Reset();
                 passOpenness_ = 0.0f;
                 passLevelLimit_.Reset();
                 wasPassActive_ = passActive;
@@ -1394,7 +1412,8 @@ public:
                 const float guardGain = feedbackGuard_.Process(rawInput);
                 const float conditioned = inputConditioner_.Process(rawInput);
                 passOpenness_ = inputGate_.Process(conditioned, feedbackGuard_.Ducked());
-                conditionedInput = guardGain * conditioned;
+                const float boost = inputCompressor_.Process(conditioned);
+                conditionedInput = guardGain * (InputBoosted() ? boost : 1.0f) * conditioned;
             }
             if constexpr (kEngineFactor == kOversampledEngineFactor) {
                 if (passActive) inputInterpolator_.Push(conditionedInput);
@@ -1653,10 +1672,23 @@ public:
     void SetExternalInputMode(ExternalInputMode mode) {
         pendingExternalInputMode_.store(static_cast<int>(mode), std::memory_order_release);
     }
+    // Message thread: whether the app runs on a phone. Pass does not turn up a
+    // phone's own microphone (dsp::InputCompressor).
+    void SetOnPhone(bool onPhone) {
+        onPhone_ = onPhone;
+        UpdateInputBoost();
+    }
+    bool InputBoosted() const { return inputBoosted_.load(std::memory_order_relaxed); }
+
     // Audio thread: true while the routed input belongs in the audio chain.
     bool PassActive() const { return externalAudioRouted_ && externalInputMode_ == ExternalInputMode::Pass; }
 
 private:
+    void UpdateInputBoost() {
+        inputBoosted_.store(!onPhone_ || context_ == nullptr || !IsPhoneOwnMicrophone(context_->InputDeviceName()),
+                            std::memory_order_relaxed);
+    }
+
     bool ExternalSourcesConnected() const {
         return externalAudioRouted_ && externalInputMode_ == ExternalInputMode::Mod;
     }
@@ -2777,6 +2809,9 @@ private:
     dsp::ExternalInputConditioner inputConditioner_;
     dsp::FeedbackGuard feedbackGuard_;
     dsp::InputGate inputGate_;
+    dsp::InputCompressor inputCompressor_;
+    bool onPhone_ = false;                  // message thread
+    std::atomic<bool> inputBoosted_{true};  // written by the message thread, read by the audio thread
     dsp::PassLevelLimit passLevelLimit_;
     dsp::FirInterpolator<kOversampledEngineFactor, synth::kFourToOneDecimatorTaps> inputInterpolator_{
         synth::kFourToOneDecimatorCoefficients};

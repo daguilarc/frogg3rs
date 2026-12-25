@@ -641,7 +641,7 @@ public:
     {
         const BrowserAudioInputState state = AudioInputStateSnapshot();
         const bool routed = state.requestedChannels > 0 && BrowserAudioInputCaptureLive(state.status);
-        inputRoutingSignal_.Publish(routed);
+        inputRoutingSignal_.Publish(routed, routed ? engine_.AudioDeviceSnapshot().inputDeviceName : std::string());
     }
 
     // The sources of a pending request are the user pressing `Retry Input` or

@@ -179,7 +179,8 @@ TEST_CASE(scope_draws_the_external_input_in_pass_only) {
     REQUIRE_TRUE(!reader.Empty());
     float peak = 0.0f;
     for (int x = 0; x < 256; ++x) peak = std::max(peak, std::fabs(reader.Get(static_cast<double>(x))));
-    REQUIRE_TRUE(peak > 0.2f && peak < 0.3f);
+    // As it enters the chain, turned up by dsp::InputCompressor.
+    REQUIRE_TRUE(peak > 0.8f && peak < 1.2f);
     REQUIRE_TRUE(visualizer.Draw().size() > commandsInMod);
 
     app.SetExternalInputMode(synth_froggers::ExternalInputMode::Mod);
