@@ -79,8 +79,8 @@ The Launchpad Mini MK3 preset SHALL give its 64 pads gestures 0 to 63 from the t
 - **THEN** they come on one at a time in order, and the fourth press turns on the first
 - Check: `app/FroggersMidiCatalogTests.cpp`, `launchpad_arrow_steps_its_row_and_wraps`.
 
-### Requirement: The Faderfox UC4 preset records and plays nine gestures
-The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical faders 1 to 8 SHALL move gestures 56 to 63 and the horizontal fader gesture 55. Each green button SHALL start and stop recording the gesture of the fader above it, and pushing encoder 8 SHALL do so for the horizontal fader. A press that starts a recording and during which a knob is turned SHALL end that recording when it is let go; without a turn the recording SHALL go on until the next press. While encoder 5 is held pushed, pressing any of those nine buttons SHALL delete its gesture. While a gesture records, turning a knob SHALL change the gesture and not the knob's own setting, wherever the fader is; when recording stops, the fader's position SHALL apply again.
+### Requirement: The Faderfox UC4 preset records and plays eight gestures and blends scenes
+The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical faders 1 to 8 SHALL move gestures 56 to 63, and the horizontal fader SHALL set the scene blend. Each green button SHALL start and stop recording the gesture of the fader above it. A press that starts a recording and during which a knob is turned SHALL end that recording when it is let go; without a turn the recording SHALL go on until the next press. While encoder 5 is held pushed, pressing a green button SHALL delete its gesture. Encoder 8's push SHALL switch Random Hold, and no other encoder push SHALL have a job. While a gesture records, turning a knob SHALL change the gesture and not the knob's own setting, wherever the fader is; when recording stops, the fader's position SHALL apply again.
 
 #### Scenario: Recording with the fader down
 - **WHEN** a green button is pressed with its fader at the bottom, a knob is turned, the button is pressed again, and the fader is raised
@@ -88,7 +88,7 @@ The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical
 - Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_button_records_for_its_fader`.
 
 #### Scenario: Recording by holding
-- **WHEN** a green button or encoder 8 is held, a knob is turned, and the button is let go
+- **WHEN** a green button is held, a knob is turned, and the button is let go
 - **THEN** recording stops, the knob returns to its own setting, and the fader takes it to the recorded one
 - Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_button_held_while_a_knob_turns_stops_on_release`.
 
@@ -97,10 +97,15 @@ The Faderfox UC4 preset SHALL use the unit's factory setup 01, group 1. Vertical
 - **THEN** recording goes on until the next press
 - Check: `app/FroggersMidiCatalogTests.cpp`, `a_record_button_saved_without_a_release_still_taps`.
 
+#### Scenario: The horizontal fader and the encoder pushes
+- **WHEN** the horizontal fader is moved, and encoders 1 to 4, 6 and 7 are pushed
+- **THEN** the scene blend follows the fader and no gesture moves, and the pushes do nothing
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_horizontal_fader_blends_scenes_and_other_pushes_do_nothing`.
+
 #### Scenario: Clearing from the UC4
-- **WHEN** encoder 5 is held pushed and encoder 8 or a green button is pressed
+- **WHEN** encoder 5 is held pushed and a green button is pressed
 - **THEN** that button's gesture is deleted and the others are kept
-- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_encoder_5_deletes_the_next_button`.
+- Check: `app/FroggersMidiCatalogTests.cpp`, `uc4_encoder_5_deletes_while_held`.
 
 ### Requirement: The DiegoStack sets up three controllers at once
 The preset "The DiegoStack" SHALL add a MIDI Fighter Twister row, a Launchpad Mini MK3 row and a Faderfox UC4 row in one press, each bound to its connected device. A device that already has a row from the same preset SHALL be left as it is.

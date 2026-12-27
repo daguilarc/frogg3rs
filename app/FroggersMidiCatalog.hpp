@@ -394,17 +394,16 @@ inline synth::MidiAppDeviceDefault LaunchpadMiniMk3DeviceDefault() {
 // Faderfox UC4, factory setup 01 with its first encoder and fader groups (user manual version 3, "Factory
 // settings"): everything on channel 1, faders 1 to 8 on CC 32 to 39, the
 // horizontal fader 9 on CC 112, the green buttons on notes 64 to 71, encoder
-// pushes 1 to 8 on notes 0 to 7. The unit's Shift and Edit keys send no MIDI,
-// so encoder pushes 8 and 5, the two nearest them, do those jobs. Push 7
-// switches Random Hold: 6 is beside 5, which deletes.
+// pushes 1 to 8 on notes 0 to 7. The unit's Shift and Edit keys send no MIDI.
+// The horizontal fader is the scene blend. Encoder push 8 switches Random Hold,
+// push 5 deletes gestures while it is held, and the other pushes have no job.
 //
 // The gesture numbers put each vertical fader on the Launchpad pad in the
-// same column of the bottom row, and the horizontal fader on the pad that ends
-// the row above, so the two units work the same gestures in The DiegoStack.
+// same column of the bottom row, so the two units work the same gestures in
+// The DiegoStack.
 inline synth::MidiAppDeviceDefault FaderfoxUc4DeviceDefault() {
     constexpr std::size_t kVerticalFaders = 8;
     constexpr std::size_t kFirstVerticalGesture = FroggersParameterModel::kNumGestures - kVerticalFaders;
-    constexpr std::size_t kHorizontalGesture = kFirstVerticalGesture - 1;
 
     synth::MidiAppDeviceDefault device;
     device.id = "froggers.faderfox.uc4";
@@ -424,11 +423,10 @@ inline synth::MidiAppDeviceDefault FaderfoxUc4DeviceDefault() {
                                    .gestureIx = kFirstVerticalGesture + ix});
         addButton(64 + ix, synth::UISystemMessage::GestureRecord, kFirstVerticalGesture + ix);
     }
-    faders.gestures.push_back({.control = {.channel = 0, .cc = 112}, .gestureIx = kHorizontalGesture});
-    addButton(7, synth::UISystemMessage::GestureRecord, kHorizontalGesture);
     addButton(4, synth::UISystemMessage::HoldGestureClear);
+    faders.sceneBlend = synth::MidiControlAddress{.channel = 0, .cc = 112};
     device.config.systemMessages.push_back(AppActionButton(
-        synth::MidiControlAddress{.channel = 0, .cc = 6, .type = synth::MidiControlType::Note},
+        synth::MidiControlAddress{.channel = 0, .cc = 7, .type = synth::MidiControlType::Note},
         FroggersActions::kRandomHold, ""));
     device.config.analogInput = std::move(faders);
     return device;

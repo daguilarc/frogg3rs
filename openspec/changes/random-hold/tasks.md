@@ -12,7 +12,7 @@ The consumer is a player at the screen or The DiegoStack. Rulings are in `propos
 - [x] 1.8 `MANUAL.md`, `QUICK_DICT.md`, `README.md`, `openspec/story.md`, the Twister diagrams.
 - [x] 1.9 Rebase on main, all suites, the button seen working in a fresh build, one fresh-context review and its findings fixed.
 - [x] 1.10 Knobs turn while it is on (R13). Check: turns from the Twister move a page knob and Crunchy as far as with it off.
-- [x] 1.11 The UC4's encoder 7 switches it, as Shift and Crispy's push do on the Twister (R14). Check: it stays on when the encoder is let go, and a second push switches it off.
+- [x] 1.11 The UC4's encoder 7 switches it, as Shift and Crispy's push do on the Twister (R14). Check: it stays on when the encoder is let go, and a second push switches it off. Moved to encoder 8 (R16).
 - [x] 1.12 A page button redraws its page's modulation too (R15, P7, D8). Checks: every page button leaves only first-level modulation, on a share of the knobs that varies, and changes no other page, nor Crunchy; a view three levels deep stays open; a recorded press silences the patch's deeper modulation.
 
 ## Found by the review and by looking, and fixed

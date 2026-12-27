@@ -1737,10 +1737,8 @@ TEST_CASE(uc4_button_records_for_its_fader) {
     GestureRig t("uc4_record", kUc4Only);
     struct Control { std::size_t fader; std::size_t gestureIx; };
     std::size_t position = 0;
-    for (const Control control : {Control{1, 56}, Control{8, 63}, Control{9, 55}}) {
-        const auto button = [&](bool down) {
-            return control.fader == 9 ? Uc4EncoderPush(8, down) : Uc4Green(control.fader, down);
-        };
+    for (const Control control : {Control{1, 56}, Control{8, 63}}) {
+        const auto button = [&](bool down) { return Uc4Green(control.fader, down); };
         synth::Parameter& knob = t.Knob(position);
         const float base = knob.SceneCenter(0);
         const float step = base > 0.5f ? -0.2f : 0.2f;  // away from the nearer end stop
@@ -1772,10 +1770,8 @@ TEST_CASE(uc4_button_held_while_a_knob_turns_stops_on_release) {
     GestureRig t("uc4_hold", kUc4Only);
     struct Control { std::size_t fader; std::size_t gestureIx; };
     std::size_t position = 0;
-    for (const Control control : {Control{1, 56}, Control{9, 55}}) {
-        const auto button = [&](bool down) {
-            return control.fader == 9 ? Uc4EncoderPush(8, down) : Uc4Green(control.fader, down);
-        };
+    for (const Control control : {Control{1, 56}, Control{8, 63}}) {
+        const auto button = [&](bool down) { return Uc4Green(control.fader, down); };
         synth::Parameter& knob = t.Knob(position);
         const float base = knob.SceneCenter(0);
         const float step = base > 0.5f ? -0.2f : 0.2f;
@@ -1821,12 +1817,12 @@ TEST_CASE(a_record_button_saved_without_a_release_still_taps) {
     }
     t.rig.InstallInstrumentForTest(instrument);
     t.rig.RunBlocks(kSettleBlocks);
-    t.Send(0, Uc4EncoderPush(8, true));
+    t.Send(0, Uc4Green(1, true));
     t.TurnTwice(0, 0.2f);
-    t.Send(0, Uc4EncoderPush(8, false));
-    REQUIRE_TRUE(t.Manager().GestureRecording(55));
-    t.Send(0, Uc4EncoderPush(8, true));
-    REQUIRE_TRUE(!t.Manager().GestureRecording(55));
+    t.Send(0, Uc4Green(1, false));
+    REQUIRE_TRUE(t.Manager().GestureRecording(56));
+    t.Send(0, Uc4Green(1, true));
+    REQUIRE_TRUE(!t.Manager().GestureRecording(56));
 }
 
 // The Twister's encoder pushes are CC on channel 2 (1 counted from 0).
@@ -1836,23 +1832,23 @@ void PushTwisterEncoder(Rig& rig, std::size_t controllerIx, std::uint8_t positio
     rig.RunBlocks(kSettleBlocks);
 }
 
-void TapUc4Encoder7(GestureRig& t, std::size_t controllerIx) {
-    t.Send(controllerIx, Uc4EncoderPush(7, true));
-    t.Send(controllerIx, Uc4EncoderPush(7, false));
+void TapUc4Encoder8(GestureRig& t, std::size_t controllerIx) {
+    t.Send(controllerIx, Uc4EncoderPush(8, true));
+    t.Send(controllerIx, Uc4EncoderPush(8, false));
 }
 
-// The presets' rows, with encoder 7 of the UC4 mapped by hand to Hold Random:
+// The presets' rows, with encoder 8 of the UC4 mapped by hand to Hold Random:
 // on only while it is down.
-void MapUc4Encoder7ToHoldRandom(GestureRig& t, const std::vector<std::string>& ids, std::size_t controllerIx) {
-    const synth::MidiControlAddress encoder7{.channel = 0, .cc = 6, .type = synth::MidiControlType::Note};
+void MapUc4Encoder8ToHoldRandom(GestureRig& t, const std::vector<std::string>& ids, std::size_t controllerIx) {
+    const synth::MidiControlAddress encoder8{.channel = 0, .cc = 7, .type = synth::MidiControlType::Note};
     synth::MidiInstrumentConfig instrument = InstrumentFromPresets(ids);
     std::size_t mapped = 0;
     for (synth::MidiControllerSystemMessageAssociation& button :
          instrument.controllers[controllerIx].config.systemMessages) {
-        if (button.control == encoder7) {
+        if (button.control == encoder8) {
             button = synth::MakeUISystemMessageAssociation(
                 {.label = {}, .message = synth::UISystemMessage::HoldRandom}, 0);
-            button.control = encoder7;
+            button.control = encoder8;
             ++mapped;
         }
     }
@@ -1861,22 +1857,22 @@ void MapUc4Encoder7ToHoldRandom(GestureRig& t, const std::vector<std::string>& i
     t.rig.RunBlocks(kSettleBlocks);
 }
 
-// A push of the UC4's encoder 7 switches Random Hold on, and it stays on when
+// A push of the UC4's encoder 8 switches Random Hold on, and it stays on when
 // the encoder is let go: a Twister push randomizes its knob and opens nothing,
-// until encoder 7 is pushed again.
-TEST_CASE(uc4_encoder_7_switches_random_hold) {
+// until encoder 8 is pushed again.
+TEST_CASE(uc4_encoder_8_switches_random_hold) {
     GestureRig t("uc4_random_hold", {"froggers.twister", "froggers.faderfox.uc4"});
     t.ShowKnobPage();
     synth_froggers::FroggersApp& app = t.rig.Application();
     const auto pushKnob = [&] { PushTwisterEncoder(t.rig, 0, 0); };
     const float was = t.Knob(0).SceneCenter(0);
-    TapUc4Encoder7(t, 1);
+    TapUc4Encoder8(t, 1);
     REQUIRE_TRUE(t.Manager().RandomHeld());
     pushKnob();
     REQUIRE_TRUE(app.DrillLevel() == 0);
     const float drawn = t.Knob(0).SceneCenter(0);
     REQUIRE_TRUE(drawn != was);
-    TapUc4Encoder7(t, 1);
+    TapUc4Encoder8(t, 1);
     REQUIRE_TRUE(!t.Manager().RandomHeld());
     pushKnob();
     REQUIRE_TRUE(app.DrillLevel() == 1);
@@ -1889,12 +1885,12 @@ TEST_CASE(a_push_does_what_random_hold_said_when_it_was_made) {
     const std::vector<std::string> ids = {"froggers.twister", "froggers.faderfox.uc4"};
     for (const bool heldAtPush : {true, false}) {
         GestureRig t(heldAtPush ? "push_then_let_go" : "push_then_hold", ids);
-        MapUc4Encoder7ToHoldRandom(t, ids, 1);
+        MapUc4Encoder8ToHoldRandom(t, ids, 1);
         t.ShowKnobPage();
         const float was = t.Knob(0).SceneCenter(0);
-        if (heldAtPush) t.Send(1, Uc4EncoderPush(7, true));
+        if (heldAtPush) t.Send(1, Uc4EncoderPush(8, true));
         t.rig.SendMidi(0, synth::BasicMidi::CC(0, 1, 0, 127));
-        t.rig.SendMidi(1, Uc4EncoderPush(7, !heldAtPush));
+        t.rig.SendMidi(1, Uc4EncoderPush(8, !heldAtPush));
         t.rig.RunBlocks(kSettleBlocks);
         REQUIRE_TRUE(t.Manager().RandomHeld() == !heldAtPush);
         REQUIRE_TRUE((t.Knob(0).SceneCenter(0) != was) == heldAtPush);
@@ -1966,9 +1962,9 @@ TEST_CASE(a_random_hold_press_is_recorded_and_the_button_is_not) {
     t.Send(0, Uc4Green(1, true));
     t.Send(0, Uc4Green(1, false));
     REQUIRE_TRUE(t.Manager().GestureRecording(56));
-    TapUc4Encoder7(t, 0);
+    TapUc4Encoder8(t, 0);
     t.Press(synth_froggers::FroggersActions::kEncoderPress, "0");
-    TapUc4Encoder7(t, 0);
+    TapUc4Encoder8(t, 0);
     REQUIRE_TRUE(knob.SceneCenter(0) == base);
     const float recorded = knob.GestureValue(0, 56);
     REQUIRE_TRUE(knob.GestureActive(0, 56) && recorded != base);
@@ -2022,7 +2018,7 @@ TEST_CASE(a_recorded_random_hold_press_silences_the_patchs_deeper_modulation) {
         REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 3);
         t.Send(0, Uc4Green(1, true));
         t.Send(0, Uc4Green(1, false));
-        TapUc4Encoder7(t, 0);
+        TapUc4Encoder8(t, 0);
         for (int press = 0; press < 40; ++press) {
             t.Press(action, action == FroggersActions::kEncoderPress ? "0" : "1");
             REQUIRE_TRUE(PatchDepthsLeftSounding(knob, 56) == 0);
@@ -2030,22 +2026,48 @@ TEST_CASE(a_recorded_random_hold_press_silences_the_patchs_deeper_modulation) {
     }
 }
 
-TEST_CASE(uc4_encoder_5_deletes_the_next_button) {
+// The horizontal fader is the scene blend and no gesture. Encoders 5 and
+// 8 are the only pushes with a job: the others start no recording, hold nothing
+// and leave a written gesture alone.
+TEST_CASE(uc4_horizontal_fader_blends_scenes_and_other_pushes_do_nothing) {
+    GestureRig t("uc4_scene_fader", kUc4Only);
+    t.Knob(0).SetGestureActive(0, 55, true);
+    t.Knob(0).SetGestureActive(0, 57, true);
+    for (const int position : {127, 64, 0}) {
+        t.Send(0, Uc4Fader(9, static_cast<std::uint8_t>(position)));
+        REQUIRE_TRUE(NearlyEqual(t.Manager().Scene().blend, static_cast<float>(position) / 127.0f));
+        REQUIRE_TRUE(t.Manager().GestureValue(55) == 0.0f);
+    }
+    for (const std::size_t encoder : {1, 2, 3, 4, 6, 7}) {
+        t.Send(0, Uc4EncoderPush(encoder, true));
+        REQUIRE_TRUE(!t.Manager().RandomHeld());
+        REQUIRE_TRUE(t.Manager().RecordingGestures() == 0);
+        t.Send(0, Uc4Green(2, true));
+        REQUIRE_TRUE(t.Manager().GestureRecording(57));
+        t.Send(0, Uc4Green(2, false));
+        t.Send(0, Uc4Green(2, true));
+        t.Send(0, Uc4Green(2, false));
+        REQUIRE_TRUE(t.Manager().RecordingGestures() == 0);
+        t.Send(0, Uc4EncoderPush(encoder, false));
+    }
+}
+
+TEST_CASE(uc4_encoder_5_deletes_while_held) {
     GestureRig t("uc4_clear", kUc4Only);
-    for (const std::size_t gestureIx : {55, 56, 57}) {
+    for (const std::size_t gestureIx : {56, 57, 58}) {
         t.Knob(0).SetGestureActive(0, gestureIx, true);
     }
     t.Send(0, Uc4EncoderPush(5, true));
-    t.Send(0, Uc4EncoderPush(8, true));
-    t.Send(0, Uc4EncoderPush(8, false));
-    t.Send(0, Uc4Green(1, true));
-    t.Send(0, Uc4Green(1, false));
+    for (const std::size_t button : {1, 2}) {
+        t.Send(0, Uc4Green(button, true));
+        t.Send(0, Uc4Green(button, false));
+    }
     t.Send(0, Uc4EncoderPush(5, false));
-    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 57);
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 58);
     // Let go, a button records again instead of deleting.
-    t.Send(0, Uc4Green(2, true));
-    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 57);
-    REQUIRE_TRUE(t.Manager().GestureRecording(57));
+    t.Send(0, Uc4Green(3, true));
+    REQUIRE_TRUE(t.Manager().GesturesInUse() == synth::GestureMask{1} << 58);
+    REQUIRE_TRUE(t.Manager().GestureRecording(58));
 }
 
 // Every green button is the gesture of the fader above it, and is sent its own
@@ -2376,12 +2398,13 @@ TEST_CASE(held_buttons_cannot_stick) {
         REQUIRE_TRUE(!synth::MakeUISystemMessageAssociation(choice).release.has_value());
     }
 
-    GestureRig t("gesture_buttons_stick", kUc4Only);
-    MapUc4Encoder7ToHoldRandom(t, kUc4Only, 0);
+    const std::vector<std::string> ids = {"froggers.faderfox.uc4", "froggers.launchpad.minimk3"};
+    GestureRig t("gesture_buttons_stick", ids);
+    MapUc4Encoder8ToHoldRandom(t, ids, 0);
     t.Knob(0).SetGestureActive(0, 3, true);
     t.Send(0, Uc4Green(1, true));
-    t.Send(0, Uc4EncoderPush(5, true));
-    t.Send(0, Uc4EncoderPush(7, true));
+    t.Send(1, MiniColumn(kStopSoloMuteRow, true));
+    t.Send(0, Uc4EncoderPush(8, true));
     REQUIRE_TRUE(t.Manager().GestureRecording(56) && t.Manager().RandomHeld());
     t.rig.InstallInstrumentForTest(InstrumentFromPresets(kMiniOnly));
     t.rig.RunBlocks(kSettleBlocks);

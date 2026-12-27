@@ -46,7 +46,7 @@ One written-gestures mask is published with the rest of the UI state. A pad is d
 
 ## D4. Gesture numbers
 
-Pads are numbered from the top left, 0 to 63. The UC4 uses 56 to 63 for its vertical faders and 55 for the horizontal one, alone as well as in the stack. One set of numbers means there is one UC4 preset rather than two, and a patch made with the UC4 alone plays the same in the stack.
+Pads are numbered from the top left, 0 to 63. The UC4 uses 56 to 63 for its vertical faders, alone as well as in the stack. Its horizontal fader is the scene blend (R17). One set of numbers means there is one UC4 preset rather than two, and a patch made with the UC4 alone plays the same in the stack.
 
 ## D5. A stack is a list of presets
 

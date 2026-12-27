@@ -24,6 +24,8 @@ A player gets eight gestures, reached only by building rows by hand. The Launchp
 | R14 | 2026-12-23 | "reset should stop loops if they're playing but not delete them", then, on how a stopped loop starts again, "the speed knob, why would this be different at all from before?" and "it also has to move the speed knob into the stop notch" |
 | R15 | 2026-12-24 | "if i rolled the dice a level down, i should be resetting that at the level above it", then, naming the button, "i meant reset page": Reset Page in a modulation view also clears the level below. On rerolls from the page keeping second-level depths: "yes that makes sense" |
 | R16 | 2026-12-24 | On the UC4 record buttons ignoring a hold ("i was holding them, that's right"): "i'd like for a hold to work on those encoders too". Refines R3 and R5: a tap still starts and stops; a press during which a knob is turned ends its recording when let go. The green buttons are the same job, so they do it too |
+| R17 | 2026-12-26 | "oh ui'm dumb the horizontal slider on the faderfox was supposed to be for scene slider not another gesture, please change the preset to that (and on diegostack). then the only preset encoder push can be encoder 8 as random hold (toggle)". The horizontal fader blends scenes, encoder 8 switches Random Hold (random-hold R16) and no other push but 5 (R18) has a job. Replaces R3, R5, R6 and R16 where they concern the horizontal fader and encoder push 8 |
+| R18 | 2026-12-26 | "bring back encoder 5 for deleting gestures (hold not toggle, right?)". It deletes while held, as in R5 |
 
 R1 rules out the original brief's first step, loading 8-gesture patches with their gestures, and its fixture.
 

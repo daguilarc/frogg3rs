@@ -767,25 +767,26 @@ are left alone.
 
 ### Faderfox UC4
 
-Each fader moves a gesture, and the button below it records that gesture.
+Each vertical fader moves a gesture, and the button below it records that gesture. The horizontal fader blends the scenes.
 
 | Control | Job |
 |---|---|
 | Vertical faders 1 to 8 | How far gestures 56 to 63 are pushed |
-| Horizontal fader | How far gesture 55 is pushed |
+| Horizontal fader | Scene blend, from Scene 1 to Scene 2 |
 | Green buttons 1 to 8 | Record the gesture of the fader above: hold, or tap to start and tap to stop |
-| Push encoder 8 | Record the horizontal fader's gesture, the same way |
-| Hold encoder 5 pushed | Delete: press a green button, or encoder 8, to empty its gesture |
-| Push encoder 7 | Switch Random Hold on, and again to switch it off. While it is on, press knobs on screen or on another controller to randomize them |
+| Hold encoder 5 pushed | Delete: press a green button to empty its gesture |
+| Push encoder 8 | Switch Random Hold on, and again to switch it off. While it is on, press knobs on screen or on another controller to randomize them |
 
 To record, hold a green button, turn knobs on screen or on another controller, and let go. Or tap the button,
-turn the knobs, and tap it again. A row added before holding worked only taps; press its **Restore** button. The
-fader can be anywhere while you record. The encoders' turns and the other encoder pushes are left unmapped.
+turn the knobs, and tap it again. The fader can be anywhere while you record. The encoders' turns and the other
+encoder pushes are left unmapped.
+
+A row added from an earlier version keeps its old mappings; press its **Restore** button to get these.
 
 The UC4's own **Shift** and **Edit** keys send no MIDI, so they cannot be mapped. The preset expects the factory
 settings of setup 01, with group 1 selected for the encoders and for the faders and buttons. Holding Shift and
 pressing a green button picks another fader group, and the vertical faders and green buttons then do nothing here;
-holding Shift and pushing an encoder picks another encoder group, and pushes 5, 7 and 8 then do nothing here. Hold
+holding Shift and pushing an encoder picks another encoder group, and pushes 5 and 8 then do nothing here. Hold
 Shift and press the first green button, or push encoder 1, to return to group 1. A green button's light follows your finger with the factory setting; to have it stay lit while recording, set that
 button's display scale to **EXt** in the unit's edit mode.
 
@@ -807,13 +808,13 @@ The MIDI Fighter Twister, the Launchpad Mini MK3 and the Faderfox UC4 together. 
 bound to its own device; the row of a device that is not connected reads "(none)" until its ports are bound. A device that already has a row from the same preset keeps it, and no second one is
 added. Afterwards they are ordinary rows: each can be edited, restored, renamed or deleted alone.
 
-Hold a pad, a green button or encoder 8 on the UC4, and turn the Twister's knobs to record. The UC4's vertical faders and the
-Launchpad's bottom row are the same eight gestures, column for column, and the horizontal fader is the last pad
-of the row above. The pad switches such a gesture fully on or off, and the fader takes over again when it is
-next moved.
+Hold a pad, or a green button on the UC4, and turn the Twister's knobs to record. The UC4's vertical faders and the
+Launchpad's bottom row are the same eight gestures, column for column. The pad switches such a gesture fully on or off, and the fader takes over again when it is
+next moved. The UC4's
+horizontal fader blends the scenes.
 
-Push encoder 7 of the UC4 to switch Random Hold on, push the Twister's knobs to randomize them one at a time, and push
-encoder 7 again to switch it off. To put that in a gesture, tap a green button first, and tap it again when you are
+Push encoder 8 of the UC4 to switch Random Hold on, push the Twister's knobs to randomize them one at a time, and push
+encoder 8 again to switch it off. To put that in a gesture, tap a green button first, and tap it again when you are
 done.
 
 ### Saving

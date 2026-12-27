@@ -23,6 +23,7 @@ A player can reroll a page or the whole patch, but not one knob. Rerolling one k
 | R13 | 2026-12-24 | "why not just let the knobs turn when the button is on?"; when told a turn while pushing would move the new value slightly: "that's not even a real cost. yes, do it" |
 | R14 | 2026-12-24 | On the UC4's encoder 7: "it shouldnt be a push and hold, it should work like shift+crispy" |
 | R15 | 2026-12-25 | On a page button under Random Hold also redrawing the page's modulation (P7): "i like random hold plus page button being like randomize all but only for that page, it fills the one big hole in randomization we had" |
+| R16 | 2026-12-26 | On the UC4 preset, moving it from encoder 7: "the only preset encoder push can be encoder 8 as random hold (toggle)". The whole ruling is R17 in `sixty-four-gestures/proposal.md` |
 
 ## Approved with the plan (R11)
 

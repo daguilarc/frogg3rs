@@ -39,9 +39,7 @@ Values go through `HandleSetAbsolute`, which joins a recording gesture and write
 |---|---|
 | Twister | No side button. Under Shift, every encoder push but Crunchy's |
 | Launchpad Mini | Nothing: 64 pads, 8 in the column and 8 in the top row all have jobs |
-| UC4 | Encoder pushes 1, 2, 3, 4, 6 and 7 |
-
-Push 7 is by push 8, which records. Push 6 is by push 5, which deletes.
+| UC4 | Every encoder push but 5, which deletes. It is on push 8 (R16) |
 
 ## D7. Colours
 

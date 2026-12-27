@@ -15,6 +15,7 @@ The consumer is a player with one or more of the three controllers, and a host t
 - [x] 1.11 Crispy counts drawn around two, banks and loops apart (R13).
 - [x] 1.12 Reset stops recorded loops at their Speed knob (R14).
 - [x] 1.13 A held record button ends its recording when let go (R16).
+- [x] 1.14 The UC4's horizontal fader blends scenes, encoder 8 switches Random Hold and encoder 5 deletes while held (R17, R18). Check: the fader sets the blend and moves no gesture, and the other pushes do nothing. Not tried on a UC4.
 
 ## Measured
 
