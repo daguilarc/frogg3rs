@@ -1078,7 +1078,8 @@ through Filter 1. The mix is linear, and differences in phase can reduce level i
 Defaults to fully filtered.
 
 **Comb delay** (slot 5) — a pure delay ahead of the comb, 1–100 ms. Shifts the comb's attack without
-changing its tuning. The available delay is bounded by the buffer at the current sample rate.
+changing its tuning. The available delay is bounded by the buffer at the current sample rate. The time
+glides to a new setting over about 20 ms, so turning or modulating it bends the pitch rather than clicking.
 
 **Comb tune** (slot 6) — the comb's ringing pitch, 100 Hz–10 kHz at the middle-C reference. It follows
 the shared VCO pitch reference one octave per octave. Tuning beyond the delay buffer's range stops
@@ -1278,9 +1279,9 @@ feedback saturator, for more obvious saturation on the tail as it is raised.
 **Grit** (slot 11) — routes the tank's feedback taps through the same bit-scramble/XOR digital
 reorganizer the Drive page uses, adding digital grit to the tail. Off at 0.
 
-**Tilt** (slot 12) — a bipolar tone control on the final reverb output, crossfading between a
+**Tilt** (slot 12) — a bipolar tone control on the reverb tail, crossfading between a
 darker (lowpass-emphasized) tail and a brighter (highpass-emphasized) tail around a fixed ~1 kHz
-corner. No change at the center default.
+corner. The dry sound keeps its tone. No change at the center default.
 
 **Tuned** (slot 13) — a static offset on the tank's delay-line lengths, up to ±300 samples
 around whatever Room size set, tuning the tank's own resonance by hand. Zero offset at the center

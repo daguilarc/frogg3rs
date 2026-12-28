@@ -518,7 +518,22 @@ public:
         group_->UpdateModValues();
         group_->ProcessSamplePhase1(sampleIndex);
         ApplyFuegoSeam();
+        SmoothPageKnobs();
         group_->ProcessSamplePhase2();
+    }
+
+    // The hardware's own knob smoothing: a one-pole at 1000 Hz
+    // (src/core/RuntimeParam.hpp), so a knob gets 63% of the way to a new value
+    // in 0.16 ms at any rate. ProcessSample() applies it and passes knobs
+    // through until this is called. ProcessEngineSample() needs none: Sheaf's
+    // bridge already low-passes every knob on its way to the engine rate.
+    void ConfigureKnobSmoothing(float sampleRate) {
+        constexpr float kKnobSmoothingHz = 1000.0f;
+        for (auto& bank : knobSmoothers_) {
+            for (dsp::OnePoleLowPass& smoother : bank) smoother.SetAlphaFromNatFreq(kKnobSmoothingHz / sampleRate);
+        }
+        knobSmoothingConfigured_ = true;
+        knobSmoothersStarted_ = false;
     }
 
     void ConfigureEngineRate() { rateSeparated_.Configure(*group_); }
@@ -617,6 +632,33 @@ private:
             }
         }
     }
+
+    // Runs after Fuego, whose output jumps even where the knob itself moves
+    // smoothly. The first sample is taken as it is, so nothing glides in.
+    void SmoothPageKnobs() {
+        if (!knobSmoothingConfigured_) return;
+        constexpr std::size_t kVoiceIx = 0;
+        // A one-pole can stop a rounding error short of its target (up to
+        // 2e-6 at 192 kHz), and some knobs have an exact bypass at an end of
+        // their travel.
+        constexpr float kSettled = 1.0e-5f;
+        for (std::size_t bankIx = 0; bankIx < kFroggersPageCount; ++bankIx) {
+            for (std::size_t paramIx = 0; paramIx < kFroggersParamsPerBank; ++paramIx) {
+                synth::Parameter& param = *pageParameters_[bankIx][paramIx];
+                dsp::OnePoleLowPass& smoother = knobSmoothers_[bankIx][paramIx];
+                const float target = param.CachedKnobValue(kVoiceIx);
+                if (!knobSmoothersStarted_ || std::fabs(smoother.Process(target) - target) < kSettled) {
+                    smoother.output = target;
+                }
+                param.ReplaceCachedKnobValue(kVoiceIx, smoother.output);
+            }
+        }
+        knobSmoothersStarted_ = true;
+    }
+
+    std::array<std::array<dsp::OnePoleLowPass, kFroggersParamsPerBank>, kFroggersPageCount> knobSmoothers_{};
+    bool knobSmoothingConfigured_ = false;
+    bool knobSmoothersStarted_ = false;
 
     synth::ParameterManager* manager_ = nullptr;
     synth::ParameterGroup* group_ = nullptr;

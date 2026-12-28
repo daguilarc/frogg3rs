@@ -63,7 +63,7 @@ mean of the three VCO pitch controls in semitones, relative to middle C (261.6 H
 - **Morph 1** (slot 2) — Continuous low-pass → band-pass → high-pass; default low-pass.
 - **Keytrk 1** (slot 3) — Cutoff tracking, −100% to +100%; centre default is 0%.
 - **Mix 1** (slot 4) — Linear dry → Filter 1, reaching fully filtered at 1; default 1.
-- **Comb delay** (slot 5) — Pure delay ahead of the comb, 1–100 ms, bounded by buffer capacity.
+- **Comb delay** (slot 5) — Pure delay ahead of the comb, 1–100 ms, bounded by buffer capacity; glides over about 20 ms.
 - **Comb tune** (slot 6) — 100 Hz–10 kHz at middle C, tracking the shared reference one octave per octave; bounded by the delay buffer.
 - **Comb FB** (slot 7) — Comb feedback, zero at centre, up to ±0.95; farther from centre rings longer.
 - **Comb LP** (slot 8) — Loop low-pass, from four times tracked tune up to 20 kHz, with the lower end bounded at 20 kHz.
@@ -104,7 +104,7 @@ mean of the three VCO pitch controls in semitones, relative to middle C (261.6 H
 - **Hold** (slot 9) — Pushes tank feedback close to self-oscillation without reaching it.
 - **Tank drive** (slot 10) — Pre-gain into the tank's feedback saturator, 0.25×–4×, unity at default.
 - **Grit** (slot 11) — Digital reorganizer (bit-scramble) on the tank's feedback taps; bypass at 0.
-- **Tilt** (slot 12) — Bipolar tone shave on the final output around ~1 kHz; center = no change.
+- **Tilt** (slot 12) — Bipolar tone shave on the reverb tail around ~1 kHz; center = no change.
 - **Tuned** (slot 13) — Static offset on the tank's delay lengths, ±300 samples; center = zero offset.
 
 ## LooP

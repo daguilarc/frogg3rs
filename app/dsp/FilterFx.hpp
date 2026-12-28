@@ -447,6 +447,16 @@ struct FilterFxChain
     float peakMorph = 1.0f;
     OutputLimiter outputLimiter;
 
+    // Comb delay's time in seconds, on its way to where the knob points.
+    // Moving the time moves the point the line is read from, so a time that
+    // jumped made the sound jump. It is the time that glides, not the knob:
+    // the knob is exponential, so for the same glide a drop from its top
+    // would sweep the line about five times as fast.
+    static constexpr float kMinCombDelaySeconds = 0.001f;
+    static constexpr float kMaxCombDelaySeconds = 0.1f;
+    static constexpr float kCombDelayGlideSeconds = 0.02f;
+    OnePoleLowPass combDelaySeconds{0.0f, kMinCombDelaySeconds};
+
     // Audio-thread taps for production-path measurements and headless tests.
     struct StageOutputs { float mainWet = 0, main = 0, comb = 0, peakWet = 0, peak = 0; } outputs;
 
@@ -466,6 +476,18 @@ struct FilterFxChain
     {
         outputLimiter.Configure(sampleRate, kFilterOutputLimiterThreshold, kFilterOutputLimiterCeiling,
             kFilterOutputLimiterAttackSeconds, kFilterOutputLimiterReleaseSeconds);
+        combDelaySeconds.alpha = 1.0f - std::exp(-1.0f / (kCombDelayGlideSeconds * sampleRate));
+    }
+
+    // Called once per sample. The line's length caps the time at high rates,
+    // and caps the glide too: a move to a higher rate can leave it past the
+    // new end, and a read from there is outside the line.
+    void GlideCombDelay(float knob01, float sampleRate)
+    {
+        const float longest = static_cast<float>(PureDelay::kSize - 1) / sampleRate;
+        const float target = std::min(ExpMapCompute(kMinCombDelaySeconds, kMaxCombDelaySeconds, knob01), longest);
+        combDelaySeconds.output = std::min(combDelaySeconds.Process(target), longest);
+        pureDelay.SetDelaySeconds(combDelaySeconds.output, sampleRate);
     }
 
     template <typename Visitor>

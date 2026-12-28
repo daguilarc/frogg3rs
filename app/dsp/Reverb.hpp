@@ -53,10 +53,10 @@
 // Smoothing NOT ported: FroggersEngine.hpp reads every one of these seven
 // knobs through a RuntimeParam (a one-pole smoothing filter on the raw
 // 0..1 target, to avoid zipper noise on knob movement) before using the
-// value. That smoothing is parameter-model infrastructure, not DSP, and
-// per this port's established convention (see Vco.hpp, FilterFx.hpp) is
-// owned by Sheaf's parameter model -- callers of this unit pass already-
-// resolved 0..1 knob values per sample.
+// value. That smoothing belongs to the parameter model, not DSP, per this
+// port's established convention (see Drive.hpp's own note for where it
+// runs) -- callers of this unit pass already-smoothed 0..1 knob values per
+// sample.
 //
 // Density (Reverb slot 7, was Diffusion): no longer a direct passthrough
 // into the tank's cross-feed. The tank's two lines cross-wire at a fixed
@@ -289,7 +289,7 @@ struct Reverb
     // sample and desync the two reads.
     OnePoleLowPass tiltLowPass;
     OnePoleLowPass tiltHighPass;
-    // The tilt is the one post-mix stage that genuinely doubles for stereo:
+    // The tilt is the one post-tank stage that genuinely doubles for stereo:
     // it is a filter, so it carries per-channel recursive state and cannot be
     // shared the way the limiter's linked envelope can. Two extra one-poles
     // per sample, and the honest reason the whole stereo path is not free.
@@ -842,33 +842,26 @@ struct Reverb
         const WetDryGains gains = EqualPowerWetDry(mix, kMinDryLevel);
         const float dryGain = gains.dry;
         const float wetGain = gains.wet;
-        const float mixedL = dryGain * input.l + wetGain * wetL;
-        const float mixedR = dryGain * input.r + wetGain * wetR;
+        const float tailL = wetGain * wetL;
+        const float tailR = wetGain * wetR;
 
-        // (slot 12, Tilt): bipolar post-tank tone shave, applied to
-        // mixedOut BEFORE wetLimiter.Process() below. tiltLowPass/
-        // tiltHighPass share the same fixed corner (kTiltCrossoverHz,
-        // recomputed from `sampleRate` every call, same per-call-argument
-        // idiom modLfoHz's own increment above uses) -- tiltLow is the
-        // direct lowpass tap, tiltHigh is its complement
-        // (`mixedOut - tiltHighPass.Process(mixedOut)`). tiltAmount is 0.0f
-        // EXACTLY at tiltKnob01 == 0.5f (centre), so `tiltAmount * (...)`
-        // is an exact 0.0f multiply and `tilted` equals `mixedOut` bit-for-
-        // bit at the default -- both filters still run every call (so their
-        // state stays live for a knob move mid-tail), but their output is
-        // provably unreachable at centre, the same "still computed, exact
-        // no-op by a zero multiply" idiom modOffset/tunedOffset above use.
+        // (slot 12, Tilt): bipolar tone shave on the tail alone, so the dry
+        // sound keeps its tone at every setting. Both filters share one
+        // fixed corner: tiltLow is the lowpass tap and tiltHigh its
+        // complement. tiltAmount is exactly 0.0f at the knob's centre, so
+        // the tail passes unchanged there. The filters still run, which
+        // keeps them live for a knob move mid-tail.
         tiltLowPass.SetAlphaFromNatFreq(kTiltCrossoverHz / sampleRate);
         tiltHighPass.SetAlphaFromNatFreq(kTiltCrossoverHz / sampleRate);
         tiltLowPassR.SetAlphaFromNatFreq(kTiltCrossoverHz / sampleRate);
         tiltHighPassR.SetAlphaFromNatFreq(kTiltCrossoverHz / sampleRate);
         const float tiltAmount = tiltKnob01 - 0.5f;  // -0.5 (darkest) .. 0 (centre) .. 0.5 (brightest)
-        const float tiltLowL = tiltLowPass.Process(mixedL);
-        const float tiltHighL = mixedL - tiltHighPass.Process(mixedL);
-        const float tiltedL = mixedL + tiltAmount * (tiltHighL - tiltLowL) * kTiltDepth;
-        const float tiltLowR = tiltLowPassR.Process(mixedR);
-        const float tiltHighR = mixedR - tiltHighPassR.Process(mixedR);
-        const float tiltedR = mixedR + tiltAmount * (tiltHighR - tiltLowR) * kTiltDepth;
+        const float tiltLowL = tiltLowPass.Process(tailL);
+        const float tiltHighL = tailL - tiltHighPass.Process(tailL);
+        const float tiltedL = tailL + tiltAmount * (tiltHighL - tiltLowL) * kTiltDepth;
+        const float tiltLowR = tiltLowPassR.Process(tailR);
+        const float tiltHighR = tailR - tiltHighPassR.Process(tailR);
+        const float tiltedR = tailR + tiltAmount * (tiltHighR - tiltLowR) * kTiltDepth;
 
         // Applied to the fully mixed dry/wet output, AFTER both
         // tanks (`lineA`/`lineB` already written above) and AFTER the mix
@@ -876,10 +869,9 @@ struct Reverb
         // untouched, so Hold keeps sustaining exactly as before; this only bounds the
         // LEVEL that escapes this stage toward the master limiter. See this
         // file's header comment (above the struct) for the tuning and its
-        // measurement. Applied to `tilted` (== `mixedOut` exactly
-        // at Tilt's centre default) rather than `mixedOut` directly --
-        // MEASURED against the brightest Tilt setting.
-        return wetLimiter.Process(StereoSample{tiltedL, tiltedR});
+        // measurement. The dry sound joins the tilted tail before it, so
+        // the bound holds on the sum at every Tilt setting.
+        return wetLimiter.Process(StereoSample{dryGain * input.l + tiltedL, dryGain * input.r + tiltedR});
     }
 };
 

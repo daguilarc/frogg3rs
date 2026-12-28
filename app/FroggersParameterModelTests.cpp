@@ -462,6 +462,63 @@ TEST_CASE(fuego_seam_transform_reaches_cached_knob_value_matching_dsp_stack) {
     REQUIRE_TRUE(std::fabs(page0.CachedKnobValue(0) - rawPage0) > 1e-3f);
 }
 
+// The browser's knob smoothing: a jump follows a 1000 Hz one-pole between the
+// two values Fuego gives, in the same time at every rate. A smoother placed
+// ahead of Fuego, or one with a fixed coefficient, leaves that curve.
+TEST_CASE(knob_smoothing_follows_the_hardwares_curve_after_fuego_at_every_rate) {
+    for (const float rate : {44100.0f, 48000.0f, 96000.0f, 192000.0f}) {
+        synth::ParameterManager manager;
+        synth_froggers::FroggersParameterModel model;
+        model.Init(manager);
+        // Sheaf's own knob-turn smoothing off, so the knob itself jumps.
+        model.Group().ConfigureProcessingTiming(synth::ParameterProcessingTiming{
+            .processLiteAlpha = 1.0f, .targetComputeIntervalSamples = 1, .uiDisplayCenterAlpha = 1.0f,
+            .uiDisplaySpreadAlpha = 1.0f, .targetCenterAlpha = 1.0f});
+        model.ConfigureKnobSmoothing(rate);
+        synth::Parameter& knob = model.PageParameter(synth_froggers::FroggersBankId::Drive, 5);
+        model.Crunchy().SceneCenter(0) = 0.6f;
+        const auto fuegoized = [&](float raw) {
+            return synth_froggers::dsp::FuegoStack::ApplyMusicalRow(
+                raw, 0.6f, 0.0f, /*row=*/5, static_cast<uint8_t>(synth_froggers::kFroggersCrispySlot));
+        };
+        std::uint64_t sample = 0;
+        const auto settle = [&](float raw) {
+            knob.SceneCenter(0) = raw;
+            for (int i = 0; i < 2000; ++i) model.ProcessSample(sample++);
+        };
+        settle(0.2f);
+        const float from = knob.CachedKnobValue(0), to = fuegoized(0.8f);
+        REQUIRE_TRUE(from == fuegoized(knob.GetRaw(0)));
+        REQUIRE_TRUE(std::fabs(to - from) > 0.3f);
+
+        knob.SceneCenter(0) = 0.8f;
+        int waited = 0;
+        do { model.ProcessSample(sample++); } while (knob.CachedKnobValue(0) == from && ++waited < 8);
+        REQUIRE_TRUE(waited < 8);
+        for (int k = 1; k <= 40; ++k) {
+            const float expected = to + (from - to) * std::exp(-2.0f * static_cast<float>(M_PI) * 1000.0f * k / rate);
+            REQUIRE_NEAR(knob.CachedKnobValue(0), expected, 1.0e-3f);
+            model.ProcessSample(sample++);
+        }
+        // It lands exactly, so a knob's exact bypass at an end still holds.
+        model.Crunchy().SceneCenter(0) = 0.0f;
+        for (int step = 1; step < 50; ++step) {
+            settle(0.02f * step);
+            REQUIRE_TRUE(knob.CachedKnobValue(0) == knob.GetRaw(0));
+        }
+        settle(1.0f);
+        REQUIRE_TRUE(knob.CachedKnobValue(0) == 1.0f);
+        settle(0.0f);
+        REQUIRE_TRUE(knob.CachedKnobValue(0) == 0.0f);
+
+        // A fresh start takes the knob as it stands.
+        knob.SceneCenter(0) = 1.0f;
+        model.ConfigureKnobSmoothing(rate);
+        model.ProcessSample(sample++);
+        REQUIRE_TRUE(knob.CachedKnobValue(0) == knob.GetRaw(0));
+    }
+}
+
 TEST_CASE(crispy_sweep_changes_sibling_parameters_on_its_own_bank_only) {
     synth::ParameterManager manager;
     synth_froggers::FroggersParameterModel model;

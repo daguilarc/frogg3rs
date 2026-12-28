@@ -448,6 +448,7 @@ test-browser-host-rate: $(BROWSER_HOST_RATE_TEST_BIN) $(BROWSER_HOST_RATE_ROUTIN
 	$(BROWSER_HOST_RATE_TEST_BIN)
 	$(BROWSER_HOST_RATE_ROUTING_BIN) patch_change_still_reaches_dsp_while_transport_stopped
 	$(BROWSER_HOST_RATE_ROUTING_BIN) free_running_modulation_source_holds_while_stopped_with_positive_control
+	$(BROWSER_HOST_RATE_ROUTING_BIN) a_jumping_modulation_source_never_moves_a_knob_in_one_sample
 
 # --- CPU benchmark --------------------------------------------------------
 # A measurement, run by hand with nothing else running, so `test` leaves it

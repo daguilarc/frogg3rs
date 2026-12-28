@@ -3190,6 +3190,59 @@ TEST_CASE(pure_delay_integer_delay_is_exact) {
     REQUIRE_NEAR(last, 6.0f, 1e-5);  // i=9 reads back i=6
 }
 
+// A jump of the Comb delay knob bends the pitch for a moment instead of
+// cutting the sound. The control feeds the line the new time at once.
+TEST_CASE(comb_delay_glides_to_a_new_time_without_a_jump_in_the_sound) {
+    for (const float sr : {48000.0f, 192000.0f}) {
+        const auto largestStep = [&](float from, float to, bool glides) {
+            dsp::FilterFxChain chain;
+            chain.Configure(sr);
+            const auto set = [&](float knob) {
+                if (glides) chain.GlideCombDelay(knob, sr);
+                else chain.pureDelay.SetDelaySeconds(dsp::ExpMapCompute(0.001f, 0.1f, knob), sr);
+            };
+            const int jump = static_cast<int>(0.3f * sr);
+            float previous = 0.0f, step = 0.0f;
+            for (int i = 0; i < 2 * jump; ++i) {
+                set(i < jump ? from : to);
+                const float y = chain.pureDelay.Process(0.3f * std::sin(2.0f * static_cast<float>(M_PI) * 110.0f * i / sr));
+                if (i >= jump) step = std::max(step, std::fabs(y - previous));
+                previous = y;
+            }
+            const float arrived = dsp::ExpMapCompute(0.001f, 0.1f, to) * sr;
+            REQUIRE_NEAR(chain.pureDelay.delaySamples, arrived, 0.01f * arrived);
+            return step;
+        };
+        // The tone's own largest step. The time moves at most 99 ms / 20 ms, or
+        // 4.95 seconds a second, so the line is read at most 5.95 times as fast.
+        const float own = 0.3f * 2.0f * static_cast<float>(M_PI) * 110.0f / sr;
+        for (const auto& [from, to] : {std::pair{0.2f, 0.6f}, std::pair{0.0f, 1.0f}, std::pair{1.0f, 0.0f}}) {
+            const float gliding = largestStep(from, to, true), jumping = largestStep(from, to, false);
+            std::cout << "  [comb-glide] " << sr << " Hz, " << from << " to " << to << ": gliding " << gliding / own
+                      << " of the tone's own step, jumping " << jumping / own << "\n";
+            REQUIRE_TRUE(gliding <= 6.0f * own);
+            REQUIRE_TRUE(jumping > 6.0f * own);
+        }
+    }
+
+    // A device that moves to 96 kHz doubles the engine's rate, and the longest
+    // time no longer fits the line. The read must stay inside it.
+    dsp::FilterFxChain chain;
+    float previous = 0.0f, step = 0.0f;
+    const float own = 0.3f * 2.0f * static_cast<float>(M_PI) * 110.0f / 384000.0f;
+    for (const float sr : {192000.0f, 384000.0f}) {
+        chain.Configure(sr);
+        for (int i = 0; i < static_cast<int>(sr); ++i) {
+            chain.GlideCombDelay(1.0f, sr);
+            REQUIRE_TRUE(chain.pureDelay.delaySamples < static_cast<float>(dsp::PureDelay::kSize));
+            const float y = chain.pureDelay.Process(0.3f * std::sin(2.0f * static_cast<float>(M_PI) * 110.0f * i / sr));
+            if (sr == 384000.0f && i > static_cast<int>(0.5f * sr)) step = std::max(step, std::fabs(y - previous));
+            previous = y;
+        }
+    }
+    REQUIRE_TRUE(step > 0.5f * own && step < 2.0f * own);
+}
+
 TEST_CASE(pure_delay_fractional_delay_interpolates) {
     dsp::PureDelay delay;
     delay.delaySamples = 2.5f;
@@ -3782,6 +3835,49 @@ TEST_CASE(reverb_tilt_never_raises_the_post_limiter_peak_above_the_stage_ceiling
     REQUIRE_TRUE(worstPeak <= dsp::kStageCeiling + 1.0e-4f);            // ...and NO tilt position exceeds it.
 }
 
+// Tilt colours the tail and nothing else. With Send closed the page returns
+// its input through the limiter, whatever Tilt says; with only a tail left it
+// must still darken and brighten.
+TEST_CASE(reverb_tilt_colours_the_tail_and_leaves_the_dry_sound_alone) {
+    const float sr = 48000.0f;
+    constexpr int kFed = 12000;
+    const auto render = [&](float tilt, float send) {
+        dsp::Reverb rv;
+        rv.Configure(sr);
+        std::uint32_t lcg = 20261227u;
+        std::vector<float> out;
+        for (int i = 0; i < 2 * kFed; ++i) {
+            const float x = i < kFed ? 0.2f * NextLcgBipolarSample(lcg) : 0.0f;
+            out.push_back(rv.Process(dsp::StereoSample{x, x}, /*mixKnob01=*/1.0f, /*sizeKnob01=*/0.5f,
+                                     /*decayKnob01=*/0.9f, /*preKnob01=*/0.0f, /*dampKnob01=*/0.0f,
+                                     /*widthKnob01=*/0.5f, /*densityKnob01=*/0.0f, sr, /*modDepthKnob01=*/0.0f,
+                                     /*holdKnob01=*/0.0f, /*modRateKnob01=*/0.5f, /*tankDriveKnob01=*/0.5f,
+                                     /*gritKnob01=*/0.0f, tilt, /*tunedKnob01=*/0.5f, send).l);
+        }
+        return out;
+    };
+    const std::vector<float> dry = render(0.5f, 0.0f);
+    REQUIRE_TRUE(*std::max_element(dry.begin(), dry.end()) > 0.1f);
+    REQUIRE_TRUE(render(0.0f, 0.0f) == dry);
+    REQUIRE_TRUE(render(1.0f, 0.0f) == dry);
+
+    // Brightness: the energy of sample-to-sample change over the energy itself.
+    const auto brightness = [&](float tilt) {
+        const std::vector<float> y = render(tilt, 1.0f);
+        double change = 0.0, energy = 0.0;
+        for (std::size_t i = kFed + 1; i < y.size(); ++i) {
+            change += (y[i] - y[i - 1]) * (y[i] - y[i - 1]);
+            energy += y[i] * y[i];
+        }
+        REQUIRE_TRUE(energy > 1.0e-3);
+        return change / energy;
+    };
+    const double dark = brightness(0.0f), centre = brightness(0.5f), bright = brightness(1.0f);
+    std::cout << "  [tilt-tail] brightness dark=" << dark << " centre=" << centre << " bright=" << bright << "\n";
+    REQUIRE_TRUE(bright > 1.1 * centre);
+    REQUIRE_TRUE(centre > 1.1 * dark);
+}
+
 TEST_CASE(reverb_tuned_sweeps_never_raise_the_peak_above_the_stage_ceiling) {
     const float sr = 48000.0f;
 
@@ -4059,21 +4155,10 @@ TEST_CASE(reverb_tank_stays_bounded_under_sustained_overdrive_at_max_decay_and_h
     // dampFilter.output and wetL/wetR -- but not the rest of
     // StateMagnitude()'s scan any more.
     const float tankBound = std::fabs(kOverdriveInput) + fb;
-    // Process()'s Tilt stage runs on `mixedL`/`mixedR` (dry*cos(theta) +
-    // wet*sin(theta), dsp::kMinDryLevel's own comment, Limiter.hpp) and
-    // tiltLowPass.output/tiltHighPass.output -- both included in
-    // StateMagnitude()'s scan -- are each a one-pole output of THAT signal,
-    // so they inherit mixedL/mixedR's own bound, not the tank's. Wet/dry's
-    // equal-power crossfade leaves a dry floor even at mix == 1.0 (this
-    // stage's own fully-wet pin above), so mixedL now carries a direct,
-    // unsaturated slice of `input` -- at this test's overdrive level, past
-    // what the tank alone would ever pass. dryGain and wetGain always
-    // satisfy dryGain^2 + wetGain^2 == 1 (the crossfade's own Pythagorean
-    // identity, true at every theta the knob and Send authority can reach,
-    // not only at this test's mix == 1.0), so by Cauchy-Schwarz
-    // `dryGain*|input| + wetGain*tankBound` never exceeds
-    // `sqrt(input^2 + tankBound^2)` regardless of theta -- the tightest
-    // bound this test can state without pinning theta's exact trajectory.
+    // Process()'s Tilt filters run on the wet leg alone, so tiltLowPass and
+    // tiltHighPass stay within wetGain * tankBound. wetLimiter's input is the
+    // dry leg plus the tail, and dryGain^2 + wetGain^2 == 1 at every theta, so
+    // by Cauchy-Schwarz it never exceeds sqrt(input^2 + tankBound^2).
     const float bound = std::sqrt(kOverdriveInput * kOverdriveInput + tankBound * tankBound);
 
     UnsaturatedTankReplica control(sr);

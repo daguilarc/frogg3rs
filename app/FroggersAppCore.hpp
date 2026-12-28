@@ -515,6 +515,8 @@ public:
         });
         if constexpr (kEngineFactor == kOversampledEngineFactor) {
             parameters_.ConfigureEngineRate();
+        } else {
+            parameters_.ConfigureKnobSmoothing(sampleRate_);
         }
         // The ASR gate is not forced permanently on -- it is driven per-sample in
         // ProcessBlock() from the master clock's transport quarter-note
@@ -2081,8 +2083,7 @@ private:
         filterChain_.mainInput.resonance = resonance(knob(1));
         filterChain_.mainInput.blend = 2.0f * knob(2) - 1.0f;
         filterChain_.mainMix = knob(4);
-        filterChain_.pureDelay.SetDelaySeconds(std::min(dsp::ExpMapCompute(0.001f, 0.1f, knob(5)),
-            static_cast<float>(dsp::PureDelay::kSize - 1) / sampleRate_), sampleRate_);
+        filterChain_.GlideCombDelay(knob(5), sampleRate_);
         const float tuneHz = filterChain_.keyTracking.Track(dsp::ExpMapCompute(100.0f, 10000.0f, knob(6)));
         filterChain_.comb.delaySamples = std::clamp(dsp::Comb::GetDelaySamples(tuneHz / sampleRate_),
             1.0f, static_cast<float>(dsp::Comb::kSize - 1));

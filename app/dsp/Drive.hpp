@@ -55,9 +55,10 @@
 //
 // Smoothing NOT ported: the same convention as Reverb.hpp/Vco.hpp --
 // FroggersEngine.hpp reads Drive/Shape/SRR1/SRR2/XOR/BitDepth/Fuzz through
-// RuntimeParam (one-pole knob smoothing); that smoothing is parameter-model
-// infrastructure owned by Sheaf's parameter model, not DSP. Callers here
-// pass already-resolved 0..1 knob values.
+// RuntimeParam (one-pole knob smoothing); that smoothing belongs to the
+// parameter model, not DSP (FroggersParameterModel::ConfigureKnobSmoothing in
+// the browser, Sheaf's RateSeparatedParameters elsewhere). Callers here pass
+// already-smoothed 0..1 knob values.
 //
 // NOT ported (deliberately): Wet/Dry (formerly Blend) and Phase, the
 // original firmware's params 7 and 8. `m_driveParams->GetParam(7)`/

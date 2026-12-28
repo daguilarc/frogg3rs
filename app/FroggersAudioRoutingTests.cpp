@@ -4604,6 +4604,48 @@ TEST_CASE(filter_randomize_all_heavy_drive_uses_the_real_audio_and_modulation_pa
     }
 }
 
+// In the running app a modulated knob does not reach the sound in one sample,
+// whichever way the build smooths it, and Comb delay's time glides on top of
+// that. Random S&H is the source because it jumps.
+TEST_CASE(a_jumping_modulation_source_never_moves_a_knob_in_one_sample) {
+    Rig rig(64, UseScratchRuntimeDataPaths("knob_smoothing_in_the_app"));
+    for (const std::size_t slot : {std::size_t{5}, std::size_t{13}}) {
+        synth::Parameter& knob = rig.Application().Parameters().PageParameter(synth_froggers::FroggersBankId::Filter, slot);
+        synth::Parameter* depth = knob.EnsureModulationDepth(synth_froggers::kModSlotRandomSh1);
+        REQUIRE_TRUE(depth != nullptr);
+        for (std::size_t scene = 0; scene < 2; ++scene) {
+            knob.SceneCenter(scene) = 0.5f;
+            depth->SceneCenter(scene) = 1.0f;
+        }
+    }
+    ApplyPatchNow(rig);
+    rig.StartAt(0);
+    rig.RunBlocks(40);
+    std::vector<float> mix, delay;
+    const dsp::FilterFxChain& chain = rig.Application().TestFilterChain();
+    rig.Application().TestObserveFilterSamples([&] {
+        mix.push_back(chain.peakMix);
+        delay.push_back(chain.pureDelay.delaySamples);
+    });
+    rig.RunBlocks(800);
+    rig.Application().TestObserveFilterSamples({});
+    const float rate = rig.Application().EngineSampleRate();
+    const auto largestMove = [](const std::vector<float>& values, std::size_t span) {
+        float largest = 0.0f;
+        for (std::size_t n = span; n < values.size(); ++n) largest = std::max(largest, std::fabs(values[n] - values[n - span]));
+        return largest;
+    };
+    const float jump = largestMove(mix, static_cast<std::size_t>(0.002f * rate)), inOneSample = largestMove(mix, 1);
+    const float travel = largestMove(delay, static_cast<std::size_t>(0.1f * rate)) / rate, speed = largestMove(delay, 1);
+    std::cout << "  [knob-smoothing] largest jump " << jump << ", largest move in one sample " << inOneSample
+              << "; Comb delay travels " << 1000.0f * travel << " ms at up to " << speed << " samples per sample\n";
+    REQUIRE_TRUE(jump > 0.2f);
+    REQUIRE_TRUE(inOneSample < 0.3f * jump);
+    // 99 ms of travel over a 20 ms glide is 4.95 samples per sample at most.
+    REQUIRE_TRUE(travel > 0.02f);
+    REQUIRE_TRUE(speed < 5.0f);
+}
+
 TEST_CASE(every_filter_target_consumes_its_actual_internal_audio_rate_modulation) {
     using synth_froggers::FroggersBankId;
     const auto make=[&](const std::string& name,std::size_t slot,float depthAmount){
@@ -4624,7 +4666,8 @@ TEST_CASE(every_filter_target_consumes_its_actual_internal_audio_rate_modulation
         }
         auto* depth=model.PageParameter(FroggersBankId::Filter,slot).EnsureModulationDepth(synth_froggers::kModSlotVco1Audio);
         REQUIRE_TRUE(depth!=nullptr);for(std::size_t scene=0;scene<2;++scene)depth->SceneCenter(scene)=depthAmount;
-        ApplyPatchNow(*rig);rig->StartAt(0);rig->RunBlocks(4);rig->ClearOutput();return rig;
+        // Long enough for Comb delay's glide to arrive.
+        ApplyPatchNow(*rig);rig->StartAt(0);rig->RunBlocks(80);rig->ClearOutput();return rig;
     };
     const auto readConsumer=[](const dsp::FilterFxChain& c,std::size_t slot){
         switch(slot){
