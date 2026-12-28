@@ -194,7 +194,7 @@
     "include/synth/ParameterModulation.hpp": "0dfc4238880e9951f262e57e0278167a54382b5f579463fdfbae1cb2f20961ef",
     "src/ParameterModulation.cpp": "c11299771a11e4fdfb462f2f98fc2a07639568e0b30e318a06bde472ae5df771",
     "include/synth/DspFilters.hpp": "0a9a508f2106150d633bbad2fd7dfc93f5df2c8b77108d06b196016e6f1cf829",
-    "../../../../app/FroggersModulation.hpp": "d804bb5705c57ab55429d52726f87dbb376300f25c17fdf0a57fd80c027ef1bd",
+    "../../../../app/FroggersModulation.hpp": "6a66fe2fc59daca51c07e3a6f331bb6c8e35b9ea6ad3502f7552fdc2b6a58ff0",
     "include/synth/DspMath.hpp": "ea9bd21b615ae5b6d87f7d41a543eac589a9666690a27c3930c7b2ad1598b031",
     "formal/support/source_filter_coefficients.cpp": "aadbc78b86eeec98386f2e00374db2ff5335d1a97bbf6ff1eff3d293fce53c06",
     "include/synth/DspBuffers.hpp": "27f0be7187a2cbc7c67ff22b2e1514b76ff81a83aeb2e360ab824fd9f2d4a4f1",
